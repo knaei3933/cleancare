@@ -104,3 +104,66 @@
 - 取り消しの申し出を顧客がひっこめる操作はない（必要なら作る）。ことわったあと・取り消しのあとに、同じ申込をやり直すことはできない（新しく申し込む）。
 - 詳細画面を開くと「見た」になる作りは、そのまま（L3 はテストを足した）。
 - 本物の `GoogleCalendarGateway` はまだ。別の reviewer による検収は、この作業では subagent が禁止なので、していない。
+
+---
+
+# 直し 2 回め（再検収 r2 の Low 4 つ ＋ 本物の Google カレンダーの口）
+
+- 進め方: TDD。先に落ちるテストを書いてコミット（`24d216b`: 6 件 fail ＋ まだないモジュールの import で落ちるファイル）→ 直す → 通す。コミット: `24d216b`（赤）→ `16202e0` → `390b033` → この報告のコミット。ほかに `REVIEW.md`（r2 の追記）を、手を入れずに別のコミット（その前のコミット）にした。
+- 外にはつないでいない（本物の Google への呼び出しは 0 回。テストは fetch の代わりの偽のサーバー）。鍵・トークンは作っていない・読んでいない・コミットしていない（JWT の署名は偽の signer でためした）。`.env*` は読んでいない。
+- コーディネーターから届いたオーナーのカレンダー ID は、**リポジトリのどこにも書いていない**（コード・テスト・README・この報告。`grep` で 0 件）。環境変数 `GOOGLE_CALENDAR_ID` で受けとり、README の例では `<calendar-id>` と伏せた。
+
+## Low 4 つ
+
+| 指摘 | どこ | どう直したか | 確かめたテスト |
+|---|---|---|---|
+| **L-r2-1** X-Forwarded-For を信じすぎる | `server.mjs`（新しく作った）、`src/lib/client-ip.mjs`、`src/lib/server.ts` `clientSource`、`package.json` | Next は、X-Forwarded-For がないときにだけソケットのアドレスを入れる。なので、アプリの中からは本当の送り元が分からない。そこで小さなカスタムサーバー（`server.mjs`）を前に置いた。ソケットのアドレスと `TRUSTED_PROXY_HOPS`（既定 0、0〜5）から送り元を決め、`x-intake-client` に入れる（客が送った同じ名前のヘッダは消してから書く）。0 = XFF を信じず、ソケットの値。n = 右から n 番め。列が短ければ一番左（Express の trust proxy n と同じ数え方）。`next start`・`next dev` で直接立ち上げたときは、ヘッダを信じず、全員を 1 つ（"direct"）として数える。`npm start` は `node server.mjs`。公開のときの設定（0・1・2 段、nginx の例、大きく／小さく見積もったときの害）を README に書いた | `tests/client-ip.test.ts` 7 件（0・1・2 段、短い列、配列のヘッダ、長さの上限、`parseHops` の検査）。実のルート `scripts/e2e_spoof.py`（hops=0）: XFF を毎回変えても、申込は 5 件で止まり、ログインは 6 回めでしめだされる（2/2）。変異（hops を無視する）で fail |
+| **L-r2-2** 反映の列（M1 の①）にテストがない | `applications.ts` `syncCalendar`・`syncUntilStable`、`calendar/fake.ts`（`inFlight`・`maxInFlight`） | 列に意味を持たせた。1 回めの読みで「この版はもう反映ずみ（`calendar_version == version` かつ synced）」なら送らない。列で待った反映は、前のものが合わせた結果を見てとばせるので、Google を呼ぶ回数が減る。**2 回め以降はとばさない**（自分が古い中身で上書きしたかもしれないため。はじめは全部の回でとばしてしまい、プロセス 2 つのテスト 2 件が落ちて気づいた）。代表の「다시 반영」は `force` で必ず送る | 「반영의 줄 세우기 (L-r2-2)」: 同じ申込の呼び出しは同時に 1 つまで（`maxInFlight==1`）、upsert は 2 回。**変異 N2（列をやめる）で 1 件 fail**（r2 ではすりぬけていた）。とばしをやめる変異でも 1 件 fail |
+| **L-r2-3** login_attempts が減らず消えない | `src/lib/auth.ts` `login` | ログインのたびに、最後のまちがいから 1 日たち、しめだしも終わっている行を消す（しめだしは最長 60 分なので、1 日たった行はかならず解けている）。これで、まちがえた数としめだしの倍数が最初にもどり、表もふくらまない | 「login_attempts 정리 (L-r2-3)」3 件（1 日後に数え直す／倍数が 1 分にもどる／古い行が 0 件）。消す処理を外す変異で 3 件 fail |
+| **L-r2-4** 前の DB の古い時間帯 id | `applications.ts` `migrateLegacyTimeSlots`（サーバー起動時に `server.ts` から 1 回） | 今の設定にない id を移す: 前の版の `pm1`(12–15)・`pm2`(15–18)・`eve`(18–21) は、**はじまりが 13 時より前なら am（8–13）、13 時からは pm（13–19）**。知らない id は時間帯なし（終日）。移した申込は version を上げ（開いていた承認画面は確かめなおしになる）、確認の印をつけ、履歴 `time_slot_migrated`（前／後）を残し、カレンダーを合わせなおす。何度走らせても同じ | 「예전 시간대 id 옮기기 (L-r2-4)」（pm1→am 08:00、eve→pm 13:00、zzz→終日、2 回めは 0 件）。am/pm の決め方を壊す変異で fail |
+
+## B. GoogleCalendarGateway
+
+| 項目 | どこ・どう作ったか | テスト |
+|---|---|---|
+| インターフェース | いまの `CalendarGateway`（upsert / remove）のまま。`src/lib/calendar/google.ts` | |
+| 重複防止のキー | 予定の id は `"cc" + 申込の UUID の 16 進数 32 文字` で決まる（Google の規則 a–v・0–9 に合う）。`extendedProperties.private.applicationId` にも申込 id を入れる。UUID でないキーはことわる | 「Google 일정 id」2 件 |
+| insert / patch / delete | upsert: `PATCH events/{id}`（消した予定も `status: confirmed` でよみがえらせる）→ 404 なら `POST`（id を決めて作る）→ 409（同時に作られた）なら、もう一度 PATCH。remove: `DELETE`。404・410 は成功とみなす。終日は date と翌日の date、時間帯つきは dateTime に `timeZone: "Asia/Tokyo"` を明記 | 偽のサーバーで 8 件（作る・直す・終日・消す・消したものを戻す・409 の競合・401/403/500・ネットワーク／トークンのエラー）。トークンは Authorization ヘッダだけ（URL に出ない）。カレンダー ID は URL エンコード |
+| エラー | `CalendarUnavailableError("GOOGLE_<コード>" / "GOOGLE_NETWORK" / "GOOGLE_AUTH")`。本文・トークン・予定の中身は、メッセージにもログにも入れない | 上と同じ（メッセージにトークン・住所が出ないことを確認） |
+| アプリといっしょに | `ApplicationService` に入れてためした: 承認で作る → 変更の印 → 取り消しの申し出 → 消すときに 500 → 状態は error（`GOOGLE_500`）→ 다시 반영で消える | 1 件 |
+| 認証 | サービスアカウント（すすめ）: RS256 の JWT → `oauth2.googleapis.com/token`。期限の 1 分前まで使い回す。OAuth: refresh token から取る。scope は `calendar.events` だけ | 3 件（JWT の中身・使い回しと取り直し、OAuth の form、失敗時のメッセージに秘密を出さない） |
+| fake / google の切りかえ | `src/lib/calendar/config.ts`: `CALENDAR_PROVIDER`（既定 fake）。google なら `GOOGLE_CALENDAR_ID` と、`GOOGLE_SERVICE_ACCOUNT_KEY_FILE` か `GOOGLE_OAUTH_*` の 3 つが要る。足りなければ、起動のとき**名前だけ**を出して止まる。鍵のファイルは google のときに起動で 1 回読むだけ | 4 件 |
+| 予定の中身（個人情報） | 題: `입주 배송 #<申込番号 8 文字> 오전/오후`（申し出があれば頭に印）。説明: 申込番号と管理画面の URL、入居日、住所・マンション・号室、エレベーター、人数、サービス、家電・家具・シート・自転車・その他、割引／容量アップを適用したか、代表のメモ。**入れないもの: 名前、連絡先、不動産、入国形態、秘密のリンクのトークン**。偽カレンダーも同じ中身にした | 「캘린더 일정에 넣는 내용」: 名前・連絡先・トークンが予定のどこにもない |
+| カレンダー ID・タイムゾーン（オーナーの追加の指示） | ID は環境変数だけ（コード・テストに既定値なし）。時刻は Asia/Tokyo で、timeZone を明記。表示が Asia/Seoul でも同じ UTC+9 なので、同じ時刻に見える。README に「カレンダーを一般公開にしない」と書いた | テストの時刻は `timeZone: "Asia/Tokyo"` を確かめる |
+
+## 代表が Google につなぐときにすること（README の短い版）
+1. 配送用カレンダーの「カレンダーの統合」にある**カレンダー ID** を控える。**一般公開はしない**。
+2. Google Cloud でプロジェクトを作り、**Google Calendar API** を有効にする。
+3. **サービスアカウント**を作り、JSON の鍵を 1 つダウンロードする（秘密のもの。リポジトリの外に権限 600 で置き、チャット・メールに貼らない）。
+4. カレンダーの「特定のユーザーと共有」で、サービスアカウントのメールアドレスに**「予定の変更」**の権限をあたえる。
+5. サーバーの環境変数に `CALENDAR_PROVIDER=google`、`GOOGLE_CALENDAR_ID=<calendar-id>`、`GOOGLE_SERVICE_ACCOUNT_KEY_FILE=<鍵の場所>`（任意で `APP_BASE_URL`）を入れて、立ち上げなおす。
+6. ためしの申込を 1 つ承認し、予定ができるか、取り消しの承認で消えるかを見る。失敗したら、管理画面に `GOOGLE_403`（共有の権限がない）・`GOOGLE_404`（ID がちがう）・`GOOGLE_AUTH`（鍵のファイル）のように出る。
+（OAuth で行うときの形は README の「OAuth 로 할 때」）
+
+## テスト・ビルドの結果（直し 2 回め。どれもリポジトリの中の決まった版の道具で走らせた）
+
+| コマンド | 終了コード | 結果 |
+|---|---|---|
+| `node_modules/.bin/vitest run` | 0 | 5 ファイル、**96 件 pass**（前は 65 件） |
+| `node_modules/.bin/tsc --noEmit` | 0 | |
+| `node_modules/.bin/next build` | 0 | Next.js 15.5.29 |
+| `bash scripts/smoke.sh`（`node server.mjs`、hops=0） | 0 | |
+| `python3 scripts/e2e_spoof.py`（hops=0、XFF を偽っても制限をかわせないか） | 0 | 2/2 |
+| `python3 scripts/e2e.py screenshots`（hops=1、ブラウザごとに XFF で別の送り元をまねる） | 0 | **20/20** |
+| `python3 scripts/screenshots.py screenshots` | 0 | 01〜18 と v2_* を、新しい題名の予定で撮りなおした |
+| 変異 | — | 列をやめる（1 fail）・とばしをやめる（1）・login の掃除をやめる（3）・Google で 404/410 を許さない（1）・hops を無視する（1）・時間帯の移し方を壊す（1）。**すりぬけは 0** |
+
+サーバーのログは起動の行（`ready on … (trusted proxy hops: n)`）だけ。
+
+**作業中に起きたこと（正直に書く）**: とちゅうで `node_modules` が 16:26 に、だれかの install で組みかえられていた（私は走らせていない）。`node_modules/.bin/vitest`・`next` がなくなっていて、その間に `npx` で走らせた vitest・next build は、決まった版でなかったおそれがある（変異をためすとき、この vitest が終わらなくなった）。`pnpm install --frozen-lockfile --ignore-scripts` でもどしてから、上の表の検査を全部やりなおした。止まった vitest のプロセスは、自分のフォルダのものだけを止めた。
+
+## のこり・確かめたいこと
+- 本物の Google でのためしは、まだ（代表が上の手順を終えてから。そのときは、ためしの申込で 1 回だけ確かめる）。
+- 公開のとき: `TRUSTED_PROXY_HOPS` を実際のプロキシの段の数に合わせる。HTTPS にする。カレンダーを一般公開にしない。
+- 代表のメモに個人情報を書くと、予定の説明に入る（README に書いた）。
+- 別の reviewer による検収は、この作業では subagent が禁止なので、していない。

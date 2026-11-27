@@ -4,7 +4,7 @@
 고객은 신청마다 받는 비밀 링크로 언제든 내용을 확인·변경·취소할 수 있다.
 
 - 기술: Next.js 15 (App Router) + TypeScript + PGlite(프로젝트 폴더 안에서 도는 Postgres, 외부 DB 없음)
-- 캘린더: `CalendarGateway` 인터페이스. 지금은 개발용 가짜(`DevDbCalendar`, DB 표에 저장)만 연결되어 있고 Google 에는 연결하지 않았다.
+- 캘린더: `CalendarGateway` 인터페이스. 기본은 개발용 가짜(`DevDbCalendar`, DB 표에 저장). `CALENDAR_PROVIDER=google` 로 Google Calendar API 구현(`GoogleCalendarGateway`)으로 바꾼다 (아래 "Google 캘린더에 연결하기"). 실제 Google 에는 아직 연결해 본 적이 없다.
 - 화면 언어: 고객·대표 모두 한국어. 주소·맨션 이름 칸은 일본어로 입력.
 
 ## 로컬에서 띄우기
@@ -15,13 +15,16 @@ npm run hash-password            # 비밀번호를 두 번 입력 → 해시 한
 # 아래 두 값을 셸 환경 변수나 .env.local 에 넣는다 (.env.local 은 git 에 올리지 않음)
 #   ADMIN_USERNAME=owner
 #   ADMIN_PASSWORD_HASH=scrypt:32768:8:1:....
-npm run dev                      # http://localhost:3471
+npm run build && npm start       # http://127.0.0.1:3471  (커스텀 서버 server.mjs)
+npm run dev                      # 개발용 (같은 server.mjs, 핫 리로드)
 ```
 
-- 고객 폼: `http://localhost:3471/apply` (대표가 카카오톡으로 이 링크를 보낸다)
-- 대표 화면: `http://localhost:3471/admin` (로그인 필요)
+- 고객 폼: `http://127.0.0.1:3471/apply` (대표가 카카오톡으로 이 링크를 보낸다)
+- 대표 화면: `http://127.0.0.1:3471/admin` (로그인 필요)
 - 데이터: `data/pglite/` (git 제외). 다른 곳에 두려면 `DATA_DIR=/경로`.
-- 운영 빌드: `npm run build && npm run start`
+- 듣는 주소·포트: `HOST`(기본 127.0.0.1)·`PORT`(기본 3471).
+- **`next start` 를 직접 쓰지 말고 `npm start`(server.mjs)** 를 쓴다. server.mjs 가 요청을 보낸 곳(IP)을 정해 앱에 넘긴다. `next start`·`next dev` 로 직접 띄우면 앱은 보낸 곳을 모두 하나("direct")로 센다 (안전하지만, 한 사람이 잠기면 모두 잠긴다).
+- 서버를 띄울 때 예전 시간대 id(직전 버전의 `pm1`·`pm2`·`eve`)가 남은 신청은 자동으로 옮긴다: 시작이 13시 전 → 오전(am), 13시부터 → 오후(pm), 모르는 id → 시간대 없음(종일). 옮긴 신청은 목록 위로 올라오고(확인 표시), 기록에 `time_slot_migrated`(전/후)가 남고, 캘린더가 다시 맞춰진다. 대표는 그 신청을 열어 시간대를 확인한다. 가능하면 대표의 시험은 새 `DATA_DIR` 로 한다.
 
 ## 흐름
 
@@ -83,8 +86,12 @@ npm run dev                      # http://localhost:3471
 
 - 대표 비밀번호: scrypt 해시(`ADMIN_PASSWORD_HASH`)로만 보관. 세션 토큰은 무작위 256비트, DB 에는 SHA-256 해시만. 쿠키는 HttpOnly·SameSite=Lax (운영에서는 Secure).
 - **비밀번호를 바꾸면** (`ADMIN_PASSWORD_HASH` 를 바꾸고 다시 시작) 기존 세션은 모두 무효가 된다. 세션에 비밀번호 해시의 지문을 묶어 두기 때문.
-- **로그인 잠금은 보낸 곳별**: 같은 곳+같은 아이디 5번, 같은 곳 10번 틀리면 그 곳만 1분 잠금, 또 틀리면 2·4·8…분(최대 60분). 다른 곳에서는 바로 로그인할 수 있으므로, 남이 대표를 잠글 수 없다. 기록은 DB(`login_attempts`, 보낸 곳은 해시)에 있어 재시작해도 남고, 성공하면 지워진다. 아이디 전체를 잠그는 방식은 일부러 쓰지 않았다 (누구나 대표를 잠글 수 있게 되므로). 여러 곳에서 나눠 시도하는 공격은 12자 이상 비밀번호와 scrypt 로 버틴다.
-- **보낸 곳 판별**: `X-Forwarded-For` 의 **마지막** 항목. Next 는 이 헤더가 없을 때만 실제 주소를 넣으므로, **인터넷에 공개할 때는 반드시 앞에 프록시(nginx/Caddy 등)를 두고 이 헤더를 실제 주소로 덮어쓰거나 덧붙이게** 한다 (예: nginx `proxy_set_header X-Forwarded-For $remote_addr;`). 프록시 없이 공개하면 이 값을 보내는 쪽이 꾸밀 수 있다.
+- **로그인 잠금은 보낸 곳별**: 같은 곳+같은 아이디 5번, 같은 곳 10번 틀리면 그 곳만 1분 잠금, 또 틀리면 2·4·8…분(최대 60분). 다른 곳에서는 바로 로그인할 수 있으므로, 남이 대표를 잠글 수 없다. 기록은 DB(`login_attempts`, 보낸 곳은 해시)에 있어 재시작해도 남고, 성공하면 지워진다. 마지막 실패에서 하루가 지나면 기록을 지운다(횟수·잠금 배수가 처음으로). 아이디 전체를 잠그는 방식은 일부러 쓰지 않았다 (누구나 대표를 잠글 수 있게 되므로). 여러 곳에서 나눠 시도하는 공격은 12자 이상 비밀번호와 scrypt 로 버틴다.
+- **보낸 곳 판별 (`TRUSTED_PROXY_HOPS`)**: server.mjs 가 소켓 주소와 믿는 프록시 단 수로 정한다. 손님이 보낸 `x-intake-client` 헤더는 지우고 다시 쓴다.
+  - `0` (기본): `X-Forwarded-For` 를 믿지 않고 **소켓 주소**를 쓴다. 프록시 없이 바로 열 때, 그리고 로컬.
+  - `1`: 앞에 프록시(nginx/Caddy) 1단. 그 프록시가 붙인 `X-Forwarded-For` 의 **마지막** 항목을 쓴다. nginx 는 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`(덧붙이기) 또는 `$remote_addr`(덮어쓰기) 둘 다 된다. 앱은 `HOST=127.0.0.1` 로 두어 프록시만 닿게 한다.
+  - `2`: CDN → nginx → 앱처럼 2단. 오른쪽에서 두 번째. (Cloudflare 등 CDN 의 주소 범위만 nginx 에 닿게 막아 둘 것)
+  - 단 수를 실제보다 **크게** 잡으면 손님이 꾸민 값을 믿게 되고, **작게** 잡으면 모두가 프록시 주소 하나로 세어져(신청 제한·로그인 잠금을 다 같이 받음) 불편해진다. 0~5 만 허용.
 - **신청 횟수 제한**: 같은 곳에서 10분에 5건 (설정). 보낸 곳은 해시로만 저장하고 하루 지난 기록은 지운다.
 - 고객 비밀 링크: 무작위 256비트 토큰, DB 에는 SHA-256 해시만. 토큰은 URL 의 `#` 뒤에 있어서 서버 접근 로그·Referer 로 가지 않는다.
 - 대표 화면과 대표 동작(승인·취소 승인·거절·링크 재발급·캘린더 재반영)은 모두 서버에서 세션을 확인한다. 로그인이 없으면 `/admin/login` 으로 보낸다.
@@ -94,37 +101,53 @@ npm run dev                      # http://localhost:3471
 ## 테스트
 
 ```sh
-npx vitest run       # 검사·신청·승인·변경·취소 요청/승인·거절·겹침·토큰·로그인 잠금·세션
+npx vitest run       # 검사·신청·승인·변경·취소 요청/승인·거절·겹침·토큰·로그인 잠금·세션·보낸 곳·Google(가짜 서버)
 npx tsc --noEmit
 ```
 
-## Google 캘린더에 실제로 연결하기 (아직 안 함)
+## Google 캘린더에 연결하기
 
-코드에는 인터페이스(`src/lib/calendar/types.ts`)와 가짜 구현만 있다. 실제 연결은 아래를 한 뒤 `GoogleCalendarGateway` 를 구현해 `src/lib/server.ts` 의 `DevDbCalendar` 자리에 끼운다.
+코드(`src/lib/calendar/google.ts`)는 있다. 테스트는 가짜 서버로만 했고, 실제 Google 에는 연결해 본 적이 없다.
 
-### 대표가 할 일
+### 일정에 들어가는 내용 (개인정보 최소)
 
-1. **클린케어 전용 Google 계정**(또는 Google Workspace)을 정하고, 그 계정에 배송용 캘린더를 하나 만든다 (예: "클린케어 배송"). 캘린더 설정에서 **캘린더 ID** 를 적어 둔다.
-2. Google Cloud 콘솔에서 프로젝트를 만들고 **Google Calendar API** 를 켠다.
-3. 둘 중 하나를 고른다.
-   - **서비스 계정 (권장, 서버만 씀)**: 서비스 계정을 만들고 JSON 키를 받는다. 1의 캘린더 공유 설정에서 서비스 계정 이메일에 **"일정 변경 권한"** 을 준다. (개인 Gmail 캘린더도 공유로 쓸 수 있다. Workspace 의 도메인 전체 위임은 필요 없음)
-   - **OAuth (대표 계정으로 직접)**: OAuth 클라이언트(웹 애플리케이션)를 만들고, 대표가 한 번 동의해서 refresh token 을 받는다. 동의 화면을 "테스트" 로 두면 토큰이 7일마다 만료되므로 "프로덕션" 으로 게시해야 한다.
-4. 필요한 권한(scope): `https://www.googleapis.com/auth/calendar.events` (일정 읽기·쓰기만).
-5. 서버 환경 변수 (값은 비밀. 저장소·채팅에 붙이지 않는다):
+- 제목: `입주 배송 #<신청번호 8자> 오전|오후` (변경·취소 요청 중이면 앞에 `[변경 요청·재승인 대기]`/`[취소 요청·확인 대기]`).
+- 설명: 신청번호와 관리 화면 주소(`APP_BASE_URL` 을 정하면 전체 URL), 입주일, 주소·맨션·호실, 엘리베이터, 인원, 서비스, 가전·가구·시트·자전거·기타, 할인/용량 업 적용, 대표 메모.
+- **넣지 않는 것**: 이름, 연락처(카카오 ID), 이용 부동산, 입국 형태, 고객의 비밀 링크(토큰). 이것들은 관리 화면에서 본다. 대표 메모에 개인정보를 적으면 일정에 들어가니 조심한다.
+- 시각: `Asia/Tokyo` 로 넣고 `timeZone: "Asia/Tokyo"` 를 명시한다. 캘린더 표시 시간대가 `Asia/Seoul` 이어도 둘 다 UTC+9 라 같은 시각으로 보인다.
+- **캘린더를 "일반 공개"로 하지 않는다.** 공개하면 주소가 든 일정을 누구나 볼 수 있다. 공유는 대표·가족·서비스 계정에게만.
 
-| 변수 | 내용 |
+### 대표가 할 일 (서비스 계정, 권장)
+
+1. 배송용 Google 캘린더를 정한다 (이미 있음). 캘린더 설정 → "캘린더 통합" 의 **캘린더 ID** 를 적어 둔다. 공개 설정은 끈 채로 둔다.
+2. Google Cloud 콘솔에서 프로젝트를 만들고 **Google Calendar API** 를 사용 설정한다.
+3. "IAM 및 관리자 → 서비스 계정" 에서 서비스 계정을 만들고, **키(JSON)** 를 하나 만들어 내려받는다. 이 파일은 비밀이다: 저장소·채팅·메일에 올리지 않고, 서버의 저장소 밖 폴더에 권한 600 으로 둔다.
+4. 1의 캘린더 → "특정 사용자와 공유" 에 서비스 계정 이메일(`…@….iam.gserviceaccount.com`)을 넣고 **"일정 변경"** 권한을 준다. (도메인 전체 위임은 필요 없다)
+5. 서버의 환경 변수를 정하고 다시 시작한다:
+
+| 변수 | 값 |
 |---|---|
-| `CALENDAR_PROVIDER` | `google` |
-| `GOOGLE_CALENDAR_ID` | 1의 캘린더 ID |
-| `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | (서비스 계정) JSON 키 파일 경로. 파일은 저장소 밖에 |
-| `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` / `GOOGLE_OAUTH_REFRESH_TOKEN` | (OAuth 일 때) |
+| `CALENDAR_PROVIDER` | `google` (없으면 `fake`) |
+| `GOOGLE_CALENDAR_ID` | `<calendar-id>` (1에서 적은 값) |
+| `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | `/저장소 밖/경로/key.json` |
+| `APP_BASE_URL` (선택) | `https://<앱 주소>` — 일정 설명의 관리 화면 링크용 |
 
-### 구현 메모 (개발자용)
+6. 시험용 신청 하나를 승인 → Google 캘린더에 `입주 배송 #… 오전/오후` 가 생기는지, 취소 승인 → 지워지는지 본다. 실패하면 관리 화면에 `캘린더 반영 실패 (코드 GOOGLE_403)` 처럼 나온다: 403 = 공유 권한 없음, 404 = 캘린더 ID 틀림, `GOOGLE_AUTH` = 키 파일 문제.
 
-- `upsert`: 일정 id 를 신청 id 에서 만든다: `"cc" + uuid 에서 '-' 를 뺀 값` (Google 이벤트 id 규칙 = base32hex 소문자 a–v·0–9, 5~1024자에 맞음). `events.get` → 있으면 `events.update`, 404 면 `events.insert`. 같은 id 로 insert 가 409 면 update. `extendedProperties.private.applicationId` 에도 신청 id 를 넣는다.
-- 종일: `start.date = 배송일`, `end.date = 배송일 + 1일`. 시간대: `start.dateTime = 배송일T09:00:00`, `timeZone = Asia/Tokyo`.
-- `remove`: `events.delete`. 404·410 은 성공으로 본다. (Google 은 지운 일정을 `cancelled` 로 남기므로, 같은 id 로 다시 만들려면 update 로 `status: confirmed` 를 넣는다.)
-- 오류는 `CalendarUnavailableError("GOOGLE_401")` 처럼 코드만 담아 던진다 (개인정보를 메시지에 넣지 않는다).
+권한(scope)은 `https://www.googleapis.com/auth/calendar.events` 하나만 쓴다 (일정 읽기·쓰기, 캘린더 자체 설정은 못 바꿈).
+
+### OAuth 로 할 때 (대안)
+
+서비스 계정을 못 쓸 때. Google Cloud 에서 OAuth 클라이언트(웹 애플리케이션)를 만들고, 대표 계정으로 한 번 동의해서 **refresh token** 을 받는다 (scope 는 `calendar.events` 만). 동의 화면을 "테스트" 로 두면 refresh token 이 7일 뒤 만료되므로 "프로덕션" 으로 게시한다. 환경 변수: `CALENDAR_PROVIDER=google`, `GOOGLE_CALENDAR_ID`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REFRESH_TOKEN`. (refresh token 을 받는 화면은 이 앱에 없다 — Google 의 OAuth Playground 등으로 받는다)
+
+### 동작 (개발자용)
+
+- 일정 id = `"cc" + 신청 UUID 의 16진수 32자` (Google 규칙 a–v·0–9 에 맞음). `extendedProperties.private.applicationId` 에도 신청 id.
+- upsert: `PATCH events/{id}` (지운 일정도 `status: confirmed` 로 되살림) → 404 면 `POST events`(id 지정) → 409(동시에 생김)면 다시 PATCH.
+- remove: `DELETE events/{id}`, 404·410 은 성공.
+- 종일 일정(시간대 없음)은 `start.date`/`end.date`(다음 날). 시간대 일정은 `dateTime` + `timeZone`.
+- 오류는 코드만(`GOOGLE_<상태>`, `GOOGLE_NETWORK`, `GOOGLE_AUTH`). 요청·응답 본문과 토큰은 기록하지 않는다.
+- 토큰: 서비스 계정은 RS256 JWT → `oauth2.googleapis.com/token`, 만료 1분 전까지 재사용.
 
 ## 다른 Postgres 로 옮길 때
 
@@ -133,9 +156,10 @@ npx tsc --noEmit
 ## 화면 확인 스크립트
 
 ```sh
-npm run start                                   # 다른 터미널에서
+npm start                                       # 다른 터미널에서
 BASE=http://127.0.0.1:3471 bash scripts/smoke.sh   # 로그인 없이 대표 화면 → 로그인 화면으로 가는지
 BASE=http://127.0.0.1:3471 ADMIN_USER=owner ADMIN_PASS=... python3 scripts/screenshots.py screenshots
-BASE=http://127.0.0.1:3471 ADMIN_USER=owner ADMIN_PASS=... python3 scripts/e2e.py screenshots   # 실제 경로로 경계 확인 (새 DATA_DIR 로)
+TRUSTED_PROXY_HOPS=1 로 띄운 뒤: BASE=… ADMIN_USER=owner ADMIN_PASS=... python3 scripts/e2e.py screenshots   # 실제 경로로 경계 확인 (새 DATA_DIR, 브라우저마다 X-Forwarded-For 로 다른 곳을 흉내)
+TRUSTED_PROXY_HOPS=0 로 띄운 뒤: BASE=… ADMIN_USER=owner ADMIN_PASS=... python3 scripts/e2e_spoof.py          # X-Forwarded-For 를 꾸며도 제한을 못 피하는지
 ```
 `screenshots/` 의 그림은 가상 값으로 찍은 것이다.
