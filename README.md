@@ -162,7 +162,7 @@ docker rm -f intake-pg-test
 - 서버는 시작할 때(`instrumentation.ts`) DB 연결·마이그레이션·보관 기간 삭제를 하고, 설정이 잘못되었으면 멈춘다 (첫 요청을 기다리지 않음).
 - 시간 제한: 연결 10초, 문장 하나 30초, 트랜잭션 안에서 멈춘 연결 60초. DB 에 닿지 않으면 10초 뒤 `startup failed: … connection timeout` 으로 멈춘다 (Docker 는 다시 띄운다).
 - 비밀번호는 `DATABASE_URL` 에 넣지 않고 `PGPASSWORD` 로 준다 (`@ / : # %` 같은 문자를 URL 인코딩할 필요가 없다). URL 에 비밀번호가 있으면 그것을 쓴다.
-- 동시에 오는 요청: 신청 횟수 제한은 보낸 곳마다 `pg_advisory_xact_lock` 으로 한 줄로 세워 센다. 로그인 실패 수는 DB 안에서 한 문장(`failures = failures + 1`)으로 더한다. (PGlite 는 연결이 하나라 원래 한 줄)
+- 동시에 오는 요청: 신청 횟수 제한은 보낸 곳마다 `pg_advisory_xact_lock` 으로 한 줄로 세워 센다. 로그인은 보낸 곳마다 같은 잠금으로 한 줄로 세워, 잠금 확인 → 비밀번호 검사 → 실패 기록을 한 트랜잭션에서 한다 (동시에 보내도 5번째에서 멈춘다). 실패 수는 DB 안에서 한 문장(`failures = failures + 1`)으로 더한다. (PGlite 는 연결이 하나라 원래 한 줄)
 - 지금 PGlite 에 있는 데이터를 Postgres 로 옮기는 도구는 없다 (시험 데이터뿐이라 공개는 빈 DB 로 시작).
 
 ## 동의 (두 가지, 둘 다 필수)
