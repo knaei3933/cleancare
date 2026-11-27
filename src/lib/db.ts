@@ -1,25 +1,79 @@
+import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import pg from "pg";
 
-/** 앱이 쓰는 최소한의 DB 인터페이스. 지금은 PGlite(내장 Postgres), 나중에 `pg` Pool 로 바꿀 수 있다. */
+/**
+ * 앱이 쓰는 최소한의 DB 인터페이스.
+ * - `DATABASE_URL` 이 있으면 Postgres (`pg` Pool)
+ * - 없으면 PGlite (프로젝트 안에서 도는 Postgres, 기본)
+ */
 export interface Db {
+  readonly kind: "pglite" | "postgres";
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
+  /** 안에서 다시 transaction 을 부르면 같은 트랜잭션을 그대로 쓴다 */
   transaction<R>(fn: (tx: Db) => Promise<R>): Promise<R>;
+  close(): Promise<void>;
+  /** 여러 문장을 한 번에 (마이그레이션용) */
+  exec(sql: string): Promise<void>;
 }
 
-type PgLike = {
+type PgliteLike = {
   query<T>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
+  exec(sql: string): Promise<unknown>;
 };
 
-function wrap(pg: PgLike & { transaction?: PGlite["transaction"] }): Db {
-  return {
+function wrapPglite(p: PgliteLike, root: PGlite | null): Db {
+  const db: Db = {
+    kind: "pglite",
     async query<T>(sql: string, params: unknown[] = []) {
-      return (await pg.query<T>(sql, params)).rows;
+      return (await p.query<T>(sql, params)).rows;
     },
     async transaction<R>(fn: (tx: Db) => Promise<R>) {
-      if (!pg.transaction) return fn(this);
-      return pg.transaction((tx) => fn(wrap(tx as unknown as PgLike)));
+      if (!root) return fn(db);
+      return root.transaction((tx) => fn(wrapPglite(tx as unknown as PgliteLike, null)));
+    },
+    async exec(sql: string) {
+      await p.exec(sql);
+    },
+    async close() {
+      if (root) await root.close();
     },
   };
+  return db;
+}
+
+type PgQueryable = { query<T extends pg.QueryResultRow>(sql: string, params?: unknown[]): Promise<pg.QueryResult<T>> };
+
+function wrapPg(q: PgQueryable, pool: pg.Pool | null): Db {
+  const db: Db = {
+    kind: "postgres",
+    async query<T>(sql: string, params: unknown[] = []) {
+      return (await q.query<T & pg.QueryResultRow>(sql, params)).rows as T[];
+    },
+    async transaction<R>(fn: (tx: Db) => Promise<R>) {
+      if (!pool) return fn(db);
+      const client = await pool.connect();
+      try {
+        await client.query("begin");
+        const r = await fn(wrapPg(client, null));
+        await client.query("commit");
+        return r;
+      } catch (e) {
+        await client.query("rollback").catch(() => {});
+        throw e;
+      } finally {
+        client.release();
+      }
+    },
+    async exec(sql: string) {
+      // 매개변수가 없으면 simple query 라서 여러 문장을 한 번에 보낼 수 있다
+      await q.query(sql);
+    },
+    async close() {
+      if (pool) await pool.end();
+    },
+  };
+  return db;
 }
 
 export const SCHEMA = `
@@ -90,6 +144,22 @@ create table if not exists submit_events (
 );
 create index if not exists submit_events_src_idx on submit_events (source_hash, at);
 
+-- v3: 동의를 둘로 나눔 (① 개인정보 수집·이용 ② Google 캘린더 기록). 동의한 문구의 판과 시각.
+--     예전 신청(체크 하나였던 때)은 비어 있다.
+alter table applications add column if not exists consent_privacy_version text;
+alter table applications add column if not exists consent_privacy_at timestamptz;
+alter table applications add column if not exists consent_calendar_version text;
+alter table applications add column if not exists consent_calendar_at timestamptz;
+
+-- v3: 보관 기간이 지나 지운 건수만 남긴다 (신청 id·개인정보는 남기지 않는다)
+create table if not exists retention_purges (
+  id bigserial primary key,
+  at timestamptz not null,
+  kind text not null check (kind in ('done', 'closed')),
+  days integer not null,
+  count integer not null
+);
+
 -- 개발용 가짜 캘린더 (실제 Google 에 연결하기 전 화면 확인용)
 create table if not exists dev_calendar_events (
   key text primary key,
@@ -98,20 +168,83 @@ create table if not exists dev_calendar_events (
 );
 `;
 
-async function migrate(db: PGlite) {
-  await db.exec(SCHEMA);
+/** 마이그레이션이 겹치지 않게 잡는 advisory lock 의 번호 (아무 수나 고정) */
+const MIGRATE_LOCK = 7_340_331;
+
+/**
+ * SCHEMA 를 올린다. 몇 번 돌려도 같다.
+ * Postgres 에서는 프로세스가 동시에 떠도 `drop constraint → add constraint` 가 겹치지 않게
+ * advisory lock 을 잡고 한 트랜잭션으로 돌린다. (PGlite 는 연결이 하나라 그대로 한 트랜잭션)
+ */
+export async function migrate(db: Db): Promise<void> {
+  await db.transaction(async (tx) => {
+    if (tx.kind === "postgres") await tx.query("select pg_advisory_xact_lock($1)", [MIGRATE_LOCK]);
+    await tx.exec(SCHEMA);
+  });
 }
 
 /** 테스트용: 메모리에만 있는 DB */
 export async function createMemoryDb(): Promise<Db> {
-  const pg = new PGlite();
-  await migrate(pg);
-  return wrap(pg);
+  const p = new PGlite();
+  const db = wrapPglite(p, p);
+  await migrate(db);
+  return db;
 }
 
 /** 로컬 실행용: 폴더에 저장되는 DB */
 export async function createFileDb(dir: string): Promise<Db> {
-  const pg = new PGlite(dir);
-  await migrate(pg);
-  return wrap(pg);
+  const p = new PGlite(dir);
+  const db = wrapPglite(p, p);
+  await migrate(db);
+  return db;
+}
+
+/**
+ * Postgres (`pg` Pool).
+ * @param opts.schema 테스트용: 이 schema 를 만들고 search_path 로 쓴다 (이름은 [a-z0-9_] 만)
+ */
+export async function createPgDb(url: string, opts: { schema?: string; max?: number } = {}): Promise<Db> {
+  const { schema } = opts;
+  if (schema !== undefined && !/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw new Error("schema 이름이 올바르지 않습니다");
+  if (schema) {
+    const boot = new pg.Client({ connectionString: url });
+    await boot.connect();
+    try {
+      await boot.query(`create schema if not exists ${schema}`);
+    } finally {
+      await boot.end();
+    }
+  }
+  const pool = new pg.Pool({
+    connectionString: url,
+    max: opts.max ?? 5,
+    ...(schema ? { options: `-c search_path=${schema}` } : {}),
+  });
+  // 쉬고 있는 연결이 끊겨도(DB 재시작 등) 프로세스가 죽지 않게. 다음 query 가 새 연결을 만든다.
+  pool.on("error", () => {});
+  const db = wrapPg(pool, pool);
+  try {
+    await migrate(db);
+  } catch (e) {
+    await pool.end().catch(() => {});
+    throw e;
+  }
+  return db;
+}
+
+export type DbTarget = { kind: "pglite"; dir: string } | { kind: "postgres"; url: string };
+
+/** DATABASE_URL 이 있으면 Postgres, 없으면 PGlite (DATA_DIR, 없으면 ./data/pglite) */
+export function dbTargetFromEnv(env: Record<string, string | undefined>, cwd: string): DbTarget {
+  const url = env.DATABASE_URL?.trim();
+  if (url) {
+    if (!/^postgres(ql)?:\/\//.test(url)) throw new Error("DATABASE_URL 은 postgres:// 또는 postgresql:// 로 시작해야 합니다");
+    return { kind: "postgres", url };
+  }
+  return { kind: "pglite", dir: env.DATA_DIR?.trim() || path.join(cwd, "data", "pglite") };
+}
+
+export async function createDbFromEnv(env: Record<string, string | undefined>, cwd: string): Promise<Db> {
+  const t = dbTargetFromEnv(env, cwd);
+  return t.kind === "postgres" ? createPgDb(t.url) : createFileDb(t.dir);
 }

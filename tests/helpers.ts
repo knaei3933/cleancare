@@ -18,7 +18,7 @@ export async function setup(now: Date = FIXED_NOW, policy: { consent?: ConsentDo
   const calendar = new FakeCalendar();
   let current = now;
   const clock = { now: () => current };
-  const svc = new ApplicationService(db, calendar, loadOptions(), clock, policy);
+  const svc = new ApplicationService(db, calendar, loadOptions(), clock, { consent: DEFAULT_CONSENT, ...policy });
   return {
     db,
     calendar,

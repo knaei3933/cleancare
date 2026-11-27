@@ -24,7 +24,9 @@ export function dataToRaw(d: ApplicationData): RawForm {
     bicycle: yn(d.bicycle),
     wantsDiscount: yn(d.wantsDiscount),
     wantsUpgrade: yn(d.wantsUpgrade),
-    privacyConsent: "yes",
+    // 동의 체크는 고칠 때마다 다시 받는다 (문구가 바뀌었을 수 있으므로 미리 체크해 두지 않는다)
+    privacyConsent: "",
+    calendarConsent: "",
   };
 }
 
