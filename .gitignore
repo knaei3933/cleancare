@@ -1,0 +1,9 @@
+node_modules
+.next
+data/
+.env
+.env.*
+*.pem
+*.key
+screenshots/tmp
+next-env.d.ts

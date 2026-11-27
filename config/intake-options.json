@@ -1,0 +1,52 @@
+{
+  "_comment": "대표님이 바꿀 수 있는 선택지·규칙. 바꾼 뒤 서버를 다시 시작하세요. id 는 저장용이므로 한번 쓴 id 는 바꾸지 마세요(이름 label 만 바꾸기).",
+  "delivery": {
+    "minRangeDays": 7,
+    "minStartOffsetDays": 1,
+    "maxRangeDays": 60,
+    "timeZone": "Asia/Tokyo"
+  },
+  "residentsMax": 10,
+  "entryTypes": [
+    { "id": "working_holiday", "label": "워킹홀리데이" },
+    { "id": "student", "label": "유학" },
+    { "id": "work", "label": "취업" },
+    { "id": "other", "label": "기타" }
+  ],
+  "serviceTypes": [
+    { "id": "fighting_rental", "label": "파이팅렌탈" },
+    { "id": "other", "label": "기타" }
+  ],
+  "basicAppliances": {
+    "min": 1,
+    "max": 4,
+    "options": [
+      { "id": "washer", "label": "세탁기" },
+      { "id": "fridge", "label": "냉장고" },
+      { "id": "microwave", "label": "전자레인지" },
+      { "id": "rice_cooker", "label": "밥솥" }
+    ]
+  },
+  "desiredAppliances": {
+    "min": 0,
+    "max": 4,
+    "options": [
+      { "id": "vacuum", "label": "청소기" },
+      { "id": "kettle", "label": "전기포트" },
+      { "id": "dryer", "label": "드라이기" },
+      { "id": "power_strip", "label": "멀티탭" }
+    ]
+  },
+  "floorSheet": [
+    { "id": "none", "label": "없음" },
+    { "id": "6to10", "label": "6~10조" }
+  ],
+  "timeSlots": [
+    { "id": "am", "label": "오전 (9~12시)", "start": "09:00", "end": "12:00" },
+    { "id": "pm1", "label": "오후 (12~15시)", "start": "12:00", "end": "15:00" },
+    { "id": "pm2", "label": "오후 (15~18시)", "start": "15:00", "end": "18:00" },
+    { "id": "eve", "label": "저녁 (18~21시)", "start": "18:00", "end": "21:00" }
+  ],
+  "discountLabel": "제휴 부동산 + 리뷰 작성 7,000엔 할인",
+  "upgradeLabel": "용량 업 이벤트 (세탁기 6.0~7.0kg · 냉장고 140~170L)"
+}
