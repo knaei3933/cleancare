@@ -418,3 +418,17 @@ describe("종일 ↔ 시간대 바꾸기에서 안 쓰는 칸을 지운다 (L-r3
     expect(JSON.stringify(post.body)).not.toContain("null");
   });
 });
+
+describe("호출 기록 (CALENDAR_DEBUG_LOG, 선택)", () => {
+  it("방법·eventId·상태 코드만 남기고, 토큰·캘린더 ID·일정 내용은 남기지 않는다", async () => {
+    const g = fakeGoogle();
+    const lines: string[] = [];
+    const gw = new GoogleCalendarGateway({ calendarId: CAL_ID, getAccessToken: async () => "test-access-token", fetch: g.fetchImpl as typeof fetch, log: (l) => lines.push(l) });
+    await gw.upsert(ev());
+    await gw.remove(APP_ID);
+    const id = googleEventId(APP_ID);
+    expect(lines).toEqual([`[calendar] PATCH ${id} -> 404`, `[calendar] POST ${id} -> 200`, `[calendar] DELETE ${id} -> 204`]);
+    const all = lines.join("\n");
+    for (const secret of ["test-access-token", CAL_ID, encodeURIComponent(CAL_ID), "입주 배송", "架空"]) expect(all).not.toContain(secret);
+  });
+});
