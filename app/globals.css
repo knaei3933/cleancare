@@ -154,6 +154,7 @@ button.danger-quiet { color: var(--bad); border-color: transparent; background: 
 .confirm { padding: 14px; background: var(--bad-soft); border-radius: var(--radius-s); width: 100%; }
 .confirm p { margin: 0; }
 .my .form { margin-top: 8px; }
+.my > .banner { margin-top: 16px; }
 
 /* ───── 대표 화면 ───── */
 .admin { min-height: 100vh; }
@@ -209,7 +210,7 @@ table.apps { width: 100%; border-collapse: collapse; background: var(--paper); b
 .cal-list { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 12px; }
 .cal-list li { display: grid; grid-template-columns: 9em 1fr; gap: 16px; background: var(--paper); border-radius: var(--radius-m); padding: 16px; border-left: 6px solid var(--accent); }
 .cal-list li.flagged { border-left-color: #e3a43a; }
-.cal-when { display: grid; }
+.cal-when { display: grid; align-content: start; gap: 2px; }
 .cal-date { font-weight: 800; font-variant-numeric: tabular-nums; }
 .cal-title { margin: 0 0 6px; font-weight: 700; }
 .cal-desc { margin: 0; white-space: pre-wrap; font-family: inherit; font-size: 0.875rem; color: var(--muted); }

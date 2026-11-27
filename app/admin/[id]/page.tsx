@@ -44,8 +44,15 @@ const ACTION_LABELS: Record<string, string> = {
   calendar_error: "캘린더 반영 실패",
 };
 
-const fmt = (d: Date) =>
-  new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Tokyo", dateStyle: "short", timeStyle: "short" }).format(d);
+/** 일본 시간 YYYY-MM-DD HH:mm (서버의 ICU 언어 데이터에 기대지 않음) */
+const fmt = (d: Date) => {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(d)
+      .map((x) => [x.type, x.value]),
+  );
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+};
 
 export default async function AdminDetail({ params }: { params: Promise<{ id: string }> }) {
   await requireAdminOrRedirect();

@@ -1,7 +1,7 @@
 """화면 흐름을 따라가며 스크린샷을 찍는다 (가상 값만 사용).
 
 사용: 서버를 띄운 뒤
-  BASE=http://localhost:3100 ADMIN_USER=owner ADMIN_PASS=... python3 scripts/screenshots.py screenshots
+  BASE=http://localhost:3471 ADMIN_USER=owner ADMIN_PASS=... python3 scripts/screenshots.py screenshots
 """
 import os
 import sys
@@ -9,7 +9,7 @@ from datetime import date, timedelta
 
 from playwright.sync_api import sync_playwright
 
-BASE = os.environ.get("BASE", "http://localhost:3100")
+BASE = os.environ.get("BASE", "http://localhost:3471")
 USER = os.environ["ADMIN_USER"]
 PASS = os.environ["ADMIN_PASS"]
 OUT = sys.argv[1] if len(sys.argv) > 1 else "screenshots"

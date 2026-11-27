@@ -58,15 +58,21 @@ export class AdminAuth {
     return { token, expiresAt };
   }
 
-  /** 세션 토큰이 유효하지 않으면 AuthError */
-  async requireAdmin(token: string | undefined): Promise<{ username: string }> {
-    if (!looksLikeToken(token)) throw new AuthError();
+  /** 유효한 세션이면 대표 정보, 아니면 null */
+  async check(token: string | undefined): Promise<{ username: string } | null> {
+    if (!looksLikeToken(token)) return null;
     const [row] = await this.db.query<{ username: string }>(
       "select username from admin_sessions where token_hash = $1 and expires_at > $2",
       [hashToken(token), this.clock.now()],
     );
-    if (!row) throw new AuthError();
-    return { username: row.username };
+    return row ? { username: row.username } : null;
+  }
+
+  /** 세션 토큰이 유효하지 않으면 AuthError */
+  async requireAdmin(token: string | undefined): Promise<{ username: string }> {
+    const who = await this.check(token);
+    if (!who) throw new AuthError();
+    return who;
   }
 
   async logout(token: string | undefined): Promise<void> {

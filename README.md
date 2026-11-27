@@ -15,11 +15,11 @@ npm run hash-password            # 비밀번호를 두 번 입력 → 해시 한
 # 아래 두 값을 셸 환경 변수나 .env.local 에 넣는다 (.env.local 은 git 에 올리지 않음)
 #   ADMIN_USERNAME=owner
 #   ADMIN_PASSWORD_HASH=scrypt:32768:8:1:....
-npm run dev                      # http://localhost:3100
+npm run dev                      # http://localhost:3471
 ```
 
-- 고객 폼: `http://localhost:3100/apply` (대표가 카카오톡으로 이 링크를 보낸다)
-- 대표 화면: `http://localhost:3100/admin` (로그인 필요)
+- 고객 폼: `http://localhost:3471/apply` (대표가 카카오톡으로 이 링크를 보낸다)
+- 대표 화면: `http://localhost:3471/admin` (로그인 필요)
 - 데이터: `data/pglite/` (git 제외). 다른 곳에 두려면 `DATA_DIR=/경로`.
 - 운영 빌드: `npm run build && npm run start`
 

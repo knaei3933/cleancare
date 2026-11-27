@@ -30,6 +30,9 @@ describe("대표 로그인", () => {
     await expect(auth.requireAdmin(undefined)).rejects.toBeInstanceOf(AuthError);
     await expect(auth.requireAdmin("")).rejects.toBeInstanceOf(AuthError);
     await expect(auth.requireAdmin("not-a-real-session-token")).rejects.toBeInstanceOf(AuthError);
+    // 화면에서 쓰는 check() 도 같은 판단 (예외 대신 null → 로그인 화면으로)
+    expect(await auth.check(undefined)).toBeNull();
+    expect(await auth.check("A".repeat(43))).toBeNull();
   });
 
   it("틀린 비밀번호는 로그인 실패", async () => {

@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createFileDb, type Db } from "./db";
 import { ApplicationService } from "./applications";
-import { AdminAuth, AuthError } from "./auth";
+import { AdminAuth } from "./auth";
 import { DevDbCalendar } from "./calendar/fake";
 import { loadOptions } from "./config";
 
@@ -34,10 +34,8 @@ export function ctx(): Promise<Ctx> {
 export async function requireAdminOrRedirect(): Promise<{ username: string }> {
   const { auth } = await ctx();
   const token = (await cookies()).get(ADMIN_COOKIE)?.value;
-  try {
-    return await auth.requireAdmin(token);
-  } catch (e) {
-    if (e instanceof AuthError) redirect("/admin/login");
-    throw e;
-  }
+  // instanceof 대신 null 검사: 번들이 클래스를 여러 청크로 복제해도 안전하게 로그인 화면으로 보낸다
+  const who = await auth.check(token);
+  if (!who) redirect("/admin/login");
+  return who;
 }
