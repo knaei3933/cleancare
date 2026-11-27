@@ -34,7 +34,7 @@ with sync_playwright() as p:
 
     # 1. 고객 폼: 짧은 기간을 먼저 넣어 경고 띠를 보여 준다
     c.goto(f"{BASE}/apply")
-    c.fill("#moveInDate", (start + timedelta(days=1)).isoformat())
+    c.fill("#moveInDate", start.isoformat())
     c.fill("#name", "테스트 김하나")
     c.fill("#addressJa", "東京都架空区見本町1-2-3")
     c.fill("#buildingNameJa", "サンプルハイツ")
@@ -77,7 +77,7 @@ with sync_playwright() as p:
     a.click("table.apps a")
     a.wait_for_selector(".approve")
     a.fill("#deliveryDate", pick.isoformat())
-    a.select_option("#timeSlotId", "pm1")
+    a.check("input[name=timeSlotId][value=pm]", force=True)
     a.check("input[name=discountApplied]")
     shot(a, "06_admin_approve_panel.png")
     a.click(".approve button.primary")
@@ -111,16 +111,21 @@ with sync_playwright() as p:
     a.goto(f"{BASE}/admin/calendar")
     shot(a, "13_dev_calendar_reapproved.png")
 
-    # 5. 고객: 취소
+    # 5. 고객: 취소 요청 → 대표가 취소 승인
     c.goto(link)
     c.reload()
     c.wait_for_selector(".status-card")
-    c.click("text=신청 취소하기")
+    c.click("text=취소 요청하기")
     shot(c, "14_customer_cancel_confirm.png", full=False)
-    c.click("text=네, 취소합니다")
-    c.wait_for_selector(".status-card.st-cancelled")
-    shot(c, "15_customer_cancelled.png", full=False)
+    c.click("text=네, 취소를 요청합니다")
+    c.wait_for_selector("text=취소 요청 확인 중")
+    shot(c, "15_customer_cancel_requested.png", full=False)
 
+    a.goto(f"{BASE}/admin")
+    a.click("table.apps a")
+    a.wait_for_selector(".cancel-req")
+    a.click(".cancel-req button.danger")
+    a.wait_for_selector(".status-pill.st-cancelled")
     a.goto(f"{BASE}/admin")
     shot(a, "16_admin_list_cancelled.png")
     a.goto(f"{BASE}/admin/calendar")
