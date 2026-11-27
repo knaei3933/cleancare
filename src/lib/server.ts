@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
-import path from "node:path";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { createFileDb, type Db } from "./db";
+import { createDbFromEnv, type Db } from "./db";
 import { ApplicationService } from "./applications";
 import { AdminAuth } from "./auth";
 import { DevDbCalendar } from "./calendar/fake";
@@ -10,17 +9,18 @@ import { calendarConfigFromEnv } from "./calendar/config";
 import { GoogleCalendarGateway, oauthRefreshTokenProvider, serviceAccountTokenProvider } from "./calendar/google";
 import type { CalendarGateway } from "./calendar/types";
 import { loadOptions } from "./config";
+import { buildConsentDocs, consentSettingsFromEnv, type ConsentDocs } from "./consent";
 
 export const ADMIN_COOKIE = "cc_admin";
 
 /** devCalendar 는 CALENDAR_PROVIDER=fake 일 때만 있다 */
-type Ctx = { db: Db; svc: ApplicationService; auth: AdminAuth; devCalendar: DevDbCalendar | null; calendarProvider: "fake" | "google" };
+type Ctx = { db: Db; svc: ApplicationService; auth: AdminAuth; devCalendar: DevDbCalendar | null; calendarProvider: "fake" | "google"; consent: ConsentDocs };
 
 const g = globalThis as unknown as { __intakeCtx?: Promise<Ctx> };
 
 async function build(): Promise<Ctx> {
-  const dir = process.env.DATA_DIR ?? path.join(process.cwd(), "data", "pglite");
-  const db = await createFileDb(dir);
+  // DATABASE_URL 이 있으면 Postgres, 없으면 PGlite (DATA_DIR)
+  const db = await createDbFromEnv(process.env, process.cwd());
   const cal = calendarConfigFromEnv(process.env);
   let calendar: CalendarGateway;
   let devCalendar: DevDbCalendar | null = null;
@@ -50,12 +50,26 @@ async function build(): Promise<Ctx> {
     devCalendar = new DevDbCalendar(db);
     calendar = devCalendar;
   }
-  const svc = new ApplicationService(db, calendar, loadOptions());
+  const settings = consentSettingsFromEnv(process.env); // 보관 기간 값이 이상하면 여기서 시작을 멈춘다
+  const consent = buildConsentDocs(settings);
+  const svc = new ApplicationService(db, calendar, loadOptions(), undefined, { consent, retention: settings.retention });
   await svc.migrateLegacyTimeSlots();
+  // 보관 기간 (RETENTION_DAYS_*): 설정했을 때만. 시작할 때 한 번, 그 뒤 1시간마다.
+  if (settings.retention.doneDays !== null || settings.retention.closedDays !== null) {
+    // 건수만 로그에 (신청 id·개인정보는 찍지 않는다)
+    const purge = async () => {
+      const r = await svc.purgeExpired();
+      if (r.done || r.closed || r.keptCalendarNotRemoved) {
+        console.log(`retention: deleted done=${r.done} closed=${r.closed}; kept (calendar event not removed yet)=${r.keptCalendarNotRemoved}`);
+      }
+    };
+    await purge();
+    setInterval(() => void purge().catch(() => console.error("retention purge failed")), 3600_000).unref();
+  }
   const username = process.env.ADMIN_USERNAME;
   const passwordHash = process.env.ADMIN_PASSWORD_HASH;
   const auth = new AdminAuth(db, username && passwordHash ? { username, passwordHash } : null);
-  return { db, svc, auth, devCalendar, calendarProvider: cal.provider };
+  return { db, svc, auth, devCalendar, calendarProvider: cal.provider, consent };
 }
 
 export function ctx(): Promise<Ctx> {

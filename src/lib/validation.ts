@@ -29,7 +29,7 @@ export type ApplicationData = {
   rangeEnd: string;
 };
 
-export type FieldErrors = Partial<Record<keyof ApplicationData | "privacyConsent", string>>;
+export type FieldErrors = Partial<Record<keyof ApplicationData | "privacyConsent" | "calendarConsent", string>>;
 export type ValidationResult = { ok: true; value: ApplicationData } | { ok: false; errors: FieldErrors };
 
 const MAX_SHORT = 200;
@@ -152,7 +152,9 @@ export function validateApplication(
     }
   }
 
+  // 동의는 둘 다 필수 (① 개인정보 수집·이용 ② Google 캘린더 기록). 문구의 판은 서비스가 확인한다.
   if (str(raw.privacyConsent) !== "yes") e.privacyConsent = "개인정보 수집·이용에 동의해 주세요.";
+  if (str(raw.calendarConsent) !== "yes") e.calendarConsent = "Google 캘린더에 배송 일정을 기록하는 것에 동의해 주세요.";
 
   return Object.keys(e).length > 0 ? { ok: false, errors: e } : { ok: true, value };
 }

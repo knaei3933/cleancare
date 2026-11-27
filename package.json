@@ -14,11 +14,13 @@
   "dependencies": {
     "@electric-sql/pglite": "0.5.15",
     "next": "15.5.29",
+    "pg": "8.23.1",
     "react": "19.2.9",
     "react-dom": "19.2.9"
   },
   "devDependencies": {
     "@types/node": "20.19.25",
+    "@types/pg": "8.23.1",
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
     "typescript": "5.9.3",

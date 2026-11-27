@@ -98,6 +98,12 @@ input[type="date"] { appearance: none; }
 .check { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0 14px; }
 .check input { width: 22px; height: 22px; margin: 2px 0 0; accent-color: var(--accent); flex: none; }
 .consent { border-top: 1px solid var(--line); padding-top: 20px; margin-bottom: 8px; }
+.consent-item { margin-bottom: 18px; }
+.consent-doc { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; font-size: 0.9rem; }
+.consent-doc summary { cursor: pointer; font-weight: 600; }
+.consent-doc h3 { font-size: 0.9rem; margin: 12px 0 4px; }
+.consent-doc p, .consent-doc ul { margin: 0 0 4px; }
+.consent-doc ul { padding-left: 1.2em; }
 
 button { font: inherit; min-height: 48px; padding: 10px 18px; border-radius: var(--radius-s); border: 1px solid #b9c7c1; background: var(--paper); color: var(--ink); cursor: pointer; }
 button:disabled { opacity: 0.55; cursor: not-allowed; }

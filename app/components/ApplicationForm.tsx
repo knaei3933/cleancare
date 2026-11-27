@@ -3,11 +3,14 @@
 import { useActionState, useEffect, useState, type ReactNode } from "react";
 import type { IntakeOptions, Option } from "@/src/lib/config";
 import type { FormState } from "@/src/lib/form";
+import type { ConsentDoc, ConsentDocs } from "@/src/lib/consent";
 import type { RawForm } from "@/src/lib/validation";
 import { RangeStrip } from "./RangeStrip";
 
 type Props = {
   options: IntakeOptions;
+  /** 동의 문구 두 가지 (서버가 설정으로 만든 것. 판도 함께 보낸다) */
+  consent: ConsentDocs;
   earliest: string;
   action: (prev: FormState, fd: FormData) => Promise<FormState>;
   initial?: RawForm;
@@ -21,7 +24,7 @@ type Props = {
 const s = (v: RawForm[string]) => (Array.isArray(v) ? (v[0] ?? "") : (v ?? ""));
 const arr = (v: RawForm[string]) => (Array.isArray(v) ? v : v ? [v] : []);
 
-export function ApplicationForm({ options: o, earliest, action, initial = {}, hidden = {}, submitLabel, onDone, onSaved }: Props) {
+export function ApplicationForm({ options: o, consent, earliest, action, initial = {}, hidden = {}, submitLabel, onDone, onSaved }: Props) {
   const [state, formAction, pending] = useActionState(action, { seq: 0, ok: false });
   const values = state.values ?? initial;
   const err = state.errors ?? {};
@@ -144,18 +147,50 @@ export function ApplicationForm({ options: o, earliest, action, initial = {}, hi
         <RangeStrip start={range.start} end={range.end} minDays={o.delivery.minRangeDays} maxDays={o.delivery.maxRangeDays} />
       </fieldset>
 
-      <div className="consent">
-        <label className="check">
-          <input type="checkbox" name="privacyConsent" value="yes" defaultChecked={s(values.privacyConsent) === "yes"} />
-          <span>입력한 개인정보를 배송·연락 목적으로만 쓰는 것에 동의합니다.</span>
-        </label>
-        {err.privacyConsent && <p className="error">{err.privacyConsent}</p>}
-      </div>
+      <fieldset className="consent">
+        <legend>동의 (둘 다 필수)</legend>
+        <ConsentBox doc={consent.privacy} name="privacyConsent" versionName="consentPrivacyVersion" checked={s(values.privacyConsent) === "yes"} error={err.privacyConsent} />
+        <ConsentBox doc={consent.calendar} name="calendarConsent" versionName="consentCalendarVersion" checked={s(values.calendarConsent) === "yes"} error={err.calendarConsent} />
+      </fieldset>
 
       <button type="submit" className="primary" disabled={pending}>
         {pending ? "보내는 중…" : submitLabel}
       </button>
     </form>
+  );
+}
+
+function ConsentBox({ doc, name, versionName, checked, error }: { doc: ConsentDoc; name: string; versionName: string; checked: boolean; error?: string }) {
+  return (
+    <div className={`consent-item${error ? " has-error" : ""}`}>
+      <input type="hidden" name={versionName} value={doc.version} />
+      <details className="consent-doc">
+        <summary>{doc.title} — 전문 보기</summary>
+        {doc.sections.map((sec) => (
+          <section key={sec.heading}>
+            <h3>{sec.heading}</h3>
+            {sec.lines.length === 1 ? (
+              <p>{sec.lines[0]}</p>
+            ) : (
+              <ul>
+                {sec.lines.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ))}
+      </details>
+      <label className="check">
+        <input type="checkbox" name={name} value="yes" defaultChecked={checked} aria-describedby={error ? `${name}-error` : undefined} />
+        <span>{doc.checkboxLabel}</span>
+      </label>
+      {error && (
+        <p className="error" id={`${name}-error`}>
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 

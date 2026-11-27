@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vitest";
+import { buildConsentDocs, consentSettingsFromEnv, UNSET } from "../src/lib/consent";
+import { validateApplication } from "../src/lib/validation";
+import { loadOptions } from "../src/lib/config";
+import { DEFAULT_CONSENT, FIXED_NOW, sampleForm, setup } from "./helpers";
+
+const opts = loadOptions();
+const text = (d: { title: string; sections: { heading: string; lines: string[] }[]; checkboxLabel: string }) =>
+  [d.title, d.checkboxLabel, ...d.sections.flatMap((s) => [s.heading, ...s.lines])].join("\n");
+
+describe("동의 문구 (두 가지로 나눔)", () => {
+  it("① 개인정보 수집·이용, ② Google 캘린더(미국 회사) 기록 — 둘 다 필수", () => {
+    const d = DEFAULT_CONSENT;
+    expect(d.privacy.required).toBe(true);
+    expect(d.calendar.required).toBe(true);
+    expect(text(d.privacy)).toContain("수집하는 항목");
+    expect(text(d.privacy)).toContain("이용 목적");
+    expect(text(d.calendar)).toContain("Google LLC(미국)");
+    expect(text(d.calendar)).toContain("들어가지 않는 것: 이름, 연락처, 이용 부동산, 입국 형태");
+    // ① 에는 Google 이야기를 섞지 않는다 (따로 동의받으므로)
+    expect(text(d.privacy)).not.toContain("Google");
+  });
+
+  it("사업자 이름·문의처·보관 기간이 비어 있으면 (미정)", () => {
+    expect(UNSET).toBe("(미정)");
+    const t = text(DEFAULT_CONSENT.privacy);
+    expect(t).toContain(`사업자 이름: ${UNSET}`);
+    expect(t).toContain(`연락 방법: ${UNSET}`);
+    expect(t).toContain(`배송이 끝난 신청: 배송일로부터 ${UNSET}`);
+    expect(t).toContain(`거절·취소된 신청: 거절·취소한 날로부터 ${UNSET}`);
+    expect(t).not.toContain("【");
+    expect(text(DEFAULT_CONSENT.calendar)).toContain(`${UNSET}(이)가 운영하는`);
+  });
+
+  it("설정을 넣으면 문구에 들어가고, 문구가 바뀌면 판(version)도 바뀐다", () => {
+    const set = buildConsentDocs({ businessName: "가상상사", contact: "카카오톡 demo_owner", retention: { doneDays: 365, closedDays: 180 } });
+    const t = text(set.privacy);
+    expect(t).toContain("사업자 이름: 가상상사");
+    expect(t).toContain("연락 방법: 카카오톡 demo_owner");
+    expect(t).toContain("배송이 끝난 신청: 배송일로부터 365일 뒤");
+    expect(t).toContain("거절·취소된 신청: 거절·취소한 날로부터 180일 뒤");
+    expect(set.privacy.version).not.toBe(DEFAULT_CONSENT.privacy.version);
+    expect(set.calendar.version).not.toBe(DEFAULT_CONSENT.calendar.version);
+    // 같은 설정이면 같은 판
+    const again = buildConsentDocs({ businessName: "가상상사", contact: "카카오톡 demo_owner", retention: { doneDays: 365, closedDays: 180 } });
+    expect(again.privacy.version).toBe(set.privacy.version);
+    expect(set.privacy.version).toMatch(/^privacy-v1-[0-9a-f]{12}$/);
+    expect(set.calendar.version).toMatch(/^calendar-v1-[0-9a-f]{12}$/);
+  });
+
+  it("환경 변수에서 읽는다 (공백만이면 미정)", () => {
+    const s = consentSettingsFromEnv({ BUSINESS_NAME: "  가상상사 ", PRIVACY_CONTACT: "   ", RETENTION_DAYS_DONE: "30" });
+    expect(s).toEqual({ businessName: "가상상사", contact: null, retention: { doneDays: 30, closedDays: null } });
+  });
+});
+
+describe("폼 검사: 체크 두 개", () => {
+  it("둘 다 있어야 통과", () => {
+    expect(validateApplication(sampleForm(), opts, FIXED_NOW).ok).toBe(true);
+    const a = validateApplication(sampleForm({ privacyConsent: "" }), opts, FIXED_NOW);
+    const b = validateApplication(sampleForm({ calendarConsent: undefined }), opts, FIXED_NOW);
+    expect(a.ok).toBe(false);
+    if (!a.ok) expect(a.errors.privacyConsent).toBeTruthy();
+    expect(b.ok).toBe(false);
+    if (!b.ok) {
+      expect(b.errors.calendarConsent).toBeTruthy();
+      expect(b.errors.privacyConsent).toBeUndefined();
+    }
+  });
+});
+
+describe("신청에 동의 시각·문구 판을 남긴다", () => {
+  it("submit: 두 동의의 판과 시각을 저장", async () => {
+    const { svc } = await setup();
+    const res = await svc.submit(sampleForm());
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const v = (await svc.getForAdmin(res.id))!;
+    expect(v.consent.privacy).toEqual({ version: DEFAULT_CONSENT.privacy.version, at: FIXED_NOW });
+    expect(v.consent.calendar).toEqual({ version: DEFAULT_CONSENT.calendar.version, at: FIXED_NOW });
+  });
+
+  it("캘린더 동의가 없으면 저장하지 않는다 (서버)", async () => {
+    const { svc, db } = await setup();
+    const res = await svc.submit(sampleForm({ calendarConsent: "" }));
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.errors?.calendarConsent).toBeTruthy();
+    expect(await db.query("select 1 from applications")).toHaveLength(0);
+  });
+
+  it("화면에 보였던 판이 지금의 판과 다르면 다시 확인하게 한다 (문구가 그 사이 바뀜)", async () => {
+    const { svc, db } = await setup();
+    const res = await svc.submit(sampleForm({ consentCalendarVersion: "calendar-v1-000000000000" }));
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.errors?.calendarConsent).toMatch(/바뀌었/);
+    const res2 = await svc.submit(sampleForm({ consentPrivacyVersion: undefined }));
+    expect(res2.ok).toBe(false);
+    if (!res2.ok) expect(res2.errors?.privacyConsent).toMatch(/바뀌었/);
+    expect(await db.query("select 1 from applications")).toHaveLength(0);
+  });
+
+  it("고객이 고칠 때: 판이 같으면 처음 동의 시각 그대로, 판이 바뀌었으면 새 판·새 시각 + 기록", async () => {
+    const newer = buildConsentDocs({ businessName: "가상상사", contact: null, retention: { doneDays: null, closedDays: null } });
+    const later = new Date("2026-12-02T01:00:00Z");
+    const t1 = await setup();
+    const r = await t1.svc.submit(sampleForm());
+    if (!r.ok) throw new Error("submit failed");
+    t1.setNow(later);
+    const u = await t1.svc.updateByCustomer(r.token, sampleForm({ contact: "kakao: test_user_001" }), 1);
+    expect(u.ok).toBe(true);
+    expect((await t1.svc.getForAdmin(r.id))!.consent.privacy?.at).toEqual(FIXED_NOW);
+
+    // 같은 DB 를 새 문구로 띄운 서비스 (대표가 사업자 이름을 넣고 다시 시작한 상황)
+    const { ApplicationService } = await import("../src/lib/applications");
+    const svc2 = new ApplicationService(t1.db, t1.calendar, opts, { now: () => later }, { consent: newer });
+    const old = await svc2.updateByCustomer(r.token, sampleForm({ contact: "kakao: test_user_002" }), 2);
+    expect(old.ok).toBe(false); // 옛 판을 보고 보냄 → 다시 확인
+    const ok = await svc2.updateByCustomer(
+      r.token,
+      sampleForm({ contact: "kakao: test_user_002", consentPrivacyVersion: newer.privacy.version, consentCalendarVersion: newer.calendar.version }),
+      2,
+    );
+    expect(ok.ok).toBe(true);
+    const v = (await svc2.getForAdmin(r.id))!;
+    expect(v.consent.privacy).toEqual({ version: newer.privacy.version, at: later });
+    expect(v.consent.calendar).toEqual({ version: newer.calendar.version, at: later });
+    const h = await svc2.history(r.id);
+    expect(h.some((e) => e.action === "consent_renewed")).toBe(true);
+  });
+});

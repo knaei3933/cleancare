@@ -1,10 +1,12 @@
 import { loadOptions } from "@/src/lib/config";
 import { addDays, todayIn } from "@/src/lib/dates";
+import { ctx } from "@/src/lib/server";
 import { MyClient } from "./MyClient";
 
 export const dynamic = "force-dynamic";
 
-export default function MyPage() {
+export default async function MyPage() {
+  const { consent } = await ctx();
   const options = loadOptions();
   const earliest = addDays(todayIn(options.delivery.timeZone, new Date()), options.delivery.minStartOffsetDays);
   return (
@@ -13,7 +15,7 @@ export default function MyPage() {
         <p className="brand">클린케어</p>
         <h1>내 입주 신청</h1>
       </header>
-      <MyClient options={options} earliest={earliest} />
+      <MyClient options={options} consent={consent} earliest={earliest} />
     </main>
   );
 }

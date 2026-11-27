@@ -49,6 +49,7 @@ def fill_form(page, name, move_in=None, rs=None, re_=None):
     page.fill("#rangeStart", (rs or start).isoformat())
     page.fill("#rangeEnd", (re_ or end).isoformat())
     page.check("input[name=privacyConsent]", force=True)
+    page.check("input[name=calendarConsent]", force=True)
 
 
 def submit(page):
@@ -82,6 +83,26 @@ with sync_playwright() as p:
     check("폼: 6일 범위는 저장 안 됨", not submit(c))
     fill_form(c, "가상 경계3", move_in=date.today() - timedelta(days=400))
     check("폼: 입주일이 1년보다 더 과거면 저장 안 됨", not submit(c))
+
+    # ── 1b. 동의 두 가지 (둘 다 필수, 문구의 판이 다르면 다시 확인)
+    fill_form(c, "가상 동의1")
+    c.uncheck("input[name=calendarConsent]", force=True)
+    ok = submit(c)
+    msg = c.locator("#calendarConsent-error").text_content() if c.locator("#calendarConsent-error").count() else ""
+    check("동의: ② Google 캘린더 동의 없이는 저장 안 됨", not ok and "Google 캘린더" in (msg or ""), msg)
+    fill_form(c, "가상 동의2")
+    c.uncheck("input[name=privacyConsent]", force=True)
+    check("동의: ① 개인정보 동의 없이는 저장 안 됨", not submit(c) and c.locator("#privacyConsent-error").count() == 1)
+    fill_form(c, "가상 동의3")
+    c.evaluate("() => { document.querySelector('input[name=consentPrivacyVersion]').value = 'privacy-v1-000000000000'; }")
+    ok = submit(c)
+    msg = c.locator("#privacyConsent-error").text_content() if c.locator("#privacyConsent-error").count() else ""
+    check("동의: 화면의 판이 서버의 판과 다르면 저장 안 됨", not ok and "바뀌었" in (msg or ""), msg)
+    c.goto(f"{BASE}/apply")
+    c.click("text=① 개인정보 수집·이용 안내 — 전문 보기")
+    body = c.locator(".consent").text_content() or ""
+    check("동의: 전문에 미설정 칸은 (미정)", "사업자 이름: (미정)" in body and "Google LLC(미국)" in body, body[:120])
+    shot(c, "v3_01_consent_two_checks.png")
 
     # ── 2. 신청 횟수 제한 (같은 곳 5번까지)
     cl = phone("192.0.2.50").new_page()
@@ -146,6 +167,21 @@ with sync_playwright() as p:
     a.goto(f"{BASE}/admin/calendar")
     cal = a.locator(".cal-list").text_content() or ""
     check("승인: 캘린더에 13:00~19:00 일정", "13:00~19:00" in cal, cal[:80])
+
+    # ── 4b. 고객이 고칠 때도 동의 두 가지를 다시 받는다
+    cust.goto(link1)
+    cust.reload()
+    cust.wait_for_selector(".status-card")
+    cust.click("text=신청 내용 바꾸기")
+    cust.fill("#roomNumber", "305")
+    cust.click("button.primary >> text=바꾼 내용 저장")
+    cust.wait_for_selector(".banner-error")
+    check("고치기: 동의 체크 없이는 저장 안 됨", cust.locator("#privacyConsent-error").count() == 1 and cust.locator("#calendarConsent-error").count() == 1)
+    cust.check("input[name=privacyConsent]", force=True)
+    cust.check("input[name=calendarConsent]", force=True)
+    cust.click("button.primary >> text=바꾼 내용 저장")
+    cust.wait_for_selector(".status-card.st-changed")
+    check("고치기: 동의하면 저장 → 변경 확인 중", cust.locator(".status-card.st-changed").count() == 1)
 
     # ── 5. 고객 취소 요청 → 일정은 남고 표시 → 대표 취소 승인 → 삭제
     cust.goto(link1)

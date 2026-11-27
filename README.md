@@ -3,7 +3,7 @@
 고객이 웹 폼으로 입주 물품과 **배송 희망 기간**을 보내고, 대표가 확인해 **승인할 때만** 캘린더에 배송 일정이 들어가는 작은 앱.
 고객은 신청마다 받는 비밀 링크로 언제든 내용을 확인·변경·취소할 수 있다.
 
-- 기술: Next.js 15 (App Router) + TypeScript + PGlite(프로젝트 폴더 안에서 도는 Postgres, 외부 DB 없음)
+- 기술: Next.js 15 (App Router) + TypeScript + DB 는 둘 중 하나: `DATABASE_URL` 이 있으면 **Postgres**(`pg`), 없으면 **PGlite**(프로젝트 폴더 안에서 도는 Postgres, 기본). 같은 마이그레이션·같은 테스트가 둘 다에서 돈다.
 - 캘린더: `CalendarGateway` 인터페이스. 기본은 개발용 가짜(`DevDbCalendar`, DB 표에 저장). `CALENDAR_PROVIDER=google` 로 Google Calendar API 구현(`GoogleCalendarGateway`)으로 바꾼다 (아래 "Google 캘린더에 연결하기"). 실제 Google 에는 아직 연결해 본 적이 없다.
 - 화면 언어: 고객·대표 모두 한국어. 주소·맨션 이름 칸은 일본어로 입력.
 
@@ -21,7 +21,7 @@ npm run dev                      # 개발용 (같은 server.mjs, 핫 리로드)
 
 - 고객 폼: `http://127.0.0.1:3471/apply` (대표가 카카오톡으로 이 링크를 보낸다)
 - 대표 화면: `http://127.0.0.1:3471/admin` (로그인 필요)
-- 데이터: `data/pglite/` (git 제외). 다른 곳에 두려면 `DATA_DIR=/경로`.
+- 데이터: `data/pglite/` (git 제외). 다른 곳에 두려면 `DATA_DIR=/경로`. Postgres 를 쓰려면 `DATABASE_URL=postgres://…` (그러면 `DATA_DIR` 은 안 씀).
 - 듣는 주소·포트: `HOST`(기본 127.0.0.1)·`PORT`(기본 3471).
 - **`next start` 를 직접 쓰지 말고 `npm start`(server.mjs)** 를 쓴다. server.mjs 가 요청을 보낸 곳(IP)을 정해 앱에 넘긴다. `next start`·`next dev` 로 직접 띄우면 앱은 보낸 곳을 모두 하나("direct")로 센다 (안전하지만, 한 사람이 잠기면 모두 잠긴다).
 - 서버를 띄울 때 예전 시간대 id(직전 버전의 `pm1`·`pm2`·`eve`)가 남은 신청은 자동으로 옮긴다: 시작이 13시 전 → 오전(am), 13시부터 → 오후(pm), 모르는 id → 시간대 없음(종일). 옮긴 신청은 목록 위로 올라오고(확인 표시), 기록에 `time_slot_migrated`(전/후)가 남고, 캘린더가 다시 맞춰진다. 대표는 그 신청을 열어 시간대를 확인한다. 가능하면 대표의 시험은 새 `DATA_DIR` 로 한다.
@@ -101,8 +101,12 @@ npm run dev                      # 개발용 (같은 server.mjs, 핫 리로드)
 ## 테스트
 
 ```sh
-npx vitest run       # 검사·신청·승인·변경·취소 요청/승인·거절·겹침·토큰·로그인 잠금·세션·보낸 곳·Google(가짜 서버)
+npx vitest run       # 검사·신청·승인·변경·취소 요청/승인·거절·겹침·토큰·로그인 잠금·세션·보낸 곳·Google(가짜 서버)·DB·동의·보관 기간
 npx tsc --noEmit
+# 같은 테스트를 Postgres 에서: 버릴 Postgres 를 띄우고 TEST_DATABASE_URL 을 준다 (테스트마다 새 schema, 끝나면 지움)
+docker run -d --name intake-pg-test -e POSTGRES_PASSWORD=<임시값> -p 127.0.0.1:55432:5432 postgres:17-alpine
+TEST_DATABASE_URL=postgres://postgres:<임시값>@127.0.0.1:55432/postgres npx vitest run
+docker rm -f intake-pg-test
 ```
 
 ## Google 캘린더에 연결하기
@@ -151,9 +155,97 @@ npx tsc --noEmit
 - 오류는 코드만(`GOOGLE_<상태>`, `GOOGLE_NETWORK`, `GOOGLE_AUTH`). 요청·응답 본문과 토큰은 기록하지 않는다.
 - 토큰: 서비스 계정은 RS256 JWT → `oauth2.googleapis.com/token`, 만료 1분 전까지 재사용.
 
-## 다른 Postgres 로 옮길 때
+## DB: PGlite / Postgres
 
-`src/lib/db.ts` 의 `Db` 인터페이스(`query`, `transaction`)만 맞추면 된다. `pg` 의 Pool 로 같은 두 함수를 구현하고 `SCHEMA` 를 실행하면 된다. (지금은 의존성을 늘리지 않으려고 넣지 않았다.)
+- `src/lib/db.ts`: `DATABASE_URL` 이 있으면 `pg` Pool, 없으면 PGlite. `postgres://`·`postgresql://` 가 아닌 값이면 시작하지 않는다 (오타로 PGlite 에 조용히 쓰지 않게).
+- 마이그레이션(`SCHEMA`, `create/alter … if not exists`)은 시작할 때 자동. Postgres 에서는 `pg_advisory_xact_lock` 을 잡고 한 트랜잭션으로 돌려서, 프로세스가 동시에 떠도 겹치지 않는다.
+- 서버는 시작할 때(`instrumentation.ts`) DB 연결·마이그레이션·보관 기간 삭제를 하고, 설정이 잘못되었으면 멈춘다 (첫 요청을 기다리지 않음).
+- 시간 제한: 연결 10초, 문장 하나 30초, 트랜잭션 안에서 멈춘 연결 60초. DB 에 닿지 않으면 10초 뒤 `startup failed: … connection timeout` 으로 멈춘다 (Docker 는 다시 띄운다).
+- 비밀번호는 `DATABASE_URL` 에 넣지 않고 `PGPASSWORD` 로 준다 (`@ / : # %` 같은 문자를 URL 인코딩할 필요가 없다). URL 에 비밀번호가 있으면 그것을 쓴다.
+- 동시에 오는 요청: 신청 횟수 제한은 보낸 곳마다 `pg_advisory_xact_lock` 으로 한 줄로 세워 센다. 로그인은 보낸 곳마다 같은 잠금으로 한 줄로 세워, 잠금 확인 → 비밀번호 검사 → 실패 기록을 한 트랜잭션에서 한다 (동시에 보내도 5번째에서 멈춘다). 실패 수는 DB 안에서 한 문장(`failures = failures + 1`)으로 더한다. (PGlite 는 연결이 하나라 원래 한 줄)
+- 지금 PGlite 에 있는 데이터를 Postgres 로 옮기는 도구는 없다 (시험 데이터뿐이라 공개는 빈 DB 로 시작).
+
+## 동의 (두 가지, 둘 다 필수)
+
+신청서·고치기 화면에 체크 두 개. 각각 "전문 보기" 로 문구 전체가 펼쳐진다 (`src/lib/consent.ts`, 문구는 `drafts/privacy-consent-ko.md` 의 안 — **전문가 검토 전 초안**).
+
+1. **개인정보 수집·이용** — 수집 항목, 이용 목적, 보관 기간, 제3자 제공, 안전 관리, 본인의 권리, 문의처
+2. **Google 캘린더(Google LLC, 미국)에 기록** — 들어가는 항목 / 들어가지 않는 항목(이름·연락처·이용 부동산·입국 형태), 보는 사람
+
+| 설정 (환경 변수) | 문구에 들어가는 곳 | 비우면 |
+|---|---|---|
+| `BUSINESS_NAME` | 사업자 이름 | (미정) |
+| `PRIVACY_CONTACT` | 연락 방법 (문의처) | (미정) |
+| `RETENTION_DAYS_DONE` / `RETENTION_DAYS_CLOSED` | 보관 기간 ("배송일로부터 N일 뒤 지웁니다") | (미정) |
+
+- 신청에는 **동의한 시각과 문구의 판**이 남는다 (`consent_privacy_version/_at`, `consent_calendar_version/_at`). 판 = `privacy-v1-<문구 전체 SHA-256 앞 12자>` — 문구가 한 글자라도 바뀌면 판이 바뀐다. 대표 상세 화면에 보인다.
+- 화면이 보여 준 판을 숨은 칸으로 함께 보내고, 서버의 지금 판과 다르면 저장하지 않고 "동의 문구가 바뀌었습니다" 를 보인다.
+- 고객이 고칠 때도 두 체크를 다시 받는다. 판이 같으면 처음 동의 시각을 그대로 두고, 판이 바뀌었으면 새 판·새 시각으로 바꾸고 기록(`consent_renewed`)을 남긴다.
+- 동의를 나누기 전의 신청은 기록이 비어 있다 ("기록 없음").
+- 문구의 틀(문장)을 고치면 `consent.ts` 의 `TEMPLATE` 번호도 올린다.
+
+## 보관 기간이 지난 신청 지우기
+
+- `RETENTION_DAYS_DONE` (배송 완료) · `RETENTION_DAYS_CLOSED` (거절·취소). **비어 있으면 아무것도 지우지 않는다 (기본은 끔).** 1 이상의 정수만 받고, 이상한 값(`0`, `abc`, `1.5`…)이면 서버가 시작하지 않는다.
+- 배송 완료 = 승인 상태이고 취소 요청이 없는 신청. **배송일 + N일 이 되는 날(일본 시간 0시)부터** 지운다. (예: 배송일 12/7, N=30 → 1/6 0:00 부터. 1/5 23:59 에는 남는다)
+- 거절·취소 = 거절·취소한 시각의 **일본 날짜 + N일** 이 되는 날부터.
+- 승인 대기·변경 확인 중·취소 요청 중인 신청은 지우지 않는다.
+- **지우는 방법: 신청 행을 통째로 지운다** (처리 기록 `application_history` 도 함께). 남기는 것은 `retention_purges` 의 "언제·어느 쪽(done/closed)·며칠 기준·몇 건" 뿐 (신청 id·개인정보 없음). 개인정보 칸만 비우는 방식은 처리 기록(변경 전/후 값·거절 코멘트)에도 개인정보가 있어 빠뜨리기 쉬워서 고르지 않았다.
+- **캘린더 일정은 건드리지 않는다.** Google 캘린더에 남은 지난 일정(주소 포함)은 대표가 따로 정리한다.
+- 거절·취소 때 **일정 삭제가 실패해 남아 있는 신청은 지우지 않는다** (승인된 적이 있고, 캘린더가 지금 상태로 맞춰졌다고 기록되지 않은 것). 지우면 주소가 든 일정이 남고 "캘린더 다시 반영" 도 할 수 없기 때문. 대표가 관리 화면에서 "캘린더 다시 반영" 을 해서 지워지면 다음 번에 지운다. 남긴 건수는 서버 로그에 `retention: … kept (calendar event not removed yet)=N` 으로 나온다 (건수만).
+- 서버가 시작할 때 한 번, 그 뒤 1시간마다 돈다.
+- 백업(아래)에는 지우기 전의 데이터가 `BACKUP_KEEP_DAYS` 동안 남는다.
+
+## 공개 (Docker: app · Postgres · Caddy · 백업)
+
+`Dockerfile`, `docker-compose.yml`, `Caddyfile`, `ops/backup.sh`, `.env.example`. (`compose.e2e.yml`·`ops/Caddyfile.e2e` 는 **시험 전용**, 공개에 쓰지 않는다)
+
+- 밖으로 열리는 것은 Caddy 의 80/443 뿐. app(3471)·postgres(5432) 는 컨테이너 사이에서만.
+- Caddy: `DOMAIN` 에 도메인을 넣으면 HTTPS 인증서를 자동으로 받고 갱신한다. 손님이 보낸 `X-Forwarded-For` 는 믿지 않고 다시 쓴다 → 앱은 `TRUSTED_PROXY_HOPS=1`. **앞에 CDN 을 두지 않는다.**
+- 앱 이미지는 node 사용자로 돌고, 비밀 값은 이미지에 넣지 않는다 (모두 실행할 때 환경 변수). Google 키는 `SECRETS_DIR` 폴더를 읽기 전용으로 붙여 `/run/intake-secrets/<파일>` 로 읽는다.
+- 백업: `backup` 컨테이너가 매일 `BACKUP_AT`(일본 시간, 기본 03:30) 이후 `pg_dump -Fc` 를 `BACKUP_DIR`(기본 `./backups`)에 뜨고, `BACKUP_KEEP_DAYS`(기본 14)일보다 오래된 것을 지운다. 앱의 마이그레이션이 끝나기 전(신청 표가 없을 때)에는 뜨지 않는다 (빈 dump 방지, 5분 뒤 다시 봄). 파일은 권한 600, 주인은 `BACKUP_UID`/`BACKUP_GID`(기본 1000:1000 — 서버의 작업 사용자 `id -u`/`id -g` 로 맞춘다) → **sudo 없이** 밖으로 가져가고 되돌릴 수 있다.
+  - 지금 한 번 뜨기: `docker compose exec backup sh /backup.sh once`
+  - 되돌리기 (서버의 작업 사용자로, sudo 없이):
+    ```sh
+    docker compose stop app
+    docker compose exec -T postgres pg_restore -U intake -d intake --clean --if-exists --no-owner < backups/intake-YYYYMMDD-HHMMSS.dump
+    docker compose start app
+    ```
+    또는 파일을 호스트에서 읽지 않고: `docker compose exec backup pg_restore -d intake --clean --if-exists --no-owner /backups/<파일>`
+  - 되돌리기 연습 (지금 DB 를 건드리지 않음): `docker compose exec backup sh -c 'createdb restore_check && pg_restore --no-owner -d restore_check /backups/<파일> && psql -d restore_check -c "select count(*) from applications"; dropdb restore_check'`
+  - **서버 밖으로도 옮겨 둔다** (서버가 통째로 없어지면 같이 없어지므로). 방법은 아래 "만드는 사람이 할 일" 6.
+
+### 공개 순서
+
+**대표가 할 일** (만드는 사람은 대신 가입·결제하지 않는다)
+
+1. 서버(VPS) 가입·결제 (추천: さくらのVPS 大阪 1GB, `drafts/deploy-plan.md`). 만드는 사람이 들어갈 수 있게 관리 화면에서 SSH 공개 키를 등록한다 (비밀번호를 채팅으로 보내지 않는다).
+2. 도메인: 회사 도메인의 하위 이름(예: `apply.<회사 도메인>`)을 쓸지, 새로 살지 정한다. DNS 에 서버 IP 를 넣을 사람을 정한다.
+3. 대표 로그인 비밀번호를 정하고, 만드는 사람과 함께 `npm run hash-password` 로 해시를 만든다 (비밀번호 자체는 대표만 안다).
+4. 동의 문구의 값: 사업자 이름, 문의처(연락 방법), 보관 기간(배송 완료 후 / 거절·취소 후 며칠). 가능하면 전문가 확인.
+5. Google 캘린더: 위 "Google 캘린더에 연결하기" 의 대표가 할 일. 키 파일은 만드는 사람에게 채팅·메일로 보내지 않는다 (서버에 직접 두는 방법을 함께 정한다).
+
+**만드는 사람이 할 일**
+
+1. 서버 기본 설정: OS 업데이트·자동 보안 업데이트, SSH 는 키로만, 방화벽은 22·80·443 만, Docker 설치.
+2. 작업 PC 에서 이미지를 만든다: `docker compose build` (1GB 서버에서는 `next build` 메모리가 모자랄 수 있다). `docker save move-in-intake:local | ssh <서버> docker load` 로 옮긴다 (레지스트리에 올리지 않는다).
+3. 서버에 이 폴더의 `docker-compose.yml`·`Caddyfile`·`ops/` 를 두고, `.env.example` 를 `.env` 로 복사해 값을 채운다 (`chmod 600 .env`). `POSTGRES_PASSWORD` 는 긴 무작위 값 (예: `openssl rand -hex 32`. URL 에 넣지 않으므로 특수 문자가 있어도 되지만, `.env` 에서 `$` 는 `$$` 로 적는다). `BACKUP_UID`/`BACKUP_GID` 는 작업 사용자의 `id -u`/`id -g`. Google 호출을 확인할 때만 `CALENDAR_DEBUG_LOG=1` (`.env.example` 에는 아직 이 이름이 없다). `DOMAIN`=도메인, `APP_BASE_URL=https://<도메인>`, `CALENDAR_PROVIDER=google` 등.
+4. DNS 가 서버를 가리키는지 확인한 뒤 `docker compose up -d` → `https://<도메인>/apply` 가 열리는지, 인증서가 붙었는지 본다.
+5. 확인: `BASE=https://<도메인> … python3 scripts/e2e_spoof.py` (가짜 XFF 로 제한을 못 피함), `scripts/smoke.sh`, `/admin` 은 로그인 필요, 쿠키에 `Secure`. 시험 신청은 끝나고 지운다.
+6. 백업을 서버 밖으로: 매일 작업 PC(또는 다른 저장소)로 `backups/` 를 가져오는 일을 정하고, **되돌리기 연습을 한 번** 한다.
+7. 업데이트: 새 이미지를 2번처럼 옮기고 `docker compose up -d app`. 되돌리기: 앞 이미지 태그로 `docker compose up -d app` (DB 마이그레이션은 추가만 하므로 앞 버전도 그대로 돈다).
+
+### 로컬에서 한 벌 띄워 보기 (HTTP)
+
+```sh
+# 값은 셸 환경 변수로 (또는 .env). 아래는 예시 이름만:
+export POSTGRES_PASSWORD=… ADMIN_USERNAME=owner ADMIN_PASSWORD_HASH='scrypt:…' DOMAIN=http://localhost HTTP_BIND=127.0.0.1:3320 HTTPS_BIND=127.0.0.1:34431
+docker compose up -d --build                        # 공개와 같은 모양 (TRUSTED_PROXY_HOPS=1)
+BASE=http://localhost:3320 ADMIN_USER=owner ADMIN_PASS=… python3 scripts/e2e_spoof.py
+docker compose -f docker-compose.yml -f compose.e2e.yml up -d   # e2e.py 용 (브라우저마다 다른 손님을 XFF 로 흉내)
+BASE=http://localhost:3320 ADMIN_USER=owner ADMIN_PASS=… python3 scripts/e2e.py /tmp/shots
+docker compose down -v                              # 끝나면 볼륨까지 지움
+```
 
 ## 화면 확인 스크립트
 

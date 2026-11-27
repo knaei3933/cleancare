@@ -3,8 +3,10 @@ import type { CalendarEvent, CalendarGateway } from "./calendar/types";
 import { CalendarUnavailableError } from "./calendar/types";
 import { labelOf, type IntakeOptions } from "./config";
 import { hashToken, looksLikeToken, newToken } from "./crypto";
-import { isIsoDate } from "./dates";
 import { validateApplication, type ApplicationData, type FieldErrors, type RawForm } from "./validation";
+import { addDays, isIsoDate, todayIn } from "./dates";
+import { buildConsentDocs, CONSENT_FIELDS, type ConsentDocs } from "./consent";
+import { RETENTION_OFF, type RetentionPolicy } from "./retention";
 
 /**
  * 상태
@@ -41,7 +43,11 @@ export type ApplicationView = {
   createdAt: Date;
   updatedAt: Date;
   cancelledAt: Date | null;
+  /** 동의한 문구의 판과 시각. 동의를 둘로 나누기 전의 신청은 null */
+  consent: { privacy: ConsentRecord | null; calendar: ConsentRecord | null };
 };
+
+export type ConsentRecord = { version: string; at: Date };
 
 export type HistoryEntry = {
   at: Date;
@@ -90,12 +96,17 @@ type Row = {
   calendar_version: number | null;
   created_at: Date;
   updated_at: Date;
+  consent_privacy_version: string | null;
+  consent_privacy_at: Date | null;
+  consent_calendar_version: string | null;
+  consent_calendar_at: Date | null;
 };
 
 const COLS = `id, status, change_requested, cancel_requested, cancel_requested_at, reject_comment, rejected_at, version, data,
   range_start::text as range_start, range_end::text as range_end,
   approved_delivery_date::text as approved_delivery_date, approved_time_slot, discount_applied, upgrade_applied, admin_note,
-  approved_at, cancelled_at, admin_attention, calendar_status, calendar_error, calendar_version, created_at, updated_at`;
+  approved_at, cancelled_at, admin_attention, calendar_status, calendar_error, calendar_version, created_at, updated_at,
+  consent_privacy_version, consent_privacy_at, consent_calendar_version, consent_calendar_at`;
 
 /**
  * 예전(직전 버전) 시간대 id 와 그 시작 시각. 지금 설정에 없는 id 는 migrateLegacyTimeSlots 가
@@ -138,7 +149,24 @@ function toView(r: Row): ApplicationView {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     cancelledAt: r.cancelled_at,
+    consent: {
+      privacy: r.consent_privacy_version && r.consent_privacy_at ? { version: r.consent_privacy_version, at: r.consent_privacy_at } : null,
+      calendar: r.consent_calendar_version && r.consent_calendar_at ? { version: r.consent_calendar_version, at: r.consent_calendar_at } : null,
+    },
   };
+}
+
+const CONSENT_CHANGED = "동의 문구가 바뀌었습니다. 새로고침한 뒤 문구를 다시 읽고 동의해 주세요.";
+
+/** 고객이 본 동의 문구의 판이 지금의 판과 같은지 (체크 자체는 validateApplication 이 본다) */
+function consentVersionErrors(raw: RawForm, docs: ConsentDocs): FieldErrors {
+  const e: FieldErrors = {};
+  for (const kind of ["privacy", "calendar"] as const) {
+    const f = CONSENT_FIELDS[kind];
+    const seen = raw[f.version];
+    if ((Array.isArray(seen) ? seen[0] : seen) !== docs[kind].version) e[f.check] = CONSENT_CHANGED;
+  }
+  return e;
 }
 
 function diff(a: ApplicationData, b: ApplicationData) {
@@ -156,12 +184,24 @@ export class ApplicationService {
   /** 같은 프로세스 안에서 신청별 캘린더 반영을 한 줄로 세운다 */
   private readonly syncChains = new Map<string, Promise<void>>();
 
+  private readonly consent: ConsentDocs;
+  private readonly retention: RetentionPolicy;
+
   constructor(
     private readonly db: Db,
     private readonly calendar: CalendarGateway,
     private readonly opts: IntakeOptions,
     private readonly clock: { now(): Date } = { now: () => new Date() },
-  ) {}
+    policy: { consent?: ConsentDocs; retention?: RetentionPolicy } = {},
+  ) {
+    this.retention = policy.retention ?? RETENTION_OFF;
+    this.consent = policy.consent ?? buildConsentDocs({ businessName: null, contact: null, retention: this.retention });
+  }
+
+  /** 신청서에 보여 줄 동의 문구 (판 포함) */
+  consentDocs(): ConsentDocs {
+    return this.consent;
+  }
 
   // ───────── 고객 ─────────
 
@@ -169,22 +209,27 @@ export class ApplicationService {
   async submit(raw: RawForm, meta: { source?: string } = {}): Promise<{ ok: true; id: string; token: string } | Fail> {
     const now = this.clock.now();
     const v = validateApplication(raw, this.opts, now);
-    if (!v.ok) return fail("INVALID", "입력 내용을 확인해 주세요.", v.errors);
+    const ce = consentVersionErrors(raw, this.consent);
+    if (!v.ok || Object.keys(ce).length > 0) return fail("INVALID", "입력 내용을 확인해 주세요.", { ...ce, ...(v.ok ? {} : v.errors) });
     const token = newToken();
     const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string } | Fail> => {
       if (meta.source !== undefined) {
         const src = hashToken(`submit:${meta.source}`);
         const { max, windowMinutes } = this.opts.submitLimit;
         const since = new Date(now.getTime() - windowMinutes * 60_000);
+        // REVIEW-pg M1: 같은 곳의 신청은 여기서 한 줄로 세운다 (세고 → 쓰는 사이에 다른 트랜잭션이 끼지 않게).
+        // 잠금은 트랜잭션이 끝나면 풀린다. PGlite 는 연결이 하나라 원래 한 줄이지만 같은 SQL 을 쓴다.
+        await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [src]);
         await tx.query("delete from submit_events where at < $1", [new Date(now.getTime() - 24 * 3600_000)]);
         const [{ n }] = await tx.query<{ n: number }>("select count(*)::int as n from submit_events where source_hash = $1 and at > $2", [src, since]);
         if (n >= max) return fail("RATE_LIMITED", `짧은 시간에 신청이 너무 많습니다. ${windowMinutes}분 뒤에 다시 보내 주세요.`);
         await tx.query("insert into submit_events (source_hash, at) values ($1, $2)", [src, now]);
       }
       const [row] = await tx.query<{ id: string }>(
-        `insert into applications (token_hash, status, data, range_start, range_end, created_at, updated_at)
-         values ($1, 'pending', $2, $3, $4, $5, $5) returning id`,
-        [hashToken(token), JSON.stringify(v.value), v.value.rangeStart, v.value.rangeEnd, now],
+        `insert into applications (token_hash, status, data, range_start, range_end, created_at, updated_at,
+           consent_privacy_version, consent_privacy_at, consent_calendar_version, consent_calendar_at)
+         values ($1, 'pending', $2, $3, $4, $5, $5, $6, $5, $7, $5) returning id`,
+        [hashToken(token), JSON.stringify(v.value), v.value.rangeStart, v.value.rangeEnd, now, this.consent.privacy.version, this.consent.calendar.version],
       );
       await this.log(tx, row.id, now, "customer", "created", {});
       return { ok: true, id: row.id };
@@ -208,7 +253,26 @@ export class ApplicationService {
       if (row.cancel_requested) return fail("CANCEL_REQUESTED", "취소를 요청한 신청은 바꿀 수 없습니다. 대표의 확인을 기다려 주세요.");
       if (row.version !== expectedVersion) return fail("VERSION_CONFLICT", "다른 곳에서 내용이 바뀌었습니다. 새로고침 후 다시 해 주세요.");
       const v = validateApplication(raw, this.opts, now, { rangeStart: row.range_start, rangeEnd: row.range_end });
-      if (!v.ok) return fail("INVALID", "입력 내용을 확인해 주세요.", v.errors);
+      const ce = consentVersionErrors(raw, this.consent);
+      if (!v.ok || Object.keys(ce).length > 0) return fail("INVALID", "입력 내용을 확인해 주세요.", { ...ce, ...(v.ok ? {} : v.errors) });
+      // 지금 판의 문구에 다시 동의한 것 → 판이 바뀌었으면 새 판·새 시각으로 (같으면 처음 시각 그대로)
+      const renewed = (["privacy", "calendar"] as const).filter(
+        (k) => (k === "privacy" ? row.consent_privacy_version : row.consent_calendar_version) !== this.consent[k].version,
+      );
+      if (renewed.length > 0) {
+        await tx.query(
+          `update applications set
+             consent_privacy_version = $2, consent_privacy_at = case when $4 then $6::timestamptz else consent_privacy_at end,
+             consent_calendar_version = $3, consent_calendar_at = case when $5 then $6::timestamptz else consent_calendar_at end
+           where id = $1`,
+          [row.id, this.consent.privacy.version, this.consent.calendar.version, renewed.includes("privacy"), renewed.includes("calendar"), now],
+        );
+        await this.log(tx, row.id, now, "customer", "consent_renewed", {
+          kinds: renewed,
+          from: { privacy: row.consent_privacy_version, calendar: row.consent_calendar_version },
+          to: { privacy: this.consent.privacy.version, calendar: this.consent.calendar.version },
+        });
+      }
       const changes = diff(row.data, v.value);
       if (Object.keys(changes).length === 0) return { ok: true, id: row.id, changed: false };
       const wasApproved = row.status === "approved";
@@ -417,6 +481,52 @@ export class ApplicationService {
       await this.syncCalendar(r.id);
     }
     return { moved, cleared };
+  }
+
+  // ───────── 보관 기간 ─────────
+
+  /**
+   * 보관 기간이 지난 신청을 행째 지운다 (처리 기록은 on delete cascade 로 함께). 설정이 없으면 아무것도 하지 않는다.
+   * - 배송 완료: status = approved, 취소 요청 없음, 배송일 <= 오늘 - doneDays  (= 배송일 + N일 이 되는 날부터)
+   * - 거절·취소: 거절/취소한 시각의 일본 날짜 <= 오늘 - closedDays
+   * "오늘"·"날짜"는 delivery.timeZone(Asia/Tokyo) 기준. 지운 건수만 retention_purges 에 남긴다.
+   * 캘린더 일정은 건드리지 않는다 (지운 뒤에는 이 신청의 반영도 일어나지 않는다).
+   */
+  async purgeExpired(): Promise<{ done: number; closed: number; keptCalendarNotRemoved: number }> {
+    const { doneDays, closedDays } = this.retention;
+    if (doneDays === null && closedDays === null) return { done: 0, closed: 0, keptCalendarNotRemoved: 0 };
+    const now = this.clock.now();
+    const tz = this.opts.delivery.timeZone;
+    const today = todayIn(tz, now);
+    return this.db.transaction(async (tx) => {
+      let done = 0;
+      let closed = 0;
+      let keptCalendarNotRemoved = 0;
+      if (doneDays !== null) {
+        const rows = await tx.query(
+          `delete from applications
+           where status = 'approved' and not cancel_requested and approved_delivery_date <= $1::date
+           returning id`,
+          [addDays(today, -doneDays)],
+        );
+        done = rows.length;
+        if (done > 0) await tx.query("insert into retention_purges (at, kind, days, count) values ($1, 'done', $2, $3)", [now, doneDays, done]);
+      }
+      if (closedDays !== null) {
+        const cutoff = addDays(today, -closedDays);
+        const expired = `status in ('cancelled', 'rejected')
+             and ((case when status = 'cancelled' then cancelled_at else rejected_at end) at time zone $2)::date <= $1::date`;
+        // REVIEW-pg L1: 승인된 적이 있는데 일정 삭제가 끝났다고 기록되지 않은 신청(캘린더 반영 실패 등)은 지우지 않는다.
+        // 지우면 Google 에 주소가 든 일정이 남고, "캘린더 다시 반영" 도 더는 할 수 없기 때문. 대표가 다시 반영하면 다음 번에 지운다.
+        const calendarClear = `(approved_delivery_date is null or (calendar_status = 'synced' and calendar_version = version))`;
+        const rows = await tx.query(`delete from applications where ${expired} and ${calendarClear} returning id`, [cutoff, tz]);
+        closed = rows.length;
+        const [{ n }] = await tx.query<{ n: number }>(`select count(*)::int as n from applications where ${expired} and not ${calendarClear}`, [cutoff, tz]);
+        keptCalendarNotRemoved = n;
+        if (closed > 0) await tx.query("insert into retention_purges (at, kind, days, count) values ($1, 'closed', $2, $3)", [now, closedDays, closed]);
+      }
+      return { done, closed, keptCalendarNotRemoved };
+    });
   }
 
   // ───────── 캘린더 ─────────
