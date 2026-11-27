@@ -52,6 +52,8 @@ export class GoogleCalendarGateway implements CalendarGateway {
       /** refresh: true 면 캐시를 버리고 새로 받는다 (401 뒤에 한 번) */
       getAccessToken: (opts?: { refresh?: boolean }) => Promise<string>;
       fetch?: Fetch;
+      /** 선택: 호출마다 "방법 eventId -> 상태" 한 줄 (토큰·캘린더 ID·내용은 넣지 않음). CALENDAR_DEBUG_LOG=1 일 때 서버가 켠다 */
+      log?: (line: string) => void;
     },
   ) {
     this.fetch = cfg.fetch ?? fetch;
@@ -105,6 +107,10 @@ export class GoogleCalendarGateway implements CalendarGateway {
     }
     // 본문은 읽어서 버린다 (연결 재사용). 오류 본문도 기록하지 않는다.
     await res.arrayBuffer().catch(() => undefined);
+    if (this.cfg.log) {
+      const id = /\/events\/([a-v0-9]+)$/.exec(path)?.[1] ?? (body as { id?: string } | undefined)?.id ?? "-";
+      this.cfg.log(`[calendar] ${method} ${id} -> ${res.status}`);
+    }
     return { ok: res.ok, status: res.status };
   }
 

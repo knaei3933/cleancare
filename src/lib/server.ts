@@ -34,7 +34,12 @@ async function build(): Promise<Ctx> {
             return serviceAccountTokenProvider({ clientEmail: key.client_email, privateKey: key.private_key });
           })()
         : oauthRefreshTokenProvider(cal.auth);
-    calendar = new GoogleCalendarGateway({ calendarId: cal.calendarId, getAccessToken });
+    calendar = new GoogleCalendarGateway({
+      calendarId: cal.calendarId,
+      getAccessToken,
+      // 선택: 방법·eventId·상태 코드만 (토큰·캘린더 ID·내용은 남기지 않음)
+      log: process.env.CALENDAR_DEBUG_LOG === "1" ? (line) => console.log(line) : undefined,
+    });
   } else {
     devCalendar = new DevDbCalendar(db);
     calendar = devCalendar;
