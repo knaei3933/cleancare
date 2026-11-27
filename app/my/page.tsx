@@ -1,0 +1,19 @@
+import { loadOptions } from "@/src/lib/config";
+import { addDays, todayIn } from "@/src/lib/dates";
+import { MyClient } from "./MyClient";
+
+export const dynamic = "force-dynamic";
+
+export default function MyPage() {
+  const options = loadOptions();
+  const earliest = addDays(todayIn(options.delivery.timeZone, new Date()), options.delivery.minStartOffsetDays);
+  return (
+    <main className="page">
+      <header className="masthead">
+        <p className="brand">클린케어</p>
+        <h1>내 입주 신청</h1>
+      </header>
+      <MyClient options={options} earliest={earliest} />
+    </main>
+  );
+}

@@ -1,0 +1,40 @@
+import type { ApplicationData, FieldErrors, RawForm } from "./validation";
+
+const MULTI = new Set(["basicAppliances", "desiredAppliances"]);
+
+/** FormData → RawForm (체크박스는 배열, 나머지는 문자열). 파일 등은 버린다. */
+export function formToRaw(fd: FormData): RawForm {
+  const out: RawForm = {};
+  for (const [k, v] of fd.entries()) {
+    if (typeof v !== "string" || k.startsWith("$")) continue;
+    if (MULTI.has(k)) out[k] = [...((out[k] as string[] | undefined) ?? []), v];
+    else out[k] = v;
+  }
+  for (const k of MULTI) out[k] ??= [];
+  return out;
+}
+
+/** 저장된 값 → 폼 기본값 */
+export function dataToRaw(d: ApplicationData): RawForm {
+  const yn = (b: boolean) => (b ? "yes" : "no");
+  return {
+    ...d,
+    residentsCount: String(d.residentsCount),
+    elevator: yn(d.elevator),
+    bicycle: yn(d.bicycle),
+    wantsDiscount: yn(d.wantsDiscount),
+    wantsUpgrade: yn(d.wantsUpgrade),
+    privacyConsent: "yes",
+  };
+}
+
+export type FormState = {
+  seq: number;
+  ok: boolean;
+  message?: string;
+  errors?: FieldErrors;
+  values?: RawForm;
+  /** 새 신청일 때만: 비밀 링크용 토큰 (화면에 한 번 보여 준다) */
+  token?: string;
+  version?: number;
+};

@@ -1,0 +1,49 @@
+import type { Db } from "../db";
+import { CalendarUnavailableError, type CalendarEvent, type CalendarGateway } from "./types";
+
+/** 테스트용 메모리 캘린더. failNext 로 실패를 흉내 낼 수 있다. */
+export class FakeCalendar implements CalendarGateway {
+  readonly events = new Map<string, CalendarEvent>();
+  upsertCalls = 0;
+  failNext = false;
+
+  private maybeFail() {
+    if (this.failNext) {
+      this.failNext = false;
+      throw new CalendarUnavailableError("FAKE_FAILURE");
+    }
+  }
+
+  async upsert(event: CalendarEvent) {
+    this.maybeFail();
+    this.upsertCalls++;
+    this.events.set(event.key, { ...event });
+  }
+
+  async remove(key: string) {
+    this.maybeFail();
+    this.events.delete(key);
+  }
+}
+
+/** 로컬 실행용 가짜 캘린더. DB 표에 저장해서 /admin/calendar 화면에서 볼 수 있다. */
+export class DevDbCalendar implements CalendarGateway {
+  constructor(private readonly db: Db) {}
+
+  async upsert(event: CalendarEvent) {
+    await this.db.query(
+      `insert into dev_calendar_events (key, payload, updated_at) values ($1, $2, now())
+       on conflict (key) do update set payload = excluded.payload, updated_at = now()`,
+      [event.key, JSON.stringify(event)],
+    );
+  }
+
+  async remove(key: string) {
+    await this.db.query("delete from dev_calendar_events where key = $1", [key]);
+  }
+
+  async list(): Promise<CalendarEvent[]> {
+    const rows = await this.db.query<{ payload: CalendarEvent }>("select payload from dev_calendar_events");
+    return rows.map((r) => r.payload).sort((a, b) => (a.date + (a.start ?? "")).localeCompare(b.date + (b.start ?? "")));
+  }
+}
