@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { parseHops, pickClientIp } from "../src/lib/client-ip.mjs";
+
+describe("보낸 곳 판별 (L-r2-1): 믿는 프록시 단수", () => {
+  it("단수 0 (기본): X-Forwarded-For 는 무시하고 소켓 주소", () => {
+    expect(pickClientIp("10.9.0.1", "192.0.2.7", 0)).toBe("192.0.2.7");
+    expect(pickClientIp("10.9.0.1, 10.9.0.2", "192.0.2.7", 0)).toBe("192.0.2.7");
+    expect(pickClientIp(undefined, "192.0.2.7", 0)).toBe("192.0.2.7");
+  });
+
+  it("단수 1: 소켓은 프록시, 그 프록시가 붙인 마지막 항목이 손님", () => {
+    // 손님이 꾸민 값(6.6.6.6)이 앞에 있어도, 프록시가 덧붙인 마지막 항목을 쓴다
+    expect(pickClientIp("6.6.6.6, 198.51.100.20", "10.0.0.1", 1)).toBe("198.51.100.20");
+    expect(pickClientIp("198.51.100.20", "10.0.0.1", 1)).toBe("198.51.100.20");
+  });
+
+  it("단수 2 (CDN → nginx → 앱): 오른쪽에서 두 번째", () => {
+    expect(pickClientIp("6.6.6.6, 198.51.100.20, 203.0.113.9", "10.0.0.1", 2)).toBe("198.51.100.20");
+  });
+
+  it("헤더가 단수보다 짧으면 가장 왼쪽(가장 먼 곳)을 쓰고, 소켓 주소로 무너지지 않는다", () => {
+    expect(pickClientIp("198.51.100.20", "10.0.0.1", 3)).toBe("198.51.100.20");
+    expect(pickClientIp(undefined, "10.0.0.1", 2)).toBe("10.0.0.1");
+  });
+
+  it("헤더가 여러 줄(배열)이어도 하나로 이어서 본다, 빈 항목·공백은 무시", () => {
+    expect(pickClientIp(["6.6.6.6", " 198.51.100.20 ,"], "10.0.0.1", 1)).toBe("198.51.100.20");
+  });
+
+  it("이상한 값은 잘라서 길이 100 이하, 소켓 주소가 없으면 'unknown'", () => {
+    expect(pickClientIp("x".repeat(500), "10.0.0.1", 1).length).toBeLessThanOrEqual(100);
+    expect(pickClientIp(undefined, undefined, 0)).toBe("unknown");
+  });
+
+  it("TRUSTED_PROXY_HOPS 읽기: 비었거나 이상하면 0, 0~5 만 허용", () => {
+    expect(parseHops(undefined)).toBe(0);
+    expect(parseHops("")).toBe(0);
+    expect(parseHops("1")).toBe(1);
+    expect(parseHops("2")).toBe(2);
+    expect(() => parseHops("-1")).toThrow();
+    expect(() => parseHops("abc")).toThrow();
+    expect(() => parseHops("9")).toThrow();
+  });
+});

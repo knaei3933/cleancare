@@ -9,6 +9,7 @@ const HASH = hashPassword(PASS);
 const T0 = new Date("2026-12-01T01:00:00Z");
 const OWNER_IP = "198.51.100.10";
 const ATTACKER_IP = "203.0.113.66";
+const LOCK_MAX = 60 * 60 * 1000;
 
 async function makeAuth(opts: { db?: Db; hash?: string } = {}) {
   const db = opts.db ?? (await createMemoryDb());
@@ -121,5 +122,39 @@ describe("비밀번호를 바꾸면 기존 세션은 무효 (L4)", () => {
     // 같은 해시로 다시 띄우면 그대로 통한다 (재시작만으로는 로그아웃되지 않음)
     const c = await makeAuth({ db: a.db });
     expect(await c.auth.check(s.token)).not.toBeNull();
+  });
+});
+
+describe("login_attempts 정리 (L-r2-3)", () => {
+  const DAY = 24 * 3600 * 1000;
+
+  it("마지막 실패에서 하루가 지나면 실패 횟수를 처음부터 센다", async () => {
+    const { auth, advance } = await makeAuth();
+    for (let i = 0; i < 4; i++) await auth.login(USER, "nope", ATTACKER_IP);
+    advance(DAY + 60_000);
+    await auth.login(USER, "nope", ATTACKER_IP); // 리셋되지 않았다면 5번째 → 잠김
+    expect((await auth.login(USER, PASS, ATTACKER_IP)).ok).toBe(true);
+  });
+
+  it("하루가 지나면 잠금 길이(배수)도 처음(1분)으로 돌아간다", async () => {
+    const { auth, advance } = await makeAuth();
+    for (let round = 0; round < 3; round++) {
+      for (let i = 0; i < 5; i++) await auth.login(USER, "nope", ATTACKER_IP);
+      advance(LOCK_MAX);
+    }
+    advance(DAY + 60_000);
+    for (let i = 0; i < 5; i++) await auth.login(USER, "nope", ATTACKER_IP);
+    const r = await auth.login(USER, PASS, ATTACKER_IP);
+    if (r.ok || r.reason !== "LOCKED") throw new Error("expected lock");
+    expect(r.retryAfterMs).toBeLessThanOrEqual(60_000);
+  });
+
+  it("하루 넘게 지난(잠금도 끝난) 기록은 지운다", async () => {
+    const { auth, advance, db } = await makeAuth();
+    for (let i = 0; i < 30; i++) await auth.login(USER, "nope", `10.9.0.${i}`);
+    expect((await db.query("select 1 from login_attempts")).length).toBeGreaterThan(0);
+    advance(DAY + 60_000);
+    await auth.login(USER, PASS, OWNER_IP);
+    expect(await db.query("select 1 from login_attempts")).toHaveLength(0);
   });
 });

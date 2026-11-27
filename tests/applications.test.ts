@@ -416,3 +416,75 @@ describe("기록", () => {
     await expect(svc.reissueToken("00000000-0000-0000-0000-000000000000")).resolves.toBeNull();
   });
 });
+
+describe("반영의 줄 세우기 (L-r2-2: M1 의 ①)", () => {
+  it("같은 프로세스에서는 한 신청의 캘린더 호출이 겹치지 않는다 (동시에 1개)", async () => {
+    const ctx = await setup();
+    const res = await ctx.svc.submit(sampleForm());
+    if (!res.ok) throw new Error();
+    const hold = ctx.calendar.holdNextUpsert();
+    const approving = ctx.svc.approve(res.id, approveInput());
+    await hold.started;
+    // 승인 반영이 멈춘 사이에 고객이 취소 요청 → 이 반영은 앞의 것이 끝날 때까지 기다려야 한다
+    const requesting = ctx.svc.cancelByCustomer(res.token);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ctx.calendar.maxInFlight).toBe(1);
+    hold.release();
+    await Promise.all([approving, requesting]);
+    expect(ctx.calendar.maxInFlight).toBe(1);
+    // 줄을 서면 다시 읽기(재시도)가 필요 없다: 승인 1번 + 취소 요청 1번 = upsert 2번
+    expect(ctx.calendar.upsertCalls).toBe(2);
+    expect(ctx.calendar.events.get(res.id)!.title.startsWith(CANCEL_MARK)).toBe(true);
+  });
+});
+
+describe("예전 시간대 id 옮기기 (L-r2-4)", () => {
+  it("예전 id(pm1·eve 등)를 새 am/pm 으로 옮기고, 기록·확인 표시·캘린더 다시 반영. 두 번 돌려도 그대로", async () => {
+    const { svc, db, calendar } = await setup();
+    const a = await svc.submit(sampleForm({ name: "가상 옛오후" }));
+    const b = await svc.submit(sampleForm({ name: "가상 옛저녁" }));
+    const c = await svc.submit(sampleForm({ name: "가상 모름" }));
+    if (!a.ok || !b.ok || !c.ok) throw new Error();
+    for (const x of [a, b, c]) await svc.approve(x.id, approveInput());
+    await db.query("update applications set approved_time_slot = 'pm1' where id = $1", [a.id]);
+    await db.query("update applications set approved_time_slot = 'eve' where id = $1", [b.id]);
+    await db.query("update applications set approved_time_slot = 'zzz' where id = $1", [c.id]);
+    for (const x of [a, b, c]) await svc.markSeen(x.id);
+
+    const report = await svc.migrateLegacyTimeSlots();
+    expect(report).toEqual({ moved: 2, cleared: 1 });
+    expect((await svc.getForAdmin(a.id))!.approved!.timeSlotId).toBe("am"); // 옛 12–15시 → 시작이 13시 전이라 오전
+    expect((await svc.getForAdmin(b.id))!.approved!.timeSlotId).toBe("pm"); // 옛 18–21시 → 오후
+    expect((await svc.getForAdmin(c.id))!.approved!.timeSlotId).toBeNull(); // 모르는 id → 시간대 없음(종일)
+    for (const x of [a, b, c]) {
+      const app = (await svc.getForAdmin(x.id))!;
+      expect(app.adminAttention).toBe(true);
+      expect((await svc.history(x.id)).some((h) => h.action === "time_slot_migrated")).toBe(true);
+    }
+    expect(calendar.events.get(a.id)!.start).toBe("08:00");
+    expect(calendar.events.get(b.id)!.start).toBe("13:00");
+    expect(calendar.events.get(c.id)!.start).toBeNull();
+    expect(await svc.migrateLegacyTimeSlots()).toEqual({ moved: 0, cleared: 0 });
+  });
+});
+
+describe("캘린더 일정에 넣는 내용 (개인정보 최소)", () => {
+  it("제목은 '입주 배송 #번호 시간대'. 이름·연락처·비밀 토큰은 일정 어디에도 없다", async () => {
+    const { svc, calendar } = await setup();
+    const res = await svc.submit(sampleForm({ name: "가상 이름표", contact: "kakao: secret_contact_77" }));
+    if (!res.ok) throw new Error();
+    await svc.approve(res.id, approveInput({ timeSlotId: "pm" }));
+    const ev = calendar.events.get(res.id)!;
+    const shortId = res.id.slice(0, 8);
+    expect(ev.title).toBe(`입주 배송 #${shortId} 오후`);
+    const all = JSON.stringify(ev);
+    expect(all).not.toContain("가상 이름표");
+    expect(all).not.toContain("secret_contact_77");
+    expect(all).not.toContain(res.token);
+    // 대표가 배송에 필요한 것: 주소·맨션·호실·엘리베이터·물품, 관리 화면 위치
+    expect(ev.description).toContain("東京都架空区サンプル町1-2-3");
+    expect(ev.description).toContain("テストハイツ 101");
+    expect(ev.description).toContain("세탁기");
+    expect(ev.description).toContain(`/admin/${res.id}`);
+  });
+});
