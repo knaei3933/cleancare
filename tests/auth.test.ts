@@ -1,25 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { createMemoryDb } from "../src/lib/db";
+import { createMemoryDb, type Db } from "../src/lib/db";
 import { AdminAuth, AuthError } from "../src/lib/auth";
 import { hashPassword, verifyPassword } from "../src/lib/password.mjs";
 
 const USER = "owner";
 const PASS = "test-only-password-1234";
+const HASH = hashPassword(PASS);
+const T0 = new Date("2026-12-01T01:00:00Z");
+const OWNER_IP = "198.51.100.10";
+const ATTACKER_IP = "203.0.113.66";
 
-async function makeAuth(now = new Date("2026-12-01T01:00:00Z")) {
-  const db = await createMemoryDb();
-  let current = now;
-  const auth = new AdminAuth(db, { username: USER, passwordHash: hashPassword(PASS) }, { now: () => current });
+async function makeAuth(opts: { db?: Db; hash?: string } = {}) {
+  const db = opts.db ?? (await createMemoryDb());
+  let current = T0;
+  const auth = new AdminAuth(db, { username: USER, passwordHash: opts.hash ?? HASH }, { now: () => current });
   return { auth, db, advance: (ms: number) => (current = new Date(current.getTime() + ms)) };
 }
 
 describe("비밀번호 해시", () => {
   it("맞는 비밀번호만 통과하고, 해시에는 원문이 없다", () => {
-    const h = hashPassword(PASS);
-    expect(h).not.toContain(PASS);
-    expect(h).not.toContain("$"); // .env 의 변수 치환을 피한다
-    expect(verifyPassword(PASS, h)).toBe(true);
-    expect(verifyPassword("wrong", h)).toBe(false);
+    expect(HASH).not.toContain(PASS);
+    expect(HASH).not.toContain("$");
+    expect(verifyPassword(PASS, HASH)).toBe(true);
+    expect(verifyPassword("wrong", HASH)).toBe(false);
     expect(verifyPassword(PASS, "garbage")).toBe(false);
   });
 });
@@ -30,40 +33,93 @@ describe("대표 로그인", () => {
     await expect(auth.requireAdmin(undefined)).rejects.toBeInstanceOf(AuthError);
     await expect(auth.requireAdmin("")).rejects.toBeInstanceOf(AuthError);
     await expect(auth.requireAdmin("not-a-real-session-token")).rejects.toBeInstanceOf(AuthError);
-    // 화면에서 쓰는 check() 도 같은 판단 (예외 대신 null → 로그인 화면으로)
     expect(await auth.check(undefined)).toBeNull();
     expect(await auth.check("A".repeat(43))).toBeNull();
   });
 
   it("틀린 비밀번호는 로그인 실패", async () => {
     const { auth } = await makeAuth();
-    expect(await auth.login(USER, "nope")).toBeNull();
-    expect(await auth.login("someone", PASS)).toBeNull();
+    expect((await auth.login(USER, "nope", OWNER_IP)).ok).toBe(false);
+    expect((await auth.login("someone", PASS, OWNER_IP)).ok).toBe(false);
   });
 
   it("맞으면 세션이 생기고, DB 에는 세션 토큰의 해시만 남는다", async () => {
     const { auth, db } = await makeAuth();
-    const s = await auth.login(USER, PASS);
-    expect(s).not.toBeNull();
-    const ctx = await auth.requireAdmin(s!.token);
-    expect(ctx.username).toBe(USER);
+    const s = await auth.login(USER, PASS, OWNER_IP);
+    if (!s.ok) throw new Error();
+    expect((await auth.requireAdmin(s.token)).username).toBe(USER);
     const rows = await db.query<{ token_hash: string }>("select token_hash from admin_sessions");
-    expect(rows[0].token_hash).not.toBe(s!.token);
+    expect(rows[0].token_hash).not.toBe(s.token);
   });
 
   it("세션이 만료되면 거절, 로그아웃해도 거절", async () => {
     const { auth, advance } = await makeAuth();
-    const s = (await auth.login(USER, PASS))!;
+    const s = await auth.login(USER, PASS, OWNER_IP);
+    if (!s.ok) throw new Error();
     advance(13 * 3600 * 1000);
     await expect(auth.requireAdmin(s.token)).rejects.toBeInstanceOf(AuthError);
-    const s2 = (await auth.login(USER, PASS))!;
+    const s2 = await auth.login(USER, PASS, OWNER_IP);
+    if (!s2.ok) throw new Error();
     await auth.logout(s2.token);
     await expect(auth.requireAdmin(s2.token)).rejects.toBeInstanceOf(AuthError);
   });
+});
 
-  it("연속 실패가 많으면 잠시 막는다", async () => {
+describe("총당 시도 막기는 보낸 곳별 (M2)", () => {
+  it("다른 곳에서 아무리 틀려도 대표는 자기 곳에서 로그인할 수 있다", async () => {
     const { auth } = await makeAuth();
-    for (let i = 0; i < 5; i++) await auth.login(USER, "nope");
-    expect(await auth.login(USER, PASS)).toBeNull();
+    for (let i = 0; i < 30; i++) await auth.login(i % 2 ? USER : "someone", "nope", ATTACKER_IP);
+    expect((await auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
+  });
+
+  it("같은 곳에서 5번 틀리면 그 곳만 잠기고, 맞는 비밀번호도 잠시 거절", async () => {
+    const { auth } = await makeAuth();
+    for (let i = 0; i < 5; i++) await auth.login(USER, "nope", ATTACKER_IP);
+    const r = await auth.login(USER, PASS, ATTACKER_IP);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toBe("LOCKED");
+  });
+
+  it("잠금은 시간이 지나면 풀리고, 또 틀리면 더 길게 잠긴다 (점점 길어짐)", async () => {
+    const { auth, advance } = await makeAuth();
+    for (let i = 0; i < 5; i++) await auth.login(USER, "nope", ATTACKER_IP);
+    const first = await auth.login(USER, PASS, ATTACKER_IP);
+    if (first.ok || first.reason !== "LOCKED") throw new Error("expected lock");
+    const firstMs = first.retryAfterMs;
+    advance(firstMs + 1000);
+    expect((await auth.login(USER, "nope", ATTACKER_IP)).ok).toBe(false); // 풀린 뒤 한 번 더 틀림
+    const second = await auth.login(USER, PASS, ATTACKER_IP);
+    if (second.ok || second.reason !== "LOCKED") throw new Error("expected second lock");
+    expect(second.retryAfterMs).toBeGreaterThan(firstMs);
+  });
+
+  it("잠금 기록은 DB 에 있어서 서버를 다시 띄워도 남는다", async () => {
+    const a = await makeAuth();
+    for (let i = 0; i < 5; i++) await a.auth.login(USER, "nope", ATTACKER_IP);
+    const b = await makeAuth({ db: a.db });
+    expect((await b.auth.login(USER, PASS, ATTACKER_IP)).ok).toBe(false);
+    expect((await b.auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
+  });
+
+  it("로그인에 성공하면 그 곳의 실패 횟수는 0 으로", async () => {
+    const { auth } = await makeAuth();
+    for (let i = 0; i < 4; i++) await auth.login(USER, "nope", OWNER_IP);
+    expect((await auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
+    for (let i = 0; i < 4; i++) await auth.login(USER, "nope", OWNER_IP);
+    expect((await auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
+  });
+});
+
+describe("비밀번호를 바꾸면 기존 세션은 무효 (L4)", () => {
+  it("다른 해시로 띄운 서버에서는 예전 세션이 통하지 않는다", async () => {
+    const a = await makeAuth();
+    const s = await a.auth.login(USER, PASS, OWNER_IP);
+    if (!s.ok) throw new Error();
+    expect(await a.auth.check(s.token)).not.toBeNull();
+    const b = await makeAuth({ db: a.db, hash: hashPassword("another-test-only-pass-99") });
+    expect(await b.auth.check(s.token)).toBeNull();
+    // 같은 해시로 다시 띄우면 그대로 통한다 (재시작만으로는 로그아웃되지 않음)
+    const c = await makeAuth({ db: a.db });
+    expect(await c.auth.check(s.token)).not.toBeNull();
   });
 });
