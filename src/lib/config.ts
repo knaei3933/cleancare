@@ -12,8 +12,14 @@ export type IntakeOptions = {
     minStartOffsetDays: number;
     /** 희망 범위의 최대 길이 (양끝 포함 일수) */
     maxRangeDays: number;
+    /** 시작일은 오늘 + 이 일수 이내 */
+    maxFutureDays: number;
     timeZone: string;
   };
+  /** 입주일이 들어갈 수 있는 범위 (오늘 기준) */
+  moveIn: { maxPastDays: number; maxFutureDays: number };
+  /** 같은 곳(IP)에서 windowMinutes 분 동안 보낼 수 있는 신청 수 */
+  submitLimit: { max: number; windowMinutes: number };
   residentsMax: number;
   entryTypes: Option[];
   serviceTypes: Option[];
@@ -27,8 +33,11 @@ export type IntakeOptions = {
 
 function assertOptions(o: IntakeOptions): IntakeOptions {
   const d = o.delivery;
-  if (!(d.minRangeDays >= 1 && d.maxRangeDays >= d.minRangeDays && d.minStartOffsetDays >= 0)) {
+  if (!(d.minRangeDays >= 1 && d.maxRangeDays >= d.minRangeDays && d.minStartOffsetDays >= 0 && d.maxFutureDays > d.minStartOffsetDays)) {
     throw new Error("intake-options.json: delivery 규칙 값이 잘못되었습니다");
+  }
+  if (!(o.moveIn.maxPastDays >= 0 && o.moveIn.maxFutureDays > 0 && o.submitLimit.max >= 1 && o.submitLimit.windowMinutes >= 1)) {
+    throw new Error("intake-options.json: moveIn / submitLimit 값이 잘못되었습니다");
   }
   for (const list of [o.entryTypes, o.serviceTypes, o.floorSheet, o.timeSlots, o.basicAppliances.options, o.desiredAppliances.options]) {
     const ids = list.map((x) => x.id);

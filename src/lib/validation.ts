@@ -89,8 +89,12 @@ export function validateApplication(
     return b ?? false;
   };
 
+  const today = todayIn(opts.delivery.timeZone, now);
   const moveInDate = str(raw.moveInDate);
   if (!isIsoDate(moveInDate)) e.moveInDate = "입주일을 골라 주세요.";
+  else if (moveInDate < addDays(today, -opts.moveIn.maxPastDays) || moveInDate > addDays(today, opts.moveIn.maxFutureDays)) {
+    e.moveInDate = `입주일은 ${addDays(today, -opts.moveIn.maxPastDays)} ~ ${addDays(today, opts.moveIn.maxFutureDays)} 사이로 골라 주세요.`;
+  }
 
   const residentsRaw = str(raw.residentsCount);
   const residentsCount = Number(residentsRaw);
@@ -124,16 +128,21 @@ export function validateApplication(
   };
 
   // 배송 희망 범위
-  const { minRangeDays, maxRangeDays, minStartOffsetDays, timeZone } = opts.delivery;
+  const { minRangeDays, maxRangeDays, minStartOffsetDays, maxFutureDays } = opts.delivery;
   const { rangeStart, rangeEnd } = value;
   if (!isIsoDate(rangeStart)) e.rangeStart = "시작일을 골라 주세요.";
   if (!isIsoDate(rangeEnd)) e.rangeEnd = "마지막 날을 골라 주세요.";
   if (!e.rangeStart && !e.rangeEnd) {
     const unchanged = previousRange && previousRange.rangeStart === rangeStart && previousRange.rangeEnd === rangeEnd;
-    const earliest = addDays(todayIn(timeZone, now), minStartOffsetDays);
+    const earliest = addDays(today, minStartOffsetDays);
+    const latest = addDays(today, maxFutureDays);
     const days = inclusiveDays(rangeStart, rangeEnd);
     if (!unchanged && rangeStart < earliest) {
       e.rangeStart = `시작일은 ${earliest} 이후로 골라 주세요.`;
+    } else if (!unchanged && rangeStart > latest) {
+      e.rangeStart = `시작일은 ${latest} 이전으로 골라 주세요.`;
+    } else if (!e.moveInDate && rangeStart < moveInDate) {
+      e.rangeStart = `배송은 입주일(${moveInDate}) 이후에만 할 수 있습니다. 시작일을 입주일과 같거나 뒤로 골라 주세요.`;
     } else if (days < 1) {
       e.rangeEnd = "마지막 날은 시작일보다 뒤여야 합니다.";
     } else if (days < minRangeDays) {
