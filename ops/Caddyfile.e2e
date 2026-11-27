@@ -1,0 +1,11 @@
+# 시험 전용 (compose.e2e.yml 에서만 씀). 공개에 쓰지 않는다.
+# e2e.py 는 브라우저마다 X-Forwarded-For 로 다른 손님을 흉내 낸다. 시험 PC → Caddy 사이를 "믿는 프록시 1단"으로 보고
+# (사설 주소에서 온 XFF 를 믿고 뒤에 붙임) 앱은 TRUSTED_PROXY_HOPS=2 로 오른쪽에서 두 번째를 쓴다.
+{
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+{$DOMAIN} {
+	reverse_proxy app:3471
+}

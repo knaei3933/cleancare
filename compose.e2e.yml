@@ -1,0 +1,9 @@
+# 시험 전용 덧씌우기: docker compose -f docker-compose.yml -f compose.e2e.yml up
+# (공개에 쓰지 않는다. 이유는 ops/Caddyfile.e2e)
+services:
+  app:
+    environment:
+      TRUSTED_PROXY_HOPS: "2"
+  caddy:
+    volumes:
+      - ./ops/Caddyfile.e2e:/etc/caddy/Caddyfile:ro

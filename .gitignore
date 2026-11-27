@@ -7,3 +7,6 @@ data/
 *.key
 screenshots/tmp
 next-env.d.ts
+backups/
+secrets/
+!.env.example

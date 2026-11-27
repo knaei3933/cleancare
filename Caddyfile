@@ -1,0 +1,12 @@
+# 공개용: DOMAIN 에 도메인을 넣으면 Caddy 가 HTTPS 인증서를 자동으로 받고 갱신한다 (예: DOMAIN=apply.example.jp).
+# 로컬 시험: DOMAIN=http://localhost (HTTP 만).
+# Caddy 는 손님이 보낸 X-Forwarded-For 를 믿지 않고 손님 주소로 다시 쓴다 → 앱은 TRUSTED_PROXY_HOPS=1.
+# 앞에 CDN(Cloudflare 등)을 두지 않는다 (두면 단 수가 바뀐다. README 참고).
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy app:3471
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}
