@@ -97,4 +97,5 @@ else:
     invalid = sum("맞지 않습니다" in b for b in bodies)
     locked = sum("잠시 로그인할 수 없습니다" in b for b in bodies)
     print(json.dumps({"mode": MODE, "sent": N, "invalid": invalid, "locked": locked}))
-    sys.exit(0 if invalid + locked == N and invalid > 0 else 1)
+    # 곳+아이디 기준(5번)에서 멈춰야 한다 (REVIEW-pg L-r2-1)
+    sys.exit(0 if invalid == 5 and locked == N - 5 else 1)

@@ -33,8 +33,19 @@ describe(`동시에 보낼 때 (${TEST_DB_KIND})`, () => {
     expect(rows).toHaveLength(2);
     // 틀렸다고 답한 수만큼 두 기록 모두 늘어야 한다
     expect(rows.map((r) => r.failures)).toEqual([invalid, invalid]);
+    // REVIEW-pg L-r2-1: 잠금 확인 → 비밀번호 검사 → 실패 기록이 한 줄로 서므로, 동시에 와도 5번째에서 멈춘다
+    expect(invalid).toBe(5);
     // 곳+아이디 기준(5번)을 넘었으므로 잠겨 있다
     const after = await auth.login("owner", "test-only-password-1234", "198.51.100.77");
     expect(after.ok).toBe(false);
+  });
+
+  it("같은 곳에서 아이디를 바꿔 가며 12번 한꺼번에 틀려도, 곳별 기준(10번)에서 멈춘다", async () => {
+    const db = await createTestDb();
+    const auth = new AdminAuth(db, { username: "owner", passwordHash: hashPassword("test-only-password-1234") }, { now: () => new Date("2026-12-01T01:00:00Z") });
+    const results = await Promise.all(Array.from({ length: 12 }, (_, i) => auth.login(`guess${i}`, "wrong-password-x", "198.51.100.78")));
+    const invalid = results.filter((r) => !r.ok && r.reason === "INVALID").length;
+    const locked = results.filter((r) => !r.ok && r.reason === "LOCKED").length;
+    expect({ invalid, locked }).toEqual({ invalid: 10, locked: 2 });
   });
 });
