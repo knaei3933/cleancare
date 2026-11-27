@@ -87,6 +87,7 @@ type Row = {
   admin_attention: boolean;
   calendar_status: CalendarStatus;
   calendar_error: string | null;
+  calendar_version: number | null;
   created_at: Date;
   updated_at: Date;
 };
@@ -94,7 +95,13 @@ type Row = {
 const COLS = `id, status, change_requested, cancel_requested, cancel_requested_at, reject_comment, rejected_at, version, data,
   range_start::text as range_start, range_end::text as range_end,
   approved_delivery_date::text as approved_delivery_date, approved_time_slot, discount_applied, upgrade_applied, admin_note,
-  approved_at, cancelled_at, admin_attention, calendar_status, calendar_error, created_at, updated_at`;
+  approved_at, cancelled_at, admin_attention, calendar_status, calendar_error, calendar_version, created_at, updated_at`;
+
+/**
+ * 예전(직전 버전) 시간대 id 와 그 시작 시각. 지금 설정에 없는 id 는 migrateLegacyTimeSlots 가
+ * 시작 시각으로 옮긴다: 13시 전 → am(8–13), 13시부터 → pm(13–19). 모르는 id 는 시간대 없음(종일).
+ */
+const LEGACY_SLOT_STARTS: Record<string, string> = { pm1: "12:00", pm2: "15:00", eve: "18:00" };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_SYNC_ROUNDS = 5;
@@ -362,14 +369,46 @@ export class ApplicationService {
     });
   }
 
+  /** 대표의 "다시 반영": 이미 맞다고 기록되어 있어도 한 번 더 보낸다 */
   async retryCalendar(id: string): Promise<void> {
     if (!UUID.test(id)) return;
-    await this.syncCalendar(id);
+    await this.syncCalendar(id, { force: true });
   }
 
   async history(id: string): Promise<HistoryEntry[]> {
     if (!UUID.test(id)) return [];
     return this.db.query<HistoryEntry>("select at, actor, action, detail from application_history where application_id = $1 order by id", [id]);
+  }
+
+  /**
+   * L-r2-4: 예전 시간대 id 가 남은 신청을 지금의 am/pm 으로 옮긴다 (서버 시작 때 한 번, 몇 번 돌려도 같음).
+   * 옮긴 신청은 version 을 올리고(열려 있던 승인 화면은 다시 확인하게), 확인 표시를 켜고, 기록을 남기고, 캘린더를 다시 맞춘다.
+   */
+  async migrateLegacyTimeSlots(): Promise<{ moved: number; cleared: number }> {
+    const current = this.opts.timeSlots.map((t) => t.id);
+    const rows = await this.db.query<{ id: string; approved_time_slot: string }>(
+      "select id, approved_time_slot from applications where approved_time_slot is not null and not (approved_time_slot = any($1))",
+      [current],
+    );
+    let moved = 0;
+    let cleared = 0;
+    const now = this.clock.now();
+    for (const r of rows) {
+      const start = LEGACY_SLOT_STARTS[r.approved_time_slot];
+      const to = start ? (start < "13:00" ? "am" : "pm") : null;
+      if (to !== null && !current.includes(to)) continue;
+      await this.db.transaction(async (tx) => {
+        await tx.query(
+          "update applications set approved_time_slot = $2, version = version + 1, admin_attention = true, updated_at = $3 where id = $1",
+          [r.id, to, now],
+        );
+        await this.log(tx, r.id, now, "system", "time_slot_migrated", { from: r.approved_time_slot, to });
+      });
+      if (to) moved++;
+      else cleared++;
+      await this.syncCalendar(r.id);
+    }
+    return { moved, cleared };
   }
 
   // ───────── 캘린더 ─────────
@@ -382,9 +421,9 @@ export class ApplicationService {
    *     그 사이 다른 곳(다른 프로세스 포함)이 상태를 바꿨으면 다시 읽어 다시 맞춘다.
    *     → 늦게 끝난 오래된 upsert 가 일정을 되살려도, 마지막에 최신 상태로 덮인다.
    */
-  private syncCalendar(id: string): Promise<void> {
+  private syncCalendar(id: string, opts: { force?: boolean } = {}): Promise<void> {
     const prev = this.syncChains.get(id) ?? Promise.resolve();
-    const next = prev.then(() => this.syncUntilStable(id));
+    const next = prev.then(() => this.syncUntilStable(id, opts.force ?? false));
     const tail = next.catch(() => {});
     this.syncChains.set(id, tail);
     void tail.then(() => {
@@ -393,10 +432,14 @@ export class ApplicationService {
     return next;
   }
 
-  private async syncUntilStable(id: string): Promise<void> {
+  private async syncUntilStable(id: string, force: boolean): Promise<void> {
     for (let round = 0; round < MAX_SYNC_ROUNDS; round++) {
-      const view = await this.getForAdmin(id);
-      if (!view) return;
+      const [row] = await this.db.query<Row>(`select ${COLS} from applications where id = $1`, [id]);
+      if (!row) return;
+      // 앞 줄의 반영이 이미 이 version 을 맞춰 두었으면 다시 보내지 않는다 (Google 호출을 아낀다).
+      // 단 첫 바퀴에서만: 두 번째 바퀴부터는 방금 우리가 오래된 내용으로 덮어썼을 수 있으므로 반드시 다시 보낸다.
+      if (!force && round === 0 && row.calendar_status === "synced" && row.calendar_version === row.version) return;
+      const view = toView(row);
       let status: CalendarStatus = view.calendarStatus;
       let error: string | null = null;
       try {
@@ -434,15 +477,19 @@ export class ApplicationService {
     const slot = o.timeSlots.find((s) => s.id === a.timeSlotId) ?? null;
     const labels = (ids: string[], list: { id: string; label: string }[]) => ids.map((x) => labelOf(list, x)).join(", ") || "-";
     const mark = view.cancelRequested ? `${CANCEL_MARK} ` : view.changeRequested ? `${CHANGE_MARK} ` : "";
-    const title = `${mark}[입주 배송] ${d.name} / ${d.buildingNameJa} ${d.roomNumber}`;
+    const no = view.id.slice(0, 8);
+    // 개인정보 최소: 제목에는 번호·시간대만. 이름·연락처·부동산·입국 형태·비밀 링크는 일정에 넣지 않는다
+    // (대표는 관리 화면에서 본다). 배송에 필요한 주소·맨션·호실·물품만 설명에 넣는다.
+    const title = `${mark}입주 배송 #${no} ${slot?.short ?? "종일"}`;
+    const base = (process.env.APP_BASE_URL ?? "").replace(/\/+$/, "");
     const lines = [
       view.cancelRequested ? "※ 고객이 취소를 요청했습니다. 관리 화면에서 취소를 승인하면 이 일정은 지워집니다." : null,
       !view.cancelRequested && view.changeRequested ? "※ 고객이 승인 후 내용을 바꿨습니다. 관리 화면에서 다시 승인해 주세요." : null,
-      `신청 ID: ${view.id}`,
+      `신청 #${no} (관리 화면: ${base}/admin/${view.id})`,
       `입주일: ${d.moveInDate}`,
-      `주소: ${d.addressJa} ${d.buildingNameJa} ${d.roomNumber}`,
+      `주소: ${d.addressJa}`,
+      `맨션·호실: ${d.buildingNameJa} ${d.roomNumber}`,
       `엘리베이터: ${d.elevator ? "있음" : "없음"}`,
-      `연락처: ${d.contact}`,
       `인원: ${d.residentsCount}명`,
       `서비스: ${labelOf(o.serviceTypes, d.serviceType)}`,
       `기본 가전: ${labels(d.basicAppliances, o.basicAppliances.options)}`,

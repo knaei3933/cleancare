@@ -1,7 +1,8 @@
 import raw from "../../config/intake-options.json";
 
 export type Option = { id: string; label: string };
-export type TimeSlot = Option & { start: string; end: string };
+/** short: 캘린더 제목에 쓰는 짧은 이름 (예: 오전) */
+export type TimeSlot = Option & { short: string; start: string; end: string };
 export type MultiSelect = { min: number; max: number; options: Option[] };
 
 export type IntakeOptions = {

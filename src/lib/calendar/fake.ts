@@ -6,6 +6,9 @@ export class FakeCalendar implements CalendarGateway {
   readonly events = new Map<string, CalendarEvent>();
   upsertCalls = 0;
   removeCalls = 0;
+  /** 지금 진행 중인 호출 수와 그 최댓값 (같은 신청의 호출이 겹치는지 보려고) */
+  inFlight = 0;
+  maxInFlight = 0;
   failNext = false;
   private held: { started: () => void; gate: Promise<void> } | null = null;
 
@@ -26,23 +29,39 @@ export class FakeCalendar implements CalendarGateway {
     }
   }
 
+  private enter() {
+    this.inFlight++;
+    this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
+  }
+
   async upsert(event: CalendarEvent) {
     this.maybeFail();
     this.upsertCalls++;
-    const snapshot = { ...event };
-    const held = this.held;
-    if (held) {
-      this.held = null;
-      held.started();
-      await held.gate;
+    this.enter();
+    try {
+      const snapshot = { ...event };
+      const held = this.held;
+      if (held) {
+        this.held = null;
+        held.started();
+        await held.gate;
+      }
+      this.events.set(snapshot.key, snapshot);
+    } finally {
+      this.inFlight--;
     }
-    this.events.set(snapshot.key, snapshot);
   }
 
   async remove(key: string) {
     this.maybeFail();
     this.removeCalls++;
-    this.events.delete(key);
+    this.enter();
+    try {
+      await Promise.resolve();
+      this.events.delete(key);
+    } finally {
+      this.inFlight--;
+    }
   }
 }
 

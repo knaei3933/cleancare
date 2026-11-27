@@ -22,6 +22,8 @@ const PER_SOURCE_USER = 5;
 const PER_SOURCE = 10;
 const LOCK_BASE_MS = 60 * 1000;
 const LOCK_MAX_MS = 60 * 60 * 1000;
+/** 마지막 실패에서 이만큼 지나면 그 곳의 기록을 지운다 (= 횟수·잠금 배수가 처음으로) */
+const FORGET_AFTER_MS = 24 * 3600 * 1000;
 
 function sameString(a: string, b: string): boolean {
   const ba = Buffer.from(a);
@@ -35,6 +37,7 @@ function sameString(a: string, b: string): boolean {
  * 총당 시도 막기 (M2): 보낸 곳(source)별로 센다. "아이디 전체" 잠금은 하지 않는다
  * — 그렇게 하면 누구나 대표를 잠글 수 있기 때문. 잠금 시간은 1분부터 두 배씩(최대 60분) 늘고,
  * 기록은 DB 에 있어 재시작으로 지워지지 않는다. 성공하면 그 곳의 기록은 지운다.
+ * 마지막 실패에서 하루가 지나면 기록을 지운다 (횟수·잠금 배수가 처음으로, 표가 끝없이 커지지 않게).
  * source 는 앱 앞의 프록시가 정한 값(X-Forwarded-For 의 마지막 항목)을 쓴다 → README 참조.
  *
  * 세션 (L4): 세션에 비밀번호 해시의 지문을 묶어 두어, 비밀번호를 바꾸면 기존 세션은 모두 무효.
@@ -54,6 +57,11 @@ export class AdminAuth {
     if (!this.creds) return { ok: false, reason: "DISABLED" };
     const now = this.clock.now();
     const keys = [this.key("s", source), this.key("su", `${source}\n${username}`)];
+    // L-r2-3: 하루 넘게 조용한(잠금도 끝난) 기록은 지운다. 잠금은 최대 60분이라 하루 지난 행은 항상 풀려 있다.
+    await this.db.query("delete from login_attempts where updated_at < $1 and (locked_until is null or locked_until < $2)", [
+      new Date(now.getTime() - FORGET_AFTER_MS),
+      now,
+    ]);
 
     const locked = await this.db.query<{ locked_until: Date }>(
       "select locked_until from login_attempts where key = any($1) and locked_until > $2 order by locked_until desc limit 1",
