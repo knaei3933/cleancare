@@ -55,37 +55,43 @@ export class AdminAuth {
 
   async login(username: string, password: string, source: string): Promise<LoginResult> {
     if (!this.creds) return { ok: false, reason: "DISABLED" };
+    const creds = this.creds;
     const now = this.clock.now();
     const keys = [this.key("s", source), this.key("su", `${source}\n${username}`)];
-    // L-r2-3: 하루 넘게 조용한(잠금도 끝난) 기록은 지운다. 잠금은 최대 60분이라 하루 지난 행은 항상 풀려 있다.
-    await this.db.query("delete from login_attempts where updated_at < $1 and (locked_until is null or locked_until < $2)", [
-      new Date(now.getTime() - FORGET_AFTER_MS),
-      now,
-    ]);
+    // REVIEW-pg L-r2-1: 같은 곳의 로그인은 한 줄로 세운다. 잠금 확인 → 비밀번호 검사 → 실패 기록이 한 트랜잭션 안에서
+    // 곳별 advisory lock 을 잡은 채 돌므로, 동시에 와도 기준(곳+아이디 5번, 곳 10번)을 넘겨 시도할 수 없다.
+    return this.db.transaction(async (tx): Promise<LoginResult> => {
+      await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [keys[0]]);
+      // L-r2-3: 하루 넘게 조용한(잠금도 끝난) 기록은 지운다. 잠금은 최대 60분이라 하루 지난 행은 항상 풀려 있다.
+      await tx.query("delete from login_attempts where updated_at < $1 and (locked_until is null or locked_until < $2)", [
+        new Date(now.getTime() - FORGET_AFTER_MS),
+        now,
+      ]);
 
-    const locked = await this.db.query<{ locked_until: Date }>(
-      "select locked_until from login_attempts where key = any($1) and locked_until > $2 order by locked_until desc limit 1",
-      [keys, now],
-    );
-    if (locked.length) return { ok: false, reason: "LOCKED", retryAfterMs: locked[0].locked_until.getTime() - now.getTime() };
+      const locked = await tx.query<{ locked_until: Date }>(
+        "select locked_until from login_attempts where key = any($1) and locked_until > $2 order by locked_until desc limit 1",
+        [keys, now],
+      );
+      if (locked.length) return { ok: false, reason: "LOCKED", retryAfterMs: locked[0].locked_until.getTime() - now.getTime() };
 
-    const okUser = sameString(username, this.creds.username);
-    const okPass = verifyPassword(password, this.creds.passwordHash);
-    if (!okUser || !okPass) {
-      await this.recordFailure(keys[0], PER_SOURCE, now);
-      await this.recordFailure(keys[1], PER_SOURCE_USER, now);
-      return { ok: false, reason: "INVALID" };
-    }
+      const okUser = sameString(username, creds.username);
+      const okPass = verifyPassword(password, creds.passwordHash);
+      if (!okUser || !okPass) {
+        await this.recordFailure(tx, keys[0], PER_SOURCE, now);
+        await this.recordFailure(tx, keys[1], PER_SOURCE_USER, now);
+        return { ok: false, reason: "INVALID" };
+      }
 
-    await this.db.query("delete from login_attempts where key = any($1)", [keys]);
-    const token = newToken();
-    const expiresAt = new Date(now.getTime() + SESSION_MS);
-    await this.db.query("delete from admin_sessions where expires_at < $1", [now]);
-    await this.db.query(
-      "insert into admin_sessions (token_hash, username, created_at, expires_at, cred_fp) values ($1, $2, $3, $4, $5)",
-      [hashToken(token), this.creds.username, now, expiresAt, this.credFp],
-    );
-    return { ok: true, token, expiresAt };
+      await tx.query("delete from login_attempts where key = any($1)", [keys]);
+      const token = newToken();
+      const expiresAt = new Date(now.getTime() + SESSION_MS);
+      await tx.query("delete from admin_sessions where expires_at < $1", [now]);
+      await tx.query(
+        "insert into admin_sessions (token_hash, username, created_at, expires_at, cred_fp) values ($1, $2, $3, $4, $5)",
+        [hashToken(token), creds.username, now, expiresAt, this.credFp],
+      );
+      return { ok: true, token, expiresAt };
+    });
   }
 
   /** 유효한 세션이면 대표 정보, 아니면 null */
@@ -119,8 +125,8 @@ export class AdminAuth {
    * REVIEW-pg M1: 실패 수는 DB 안에서 한 문장으로 더한다 (읽고 → 계산해 → 쓰는 사이에 다른 요청이 끼면 수를 잃었다).
    * upsert 가 행을 잠그므로, 같은 트랜잭션의 잠금 갱신까지 다른 요청은 기다린다.
    */
-  private async recordFailure(key: string, threshold: number, now: Date) {
-    await this.db.transaction(async (tx) => {
+  private async recordFailure(db: Db, key: string, threshold: number, now: Date) {
+    await db.transaction(async (tx) => {
       const [row] = await tx.query<{ failures: number; lock_count: number }>(
         `insert into login_attempts (key, failures, lock_count, locked_until, updated_at) values ($1, 1, 0, null, $2)
          on conflict (key) do update set failures = login_attempts.failures + 1, updated_at = $2
