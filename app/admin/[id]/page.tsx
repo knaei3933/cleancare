@@ -164,6 +164,10 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             <dd>{d.wantsDiscount ? "희망" : "아니요"}</dd>
             <dt>용량 업 희망</dt>
             <dd>{d.wantsUpgrade ? "희망" : "아니요"}</dd>
+            <dt>동의 ① 개인정보</dt>
+            <dd>{app.consent.privacy ? `${fmt(app.consent.privacy.at)} · ${app.consent.privacy.version}` : "기록 없음 (동의를 나누기 전 신청)"}</dd>
+            <dt>동의 ② Google 캘린더</dt>
+            <dd>{app.consent.calendar ? `${fmt(app.consent.calendar.at)} · ${app.consent.calendar.version}` : "기록 없음 (동의를 나누기 전 신청)"}</dd>
           </dl>
         </section>
 

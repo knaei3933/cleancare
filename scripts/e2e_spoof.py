@@ -48,6 +48,7 @@ with sync_playwright() as p:
         c.fill("#rangeStart", start.isoformat())
         c.fill("#rangeEnd", (start + timedelta(days=7)).isoformat())
         c.check("input[name=privacyConsent]", force=True)
+        c.check("input[name=calendarConsent]", force=True)
         c.click("form button.primary")
         c.wait_for_selector(".done, .banner-error")
         oks.append(c.locator(".done").count() > 0)

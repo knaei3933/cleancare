@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { IntakeOptions } from "@/src/lib/config";
+import type { ConsentDocs } from "@/src/lib/consent";
 import { ApplicationForm } from "../components/ApplicationForm";
 import { cancelMine, loadMine, updateMine, type MyView } from "./actions";
 
@@ -10,7 +11,7 @@ function tokenFromHash(): string {
   return m ? m[1] : "";
 }
 
-export function MyClient({ options, earliest }: { options: IntakeOptions; earliest: string }) {
+export function MyClient({ options, consent, earliest }: { options: IntakeOptions; consent: ConsentDocs; earliest: string }) {
   const [token, setToken] = useState("");
   const [view, setView] = useState<MyView | null | undefined>(undefined);
   const [editing, setEditing] = useState(false);
@@ -120,6 +121,7 @@ export function MyClient({ options, earliest }: { options: IntakeOptions; earlie
         <ApplicationForm
           key={view.version}
           options={options}
+          consent={consent}
           earliest={earliest}
           action={updateMine}
           initial={view.values}

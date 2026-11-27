@@ -1,14 +1,16 @@
 "use client";
 
 import type { IntakeOptions } from "@/src/lib/config";
+import type { ConsentDocs } from "@/src/lib/consent";
 import { ApplicationForm } from "../components/ApplicationForm";
 import { SecretLink } from "../components/SecretLink";
 import { submitApplication } from "./actions";
 
-export function ApplyClient({ options, earliest }: { options: IntakeOptions; earliest: string }) {
+export function ApplyClient({ options, consent, earliest }: { options: IntakeOptions; consent: ConsentDocs; earliest: string }) {
   return (
     <ApplicationForm
       options={options}
+      consent={consent}
       earliest={earliest}
       action={submitApplication}
       submitLabel="신청 보내기"
