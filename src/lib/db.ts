@@ -64,6 +64,32 @@ create table if not exists admin_sessions (
   expires_at timestamptz not null
 );
 
+-- v2: 취소 요청·거절·캘린더 반영 버전·로그인 시도·신청 횟수 (기존 로컬 DB 도 그대로 올린다)
+alter table applications add column if not exists cancel_requested boolean not null default false;
+alter table applications add column if not exists cancel_requested_at timestamptz;
+alter table applications add column if not exists reject_comment text;
+alter table applications add column if not exists rejected_at timestamptz;
+alter table applications add column if not exists calendar_version integer;
+alter table applications drop constraint if exists applications_status_check;
+alter table applications add constraint applications_status_check
+  check (status in ('pending', 'approved', 'cancelled', 'rejected'));
+alter table admin_sessions add column if not exists cred_fp text not null default '';
+
+create table if not exists login_attempts (
+  key text primary key,
+  failures integer not null default 0,
+  lock_count integer not null default 0,
+  locked_until timestamptz,
+  updated_at timestamptz not null
+);
+
+create table if not exists submit_events (
+  id bigserial primary key,
+  source_hash text not null,
+  at timestamptz not null
+);
+create index if not exists submit_events_src_idx on submit_events (source_hash, at);
+
 -- 개발용 가짜 캘린더 (실제 Google 에 연결하기 전 화면 확인용)
 create table if not exists dev_calendar_events (
   key text primary key,

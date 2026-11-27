@@ -1,11 +1,23 @@
 import type { Db } from "../db";
 import { CalendarUnavailableError, type CalendarEvent, type CalendarGateway } from "./types";
 
-/** 테스트용 메모리 캘린더. failNext 로 실패를 흉내 낼 수 있다. */
+/** 테스트용 메모리 캘린더. failNext 로 실패를, holdNextUpsert 로 느린 응답을 흉내 낸다. */
 export class FakeCalendar implements CalendarGateway {
   readonly events = new Map<string, CalendarEvent>();
   upsertCalls = 0;
+  removeCalls = 0;
   failNext = false;
+  private held: { started: () => void; gate: Promise<void> } | null = null;
+
+  /** 다음 upsert 를 release() 할 때까지 멈춘다 (Google 왕복이 느린 상황). */
+  holdNextUpsert(): { started: Promise<void>; release: () => void } {
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const startedP = new Promise<void>((r) => (started = r));
+    this.held = { started, gate };
+    return { started: startedP, release };
+  }
 
   private maybeFail() {
     if (this.failNext) {
@@ -17,11 +29,19 @@ export class FakeCalendar implements CalendarGateway {
   async upsert(event: CalendarEvent) {
     this.maybeFail();
     this.upsertCalls++;
-    this.events.set(event.key, { ...event });
+    const snapshot = { ...event };
+    const held = this.held;
+    if (held) {
+      this.held = null;
+      held.started();
+      await held.gate;
+    }
+    this.events.set(snapshot.key, snapshot);
   }
 
   async remove(key: string) {
     this.maybeFail();
+    this.removeCalls++;
     this.events.delete(key);
   }
 }
