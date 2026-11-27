@@ -382,7 +382,8 @@ export class ApplicationService {
 
   /**
    * L-r2-4: 예전 시간대 id 가 남은 신청을 지금의 am/pm 으로 옮긴다 (서버 시작 때 한 번, 몇 번 돌려도 같음).
-   * 옮긴 신청은 version 을 올리고(열려 있던 승인 화면은 다시 확인하게), 확인 표시를 켜고, 기록을 남기고, 캘린더를 다시 맞춘다.
+   * 옮긴 신청은 version 을 올리고(열려 있던 승인 화면은 다시 확인하게), 진행 중이면 확인 표시를 켜고, 기록을 남기고, 캘린더를 다시 맞춘다.
+   * 여러 프로세스가 동시에 돌려도 한 신청은 한 번만 옮겨진다.
    */
   async migrateLegacyTimeSlots(): Promise<{ moved: number; cleared: number }> {
     const current = this.opts.timeSlots.map((t) => t.id);
@@ -397,13 +398,20 @@ export class ApplicationService {
       const start = LEGACY_SLOT_STARTS[r.approved_time_slot];
       const to = start ? (start < "13:00" ? "am" : "pm") : null;
       if (to !== null && !current.includes(to)) continue;
-      await this.db.transaction(async (tx) => {
-        await tx.query(
-          "update applications set approved_time_slot = $2, version = version + 1, admin_attention = true, updated_at = $3 where id = $1",
-          [r.id, to, now],
+      // L-r3-3: 옛 값이 그대로일 때만 바꾼다 → 다른 프로세스가 먼저 옮겼으면 0행이라 건너뛴다 (기록·version 이 두 번 생기지 않음).
+      // 확인 표시는 아직 진행 중인 신청(승인 대기·승인됨)에만 켠다. 취소·거절로 끝난 신청은 조용히 값만 고친다.
+      const done = await this.db.transaction(async (tx) => {
+        const updated = await tx.query(
+          `update applications set approved_time_slot = $2, version = version + 1, updated_at = $4,
+             admin_attention = case when status in ('pending', 'approved') then true else admin_attention end
+           where id = $1 and approved_time_slot = $3 returning id`,
+          [r.id, to, r.approved_time_slot, now],
         );
+        if (updated.length === 0) return false;
         await this.log(tx, r.id, now, "system", "time_slot_migrated", { from: r.approved_time_slot, to });
+        return true;
       });
+      if (!done) continue;
       if (to) moved++;
       else cleared++;
       await this.syncCalendar(r.id);

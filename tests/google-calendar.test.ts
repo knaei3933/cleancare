@@ -187,7 +187,8 @@ describe("GoogleCalendarGateway (가짜 서버, 실제 Google 연결 없음)", (
       [403, "GOOGLE_403"],
       [500, "GOOGLE_500"],
     ] as const) {
-      const { gw } = gateway(fakeGoogle({ failWith: [status] }));
+      // 401 은 새 토큰으로 한 번 더 보내므로, 두 번 다 실패하게 둔다
+      const { gw } = gateway(fakeGoogle({ failWith: [status, status] }));
       const err = await gw.upsert(ev()).catch((e) => e);
       expect(err).toBeInstanceOf(CalendarUnavailableError);
       expect(err.code).toBe(code);
