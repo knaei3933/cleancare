@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createMemoryDb, type Db } from "../src/lib/db";
+import type { Db } from "../src/lib/db";
+import { createTestDb } from "./db-helper";
 import { AdminAuth, AuthError } from "../src/lib/auth";
 import { hashPassword, verifyPassword } from "../src/lib/password.mjs";
 
@@ -12,7 +13,7 @@ const ATTACKER_IP = "203.0.113.66";
 const LOCK_MAX = 60 * 60 * 1000;
 
 async function makeAuth(opts: { db?: Db; hash?: string } = {}) {
-  const db = opts.db ?? (await createMemoryDb());
+  const db = opts.db ?? (await createTestDb());
   let current = T0;
   const auth = new AdminAuth(db, { username: USER, passwordHash: opts.hash ?? HASH }, { now: () => current });
   return { auth, db, advance: (ms: number) => (current = new Date(current.getTime() + ms)) };
