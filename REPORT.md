@@ -215,3 +215,30 @@
 - **のこった予定**: **0 件**。作るのが失敗したので、予定はできていない。そのあと 1 回、読むだけで確かめた（一時フォルダのテスト `verify.test.ts`）: 決まった eventId の GET が 404・410・cancelled のどれかで、この申込 id の `privateExtendedProperty` で、消えていない予定を一覧すると 0 件、という条件で pass（exit 0）。vitest が、通ったテストの console 出力を見せなかったので、状態コードそのものは写せていない。
 - 手元のサーバーのログは 3 行だけ（起動の行と、上の `[calendar]` 2 行）。トークン・鍵・カレンダー ID・個人情報は出ていない。ためしのサーバーは止めた。ためしの DB は一時フォルダにあり、架空の値だけ。
 - **代表への注意**: カレンダーを一般公開にしない。鍵のファイルはダウンロードのフォルダから、サーバーのリポジトリの外（権限 600）に移すのがよい。権限を直したら、同じ流れ（承認 → 変更の印 → 時間帯を変えて再承認 → 取り消しの申し出 → 取り消しの承認で消える）をもう 1 回だけためす。
+
+---
+
+# feat/pg-deploy の取りこみ（main = master）
+
+- 2026-11-27。`/oh-my-claudecode:execute`。手元で `git merge --no-ff feat/pg-deploy` → `b588cc8`（ぶつかりなし）。push・デプロイはしていない。
+- 取りこんだもの:
+  - Postgres の口（`DATABASE_URL`。既定は PGlite のまま）
+  - Docker 一式（app・Postgres・Caddy・毎日の pg_dump）
+  - 同意を 2 つに分けた（版と時刻を残す）
+  - 保存期間の自動けし（既定は無効）
+  - REVIEW-pg の直し（M1・L1〜L5・L-r2-1）
+  - くわしくは `REPORT-pg.md`・`REVIEW-pg.md`。
+- worktree `move-in-intake-pg`（`feat/pg-deploy`）は、消さずに残してある。
+
+## merge のあとに main で走らせたもの
+
+| コマンド | 終了コード | 結果 |
+|---|---|---|
+| `pnpm install --frozen-lockfile --ignore-scripts` | 0 | |
+| `npx vitest run`（PGlite） | 0 | 9 ファイル 141 件 pass |
+| `npx tsc --noEmit` | 0 | |
+| `npx next build` | 0 | |
+| `node server.mjs`（PGlite・新しい DATA_DIR・:3320・`TRUSTED_PROXY_HOPS=1`）＋ `python3 scripts/e2e.py` | 0 | 26/26 |
+| 同じサーバーで `bash scripts/smoke.sh` | 0 | |
+
+- Postgres での同じテスト（141/141）と、実のルートで同時に送るためしは、merge の前に `feat/pg-deploy` で行った（`REPORT-pg.md` の「直し 2 回め」）。merge のあとの main では、Postgres の回は走らせていない。
