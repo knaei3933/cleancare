@@ -262,7 +262,10 @@ describe("토큰 공급 (실제 키·토큰은 만들지 않는다: 서명은 �
     expect(ts.requests).toHaveLength(2);
     const form = ts.requests[0];
     expect(form.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:jwt-bearer");
-    const [h, c] = form.get("assertion")!.split(".").map((p) => JSON.parse(Buffer.from(p, "base64url").toString() || "null"));
+    const parts = form.get("assertion")!.split(".");
+    expect(parts).toHaveLength(3);
+    const [h, c] = parts.slice(0, 2).map((p) => JSON.parse(Buffer.from(p, "base64url").toString()));
+    expect(Buffer.from(parts[2], "base64url").toString()).toBe(`sig(${parts[0].length + 1 + parts[1].length})`);
     expect(h).toEqual({ alg: "RS256", typ: "JWT" });
     expect(c.iss).toBe("intake-bot@example-project.iam.gserviceaccount.com");
     expect(c.scope).toBe("https://www.googleapis.com/auth/calendar.events");

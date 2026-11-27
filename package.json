@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev -H 127.0.0.1 -p 3471",
+    "dev": "node server.mjs --dev",
     "build": "next build",
-    "start": "next start -H 127.0.0.1 -p 3471",
+    "start": "NODE_ENV=production node server.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "hash-password": "node scripts/hash-password.mjs"

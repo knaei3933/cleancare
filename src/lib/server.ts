@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -5,24 +6,45 @@ import { createFileDb, type Db } from "./db";
 import { ApplicationService } from "./applications";
 import { AdminAuth } from "./auth";
 import { DevDbCalendar } from "./calendar/fake";
+import { calendarConfigFromEnv } from "./calendar/config";
+import { GoogleCalendarGateway, oauthRefreshTokenProvider, serviceAccountTokenProvider } from "./calendar/google";
+import type { CalendarGateway } from "./calendar/types";
 import { loadOptions } from "./config";
 
 export const ADMIN_COOKIE = "cc_admin";
 
-type Ctx = { db: Db; svc: ApplicationService; auth: AdminAuth; devCalendar: DevDbCalendar };
+/** devCalendar 는 CALENDAR_PROVIDER=fake 일 때만 있다 */
+type Ctx = { db: Db; svc: ApplicationService; auth: AdminAuth; devCalendar: DevDbCalendar | null; calendarProvider: "fake" | "google" };
 
 const g = globalThis as unknown as { __intakeCtx?: Promise<Ctx> };
 
 async function build(): Promise<Ctx> {
   const dir = process.env.DATA_DIR ?? path.join(process.cwd(), "data", "pglite");
   const db = await createFileDb(dir);
-  // 지금은 개발용 가짜 캘린더. Google 연결 방법은 README 참조.
-  const devCalendar = new DevDbCalendar(db);
-  const svc = new ApplicationService(db, devCalendar, loadOptions());
+  const cal = calendarConfigFromEnv(process.env);
+  let calendar: CalendarGateway;
+  let devCalendar: DevDbCalendar | null = null;
+  if (cal.provider === "google") {
+    const getAccessToken =
+      cal.auth.kind === "service_account"
+        ? (() => {
+            // 키 파일은 이 경로에서 서버가 시작할 때만 읽는다 (저장소 밖에 두고, 값은 어디에도 찍지 않는다)
+            const key = JSON.parse(readFileSync(cal.auth.keyFile, "utf8")) as { client_email?: string; private_key?: string };
+            if (!key.client_email || !key.private_key) throw new Error("GOOGLE_SERVICE_ACCOUNT_KEY_FILE 의 형식이 맞지 않습니다 (client_email/private_key)");
+            return serviceAccountTokenProvider({ clientEmail: key.client_email, privateKey: key.private_key });
+          })()
+        : oauthRefreshTokenProvider(cal.auth);
+    calendar = new GoogleCalendarGateway({ calendarId: cal.calendarId, getAccessToken });
+  } else {
+    devCalendar = new DevDbCalendar(db);
+    calendar = devCalendar;
+  }
+  const svc = new ApplicationService(db, calendar, loadOptions());
+  await svc.migrateLegacyTimeSlots();
   const username = process.env.ADMIN_USERNAME;
   const passwordHash = process.env.ADMIN_PASSWORD_HASH;
   const auth = new AdminAuth(db, username && passwordHash ? { username, passwordHash } : null);
-  return { db, svc, auth, devCalendar };
+  return { db, svc, auth, devCalendar, calendarProvider: cal.provider };
 }
 
 export function ctx(): Promise<Ctx> {
@@ -40,13 +62,17 @@ export async function requireAdminOrRedirect(): Promise<{ username: string }> {
   return who;
 }
 
+/** server.mjs(커스텀 서버)가 정한 보낸 곳을 담는 헤더. 서버가 늘 지우고 다시 쓴다. */
+export const CLIENT_HEADER = "x-intake-client";
+const CUSTOM_SERVER_FLAG = Symbol.for("move-in-intake.custom-server");
+
 /**
- * 요청을 보낸 곳. 앱 앞의 프록시가 붙인 X-Forwarded-For 의 "마지막" 항목을 쓴다
- * (Next 는 이 헤더가 없을 때만 소켓 주소를 넣는다). 프록시 없이 바로 공개하면
- * 이 값은 보내는 쪽이 꾸밀 수 있으므로, 공개할 때는 프록시가 이 헤더를 덮어쓰게 한다 (README).
+ * 요청을 보낸 곳 (로그인 잠금·신청 횟수 제한에 쓴다).
+ * server.mjs 가 소켓 주소와 TRUSTED_PROXY_HOPS 로 정해 CLIENT_HEADER 에 넣는다 (손님이 보낸 같은 이름의 헤더는 지운다).
+ * server.mjs 없이 띄웠으면(next dev / next start) 헤더를 믿지 않고 모두 "direct" 한 곳으로 센다 → 꾸며서 피할 수 없다.
  */
 export async function clientSource(): Promise<string> {
-  const xff = (await headers()).get("x-forwarded-for") ?? "";
-  const last = xff.split(",").map((x) => x.trim()).filter(Boolean).pop();
-  return (last ?? "unknown").slice(0, 100);
+  if ((globalThis as Record<symbol, unknown>)[CUSTOM_SERVER_FLAG] !== true) return "direct";
+  const v = (await headers()).get(CLIENT_HEADER);
+  return (v ?? "unknown").slice(0, 100);
 }

@@ -9,6 +9,14 @@ export const dynamic = "force-dynamic";
 export default async function DevCalendarPage() {
   await requireAdminOrRedirect();
   const { devCalendar } = await ctx();
+  if (!devCalendar) {
+    return (
+      <AdminShell current="calendar">
+        <h1>캘린더</h1>
+        <p>Google 캘린더에 연결되어 있습니다. 일정은 Google 캘린더 앱에서 보세요.</p>
+      </AdminShell>
+    );
+  }
   const events = await devCalendar.list();
   return (
     <AdminShell current="calendar">
