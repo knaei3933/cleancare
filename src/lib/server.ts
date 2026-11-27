@@ -29,12 +29,23 @@ async function build(): Promise<Ctx> {
       cal.auth.kind === "service_account"
         ? (() => {
             // 키 파일은 이 경로에서 서버가 시작할 때만 읽는다 (저장소 밖에 두고, 값은 어디에도 찍지 않는다)
-            const key = JSON.parse(readFileSync(cal.auth.keyFile, "utf8")) as { client_email?: string; private_key?: string };
+            let key: { client_email?: string; private_key?: string };
+            try {
+              key = JSON.parse(readFileSync(cal.auth.keyFile, "utf8"));
+            } catch {
+              // JSON.parse 의 오류 문구는 입력 일부를 보여 줄 수 있으므로 쓰지 않는다 (키가 로그에 새지 않게)
+              throw new Error("GOOGLE_SERVICE_ACCOUNT_KEY_FILE 를 읽지 못했습니다 (경로·형식 확인)");
+            }
             if (!key.client_email || !key.private_key) throw new Error("GOOGLE_SERVICE_ACCOUNT_KEY_FILE 의 형식이 맞지 않습니다 (client_email/private_key)");
             return serviceAccountTokenProvider({ clientEmail: key.client_email, privateKey: key.private_key });
           })()
         : oauthRefreshTokenProvider(cal.auth);
-    calendar = new GoogleCalendarGateway({ calendarId: cal.calendarId, getAccessToken });
+    calendar = new GoogleCalendarGateway({
+      calendarId: cal.calendarId,
+      getAccessToken,
+      // 선택: 방법·eventId·상태 코드만 (토큰·캘린더 ID·내용은 남기지 않음)
+      log: process.env.CALENDAR_DEBUG_LOG === "1" ? (line) => console.log(line) : undefined,
+    });
   } else {
     devCalendar = new DevDbCalendar(db);
     calendar = devCalendar;

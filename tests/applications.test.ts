@@ -488,3 +488,45 @@ describe("캘린더 일정에 넣는 내용 (개인정보 최소)", () => {
     expect(ev.description).toContain(`/admin/${res.id}`);
   });
 });
+
+describe("시간대 옮기기를 두 프로세스가 동시에 (L-r3-3)", () => {
+  it("한 신청은 한 번만 옮겨지고(기록 1개, version 1번), 끝난 신청에는 확인 표시를 켜지 않는다", async () => {
+    const { svc, db, calendar } = await setup();
+    const a = await svc.submit(sampleForm({ name: "가상 진행" }));
+    const b = await svc.submit(sampleForm({ name: "가상 거절됨" }));
+    if (!a.ok || !b.ok) throw new Error();
+    for (const x of [a, b]) await svc.approve(x.id, approveInput());
+    await svc.reject(b.id, (await svc.getForAdmin(b.id))!.version, "가상 사유");
+    await db.query("update applications set approved_time_slot = 'eve' where id = any($1)", [[a.id, b.id]]);
+    for (const x of [a, b]) await svc.markSeen(x.id);
+    const before = Object.fromEntries(await Promise.all([a, b].map(async (x) => [x.id, (await svc.getForAdmin(x.id))!.version])));
+
+    const other = new ApplicationService(db, calendar, loadOptions(), { now: () => new Date("2026-12-01T01:00:00Z") });
+    const [r1, r2] = await Promise.all([svc.migrateLegacyTimeSlots(), other.migrateLegacyTimeSlots()]);
+    expect(r1.moved + r2.moved).toBe(2);
+
+    for (const x of [a, b]) {
+      const hist = (await svc.history(x.id)).filter((h) => h.action === "time_slot_migrated");
+      expect(hist, x.id).toHaveLength(1);
+      const app = (await svc.getForAdmin(x.id))!;
+      expect(app.version).toBe(before[x.id] + 1);
+      expect(app.approved!.timeSlotId).toBe("pm");
+    }
+    expect((await svc.getForAdmin(a.id))!.adminAttention).toBe(true);
+    expect((await svc.getForAdmin(b.id))!.adminAttention).toBe(false); // 거절로 끝난 신청
+    expect(calendar.events.has(b.id)).toBe(false); // 끝난 신청의 일정은 되살아나지 않는다
+  });
+});
+
+describe("'다시 반영' 은 이미 맞다고 기록되어 있어도 보낸다 (L-r3-4)", () => {
+  it("Google 쪽에서 손으로 지운 일정을 '다시 반영' 으로 되살린다", async () => {
+    const { svc, calendar } = await setup();
+    const res = await svc.submit(sampleForm());
+    if (!res.ok) throw new Error();
+    await svc.approve(res.id, approveInput());
+    expect((await svc.getForAdmin(res.id))!.calendarStatus).toBe("synced");
+    calendar.events.delete(res.id); // 대표가 Google 캘린더 앱에서 실수로 지움
+    await svc.retryCalendar(res.id);
+    expect(calendar.events.get(res.id)?.date).toBe("2026-12-07");
+  });
+});

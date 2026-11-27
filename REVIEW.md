@@ -204,3 +204,95 @@
 - 新しい画面の見た目（e2e のスクリーンショットは撮ったが、目でくらべてはいない）。
 - 顧客が取り消しの申し出をひっこめる操作はない（作り手が確認事項として書いている。オーナーが決めること）。
 - 片づけの記録: ためしのサーバーを止めるとき、はじめに広い `pkill -f next-server` を打った（exit 144）。ほかの Next のサーバー（3532・3080 番、v16.3.4 のもの）は、そのあとも同じ PID のまま動いていた。私のサーバー（PID 81000、DATA_DIR が `$S/r2/data` のもの）だけを `kill` で止めた。
+
+---
+
+# 再検収 r3（5243baf → 59efe79、直し 2 回め）
+
+- 2026-11-27。前回と同じ別のセッションで、`/oh-my-claudecode:review` を使い、セキュリティの目でも見た。subagent は使っていない。コードは直していない。`.env*`・鍵のファイルは読んでいない。本物の Google には 1 回もつないでいない（Google の口のためしは、ぜんぶ偽の fetch）。
+- このフォルダのブランチは切りかえていない（`master`）。`move-in-intake-pg` の worktree にはさわっていない（`git worktree list` には、このフォルダしか出なかった）。
+- ためしの場所: `$S/r3`（ログ・DB・スクリーンショット・ためしの install）、`$S/probe4`（r2 の probe のやりなおし＋r3 の probe）、`$S/mut3`（変異）。サーバーは 3310 番だけを使い、終わったあと止めた（3310 には何も残っていない）。
+
+## 合否（r3）
+
+**合格: 代表に手元でためしてもらってよい。本物の Google につなぐ前に、かならず直さないといけないものはない。** ただし、Google につなぐ前に直しておくとよいものが 1 つ（L-r3-1: 401 のあとも古いトークンを使いつづける）、最初の本番のためしで確かめることが 1 つ（L-r3-2: 終日と時間帯の切りかえを PATCH でするとき）ある。r2 の Low 4 つはすべて直った。High・Medium はない。
+
+## 走らせたもの（r3）
+
+| コマンド | 終了コード | 結果 |
+|---|---|---|
+| `pnpm install --frozen-lockfile --ignore-scripts`（リポジトリ） | 0 | Lockfile is up to date、supply-chain policy pass |
+| 同じ install を、`$S/r3/fresh` に package.json・lock・.npmrc だけを写して | 0 | 比べるための「lock どおり」の node_modules（下の 3 を参照） |
+| `node_modules/.bin/vitest run` | 0 | 5 ファイル、**96 件 pass** |
+| `node_modules/.bin/tsc --noEmit` | 0 | |
+| `node_modules/.bin/next build` | 0 | |
+| `node server.mjs`（PORT=3310、HOST=127.0.0.1、hops=0、新しい DATA_DIR）＋ `BASE=… bash scripts/smoke.sh` | 0 | `smoke exit=0` |
+| 同じサーバーで `python3 scripts/e2e_spoof.py` | 0 | 2/2 |
+| `node server.mjs`（hops=1、新しい DATA_DIR）＋ `python3 scripts/e2e.py $S/r3/shots` | 0 | **20/20**（スクリーンショットはリポジトリの外） |
+| hops=0・1・2 で、それぞれサーバーを立てて curl（`$S/r3/xff.sh`、出力は `$S/r3/xff.log`） | — | 下の 1 を参照 |
+| ためしのテスト `vitest run --root $S/probe4`（r2 の R1〜R5 のやりなおし＋G1〜G5・MIG・A1） | 0 | 12 件。出力は `$S/r3/probe4.log` |
+| 変異 17 件（`$S/mut3`、1 件 240 秒まで） | — | 15 件で落ちた。1 件は終わらず、1 件はすりぬけ（下の 4） |
+
+サーバーのログは、どれも起動の 1 行（`> ready on http://127.0.0.1:3310 (trusted proxy hops: n)`）だけ。架空の名前・連絡先・住所は 0 件。`git status --short` は、この節を書く前の時点で空。
+
+## 1. r2 の Low 4 つ
+
+| 指摘 | 結果 | どう確かめたか |
+|---|---|---|
+| **L-r2-1** X-Forwarded-For の段の数 | **直った** | `server.mjs`＋`client-ip.mjs`。HTTP で（客がかってに付けた `x-intake-client` もためした）:<br>**hops=0**: XFF を毎回変えても、ログインは 6 回めでしめだし、申込は 5 件で止まる。`x-intake-client` を偽っても無視され、同じ送り元として数えられる。<br>**hops=1**: XFF の項目が 1 つだけで毎回変えると、しめだしにかからない（6/6 が「아이디 또는…」）。これは「前にプロキシが 1 段ある」と信じる設定なので、プロキシなしでこの値にすると偽れる（README のとおり）。客が前に足し、プロキシが後ろに決まった値を足す形（`<偽>, 10.7.1.1`）では、6 回めでしめだされる。<br>**hops=2**: 項目が 3 つの `<偽>, P1, P2` では、6 回めでしめだされる。項目が 2 つだと、いちばん左（偽の値）が使われる。段の数を大きく見積もったときの害として、README に書いてある。<br>`next start`・`next dev` で直接立ち上げたときは "direct" 1 つにまとまる（`server.ts:365-369`）。偽ることはできないが、全員がいっしょにしめだされる。`npm start`・`npm run dev` は server.mjs を使う |
+| **L-r2-2** 反映の列にテストがない | **直った** | 変異 Q1（列をやめる）で 1 件 fail（r2 ではすりぬけていた）。Q2（すべての回でとばす）で 4 件 fail |
+| **L-r2-3** login_attempts の掃除 | **直った** | probe A1: 102 行 → 25 時間後のログインで 0 行。しめだされていた送り元からも入れた。変異 L1（掃除をやめる）で 3 件 fail |
+| **L-r2-4** 古い時間帯 id の移行 | **直った**（小さなのこりは L-r3-3） | probe MIG: `eve` → `pm`。テストで `pm1`→am、`zzz`→終日、2 回めは 0 件。`server.ts:334` で起動のときに 1 回走る |
+
+## 2. GoogleCalendarGateway（偽の fetch だけでためした）
+
+| 見たこと | 結果 | 証拠 |
+|---|---|---|
+| eventId の作り方 | **よい**。`"cc" + UUID の 16 進数 32 文字` は 34 文字で、Google の規則（a–v・0–9、5〜1024 文字）に合う。申込ごとに一意（200 件で 200 種類）。UUID でないキーはことわる | G3: `idOk:true`、`unique200:200`。`google.ts:23-26` |
+| 削除のあとの作りなおし | アプリの流れでは起きない（消すのは cancelled・rejected のときだけで、どちらも終わりの状態）。重なったときにだけ「消したあとに upsert」が起こりうる。そのときも PATCH（`status: confirmed`）で戻すので、409 にはならない（テスト「지운 일정을 다시 upsert 하면…」） | `google.ts:58-70` |
+| 失敗したときの状態 | PATCH の 429・500・503・403・410・401、POST の 500 → 申込は承認ずみのまま、`calendar_status=error`、`calendar_error=GOOGLE_<コード>`。「다시 반영」で synced になり、予定は 1 件。DELETE の 404・410 は成功とみなし、429・500 は error になり、もう一度送ると消える | G1・G2 |
+| トークン・秘密 | アクセストークンは Authorization ヘッダだけ（URL には出ない）。エラー・履歴にトークン・名前・連絡先は出ない。トークンのエンドポイントの失敗も、状態の番号だけを出す | G1 の `leak:false`、G3 の `tokenInUrl:false`。変異 G3（URL にトークンを入れる）・G6（エラーにカレンダー ID を入れる）で落ちる |
+| 権限 | `calendar.events` だけ（JWT の scope）。変異 G4（`calendar` に広げる）で落ちる | `google.ts:18, 169` |
+| 既定 | `CALENDAR_PROVIDER` がなければ fake。google のときに足りない環境変数があれば、**名前だけ**を出して起動で止まる。変異 D1（既定を google にする）で落ちる | `calendar/config.ts:203-224` |
+| 予定に入る個人情報 | 題は `입주 배송 #<8 文字> 오전/오후` だけ。説明には、名前・連絡先・不動産・入国形態・秘密のリンクのトークンが**入らない**。入るのは、住所・マンション・号室・入居日・品目・管理画面の URL（ログインが要る）。配送に要る最小限と言ってよい。代表のメモはそのまま入る（README に書いてある） | G3: `hasName/hasContact/hasAgency/hasEntry/hasToken` はすべて false、`hasAddress:true`。変異 P1・P2 で落ちる |
+| カレンダー ID | コード・README には実の値がない。テストの `family-cal@group.calendar.google.com` は架空の値 | grep |
+
+### Low（r3）
+
+**L-r3-1. 401 のあとも、古いアクセストークンを期限まで使いつづける**（`google.ts:111-130` の `cached`、`google.ts:78-100`）
+- トークンを取りけされたとき・時計がずれたとき・権限を変えたときに、Google が 401 を返しても、キャッシュのトークン（最長 59 分）を使いつづける。「다시 반영」もその間はずっと `GOOGLE_401` になる。
+- 証拠: probe G4: `seen: ["Bearer tok-1","GOOGLE_401","Bearer tok-1","GOOGLE_401","Bearer tok-1","GOOGLE_401"], tokenFetches: 1`。
+- 直し方の案: 401 を受けたら、キャッシュを捨てて 1 回だけ取りなおす。**本物の Google につなぐ前に直しておくとよい**（直さなくても、1 時間たてば自然に直る）。
+
+**L-r3-2. 終日と時間帯の予定を PATCH で切りかえるとき、使わないほうの欄を消していない**（`google.ts:28-43`、確かめるのは本番で）
+- 時間帯つきのとき `start: {dateTime, timeZone}` だけを、終日のとき `start: {date}` だけを送る。Google の PATCH が中のオブジェクトを**まぜる**動きなら、前の `date` と新しい `dateTime` が両方のこって、400 になるおそれがある。偽のサーバーはオブジェクトを丸ごと入れかえるので、ここでは確かめられない（G5: 移行で終日にした PATCH の本文は `start:{date}` だけ）。
+- 起こるのは、時間帯なし（r1 のときの承認・移行で終日になったもの）の予定が Google にでき、そのあと時間帯つきで再承認されたときだけ。ふつうの流れでは起きない。
+- 直し方の案: 時間帯つきでは `date: null`、終日では `dateTime: null, timeZone: null` もいっしょに送る。または終日と時間帯の間の切りかえだけは PUT（update）にする。**直さないなら、最初の本番のためしで「終日 → 時間帯」を 1 回確かめる**こと。
+
+**L-r3-3. 時間帯の移行を 2 つのプロセスで同時に走らせると二重になる。終わった申込にも「見て」の印がつく**（`applications.ts` `migrateLegacyTimeSlots`）
+- probe MIG: 2 つの service が同時に移行すると、それぞれ `moved:2` になり、同じ申込に `time_slot_migrated` の記録が 2 つ、版も 2 つ進む（結果の時間帯は正しく `pm`）。ことわった申込（`rejected`）にも `admin_attention=true` がつき、一覧の上に赤い点が出る。
+- いまは 1 プロセスで起動のときに 1 回だけ走るので、実害は小さい。移すときに `where approved_time_slot = <古い値>` を条件にする、終わった申込には印をつけない、などで直る。
+
+**L-r3-4. 「다시 반영」の force にはテストがない**（`applications.ts:372-375`）
+- 変異 Q3（force を外す）でも 96 件 pass。force が効くのは「DB は synced なのに、Google の予定が手で消された」ようなときだけ（error のときは force がなくても送る）。代表が Google 側で予定を手で消し、「다시 반영」で戻したいときに要る道なので、テストが 1 件あるとよい。
+
+### 状態の組み合わせ（r2 の probe をやりなおした）
+R1（同じプロセス）・R2（プロセス 2 つ）とも、取り消しの承認のあとは `eventStillExists:false`。R3 は最後の予定が DB と合っていた（変更の印・`#…` の題・13:00–19:00）。R4a〜e・R5 は r2 と同じ結果（申し出中の承認・変更をことわる、ことわったあとは CLOSED、取り消しの承認を同時に 2 つ送ると 1 つだけ成功、時間帯・入居日をサーバーでことわる）。題が `입주 배송 #<8 文字> …` に変わったことのほかは、r2 からの後もどりはない。
+
+## 3. node_modules が lock と合っているか
+
+**合っている（中身は lock どおり）。** 確かめ方:
+1. リポジトリで `pnpm install --frozen-lockfile --ignore-scripts` → exit 0、「Lockfile is up to date」。
+2. 同じ lock から、別のフォルダ（`$S/r3/fresh`）にまっさらに install して、くらべた。`node_modules/.pnpm` の 70 項目の名前が同じ。`diff -rq --no-dereference` で、ファイルの中身の差は **1 か所だけ**: `react-dom@19.2.9…/react-dom/node_modules/scheduler`（16:26 に作られた入れ子のコピー）。そのバージョンは 0.27.0 で、lock の `scheduler@0.27.0` と同じ。リンクされている正規のコピーとも、中身が同じ（`diff -rq` で差なし）。
+3. 主な道具のバージョンは、next 15.5.29・vitest 4.1.12・react/react-dom 19.2.9・pglite 0.5.15・typescript 5.9.3。どれも lock と同じで、ファイルの差もない。
+4. いちばん上の階層には、npm 風の install ののこり（`scheduler/`・`semver/`・`@next/swc-*`・`@img/*` など）と、pnpm の `.ignored_*` がある。**これらは中身のない空のフォルダ**（`.pnpm` の外にあるファイルは、pnpm の管理ファイル 8 つだけ）。なので、Node がこれらを読みこむことはない。
+- のこり: 入れ子の scheduler と空のフォルダは、`node_modules` を消して入れなおせば消える（害はないので急がない）。16:26 にだれが入れかえたかは、ここからは分からない。
+
+## 4. テストの意味（r3）
+- `.skip`・`.only`・`.todo`・`expect(true)` はない（grep で 0 件）。
+- 変異 17 件の結果: Q1 列をやめる（1 fail）、Q2 すべての回でとばす（4）、H1 いちばん左の XFF（3）、H2 hops を無視（4）、H3 hops の上限なし（1）、G1 410 を失敗あつかい（1）、G2 409 でもう一度ためさない（1）、G3 URL にトークン（1）、G4 権限を広げる（1）、G5 `status: confirmed` をやめる（1）、G6 エラーにカレンダー ID（2）、P1 題に名前（1）、P2 説明に連絡先（1）、L1 login の掃除をやめる（3）、D1 既定を google（1）。**すりぬけ: Q3（force）** → L-r3-4。**Q4（反映の版の検査を外す）は、テストが 240 秒で終わらず打ち切った**（pass はしないが、落ちかたが「終わらない」なので、どのテストが止まるかは見ていない）。打ち切ったあと、自分のプロセスが残っていないことを確かめた。
+
+## 見られなかったもの（r3）
+- 本物の Google での動き（L-r3-2 の PATCH のまざりかた、purge された eventId がもう一度使えるか、429 の頻度）。代表が README の手順を終えたあと、ためしの申込 1 件で「作る → 変更の印 → 終日と時間帯の切りかえ → 取り消しの承認で消える」を見ること。
+- 本物のプロキシ（nginx・CDN）を前に置いたときの動き。curl で XFF の形をまねたのでためしの代わりにした。
+- e2e のスクリーンショットを目でくらべること。

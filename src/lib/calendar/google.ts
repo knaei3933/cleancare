@@ -25,14 +25,15 @@ export function googleEventId(applicationId: string): string {
   return `cc${applicationId.replace(/-/g, "").toLowerCase()}`;
 }
 
-function eventBody(e: CalendarEvent) {
-  const when =
-    e.start && e.end
-      ? {
-          start: { dateTime: `${e.date}T${e.start}:00`, timeZone: e.timeZone },
-          end: { dateTime: `${e.date}T${e.end}:00`, timeZone: e.timeZone },
-        }
-      : { start: { date: e.date }, end: { date: addDays(e.date, 1) } };
+/**
+ * forPatch: PATCH 는 안쪽 객체(start/end)를 섞으므로, 종일 ↔ 시간대를 바꿀 때 안 쓰는 칸을 null 로 보내 지운다 (L-r3-2).
+ * 처음 만드는 POST 에는 null 칸을 넣지 않는다.
+ */
+function eventBody(e: CalendarEvent, forPatch: boolean) {
+  const timed = (t: string) =>
+    forPatch ? { dateTime: `${e.date}T${t}:00`, timeZone: e.timeZone, date: null } : { dateTime: `${e.date}T${t}:00`, timeZone: e.timeZone };
+  const allDay = (d: string) => (forPatch ? { date: d, dateTime: null, timeZone: null } : { date: d });
+  const when = e.start && e.end ? { start: timed(e.start), end: timed(e.end) } : { start: allDay(e.date), end: allDay(addDays(e.date, 1)) };
   return {
     summary: e.title,
     description: e.description,
@@ -48,8 +49,11 @@ export class GoogleCalendarGateway implements CalendarGateway {
   constructor(
     private readonly cfg: {
       calendarId: string;
-      getAccessToken: () => Promise<string>;
+      /** refresh: true 면 캐시를 버리고 새로 받는다 (401 뒤에 한 번) */
+      getAccessToken: (opts?: { refresh?: boolean }) => Promise<string>;
       fetch?: Fetch;
+      /** 선택: 호출마다 "방법 eventId -> 상태" 한 줄 (토큰·캘린더 ID·내용은 넣지 않음). CALENDAR_DEBUG_LOG=1 일 때 서버가 켠다 */
+      log?: (line: string) => void;
     },
   ) {
     this.fetch = cfg.fetch ?? fetch;
@@ -57,11 +61,11 @@ export class GoogleCalendarGateway implements CalendarGateway {
 
   async upsert(event: CalendarEvent): Promise<void> {
     const id = googleEventId(event.key);
-    const body = eventBody(event);
+    const body = eventBody(event, true);
     const patched = await this.call("PATCH", `/events/${id}`, body);
     if (patched.ok) return;
     if (patched.status !== 404) throw this.fail(patched.status);
-    const created = await this.call("POST", "/events", { id, ...body });
+    const created = await this.call("POST", "/events", { id, ...eventBody(event, false) });
     if (created.ok) return;
     if (created.status !== 409) throw this.fail(created.status);
     // 사이에 다른 쪽이 같은 id 로 만들었다 → 고친다
@@ -75,10 +79,17 @@ export class GoogleCalendarGateway implements CalendarGateway {
     throw this.fail(res.status);
   }
 
+  /** 401 이면 토큰을 새로 받아 같은 요청을 한 번만 더 보낸다 (L-r3-1) */
   private async call(method: string, path: string, body?: unknown): Promise<{ ok: boolean; status: number }> {
+    const first = await this.send(method, path, body, false);
+    if (first.status !== 401) return first;
+    return this.send(method, path, body, true);
+  }
+
+  private async send(method: string, path: string, body: unknown, refresh: boolean): Promise<{ ok: boolean; status: number }> {
     let token: string;
     try {
-      token = await this.cfg.getAccessToken();
+      token = await this.cfg.getAccessToken(refresh ? { refresh: true } : undefined);
     } catch {
       throw new CalendarUnavailableError("GOOGLE_AUTH");
     }
@@ -96,6 +107,10 @@ export class GoogleCalendarGateway implements CalendarGateway {
     }
     // 본문은 읽어서 버린다 (연결 재사용). 오류 본문도 기록하지 않는다.
     await res.arrayBuffer().catch(() => undefined);
+    if (this.cfg.log) {
+      const id = /\/events\/([a-v0-9]+)$/.exec(path)?.[1] ?? (body as { id?: string } | undefined)?.id ?? "-";
+      this.cfg.log(`[calendar] ${method} ${id} -> ${res.status}`);
+    }
     return { ok: res.ok, status: res.status };
   }
 
@@ -108,11 +123,14 @@ export class GoogleCalendarGateway implements CalendarGateway {
 
 type TokenResponse = { access_token?: string; expires_in?: number };
 
-function cached(fetchToken: () => Promise<TokenResponse>, now: () => number): () => Promise<string> {
+export type TokenProvider = (opts?: { refresh?: boolean }) => Promise<string>;
+
+function cached(fetchToken: () => Promise<TokenResponse>, now: () => number): TokenProvider {
   let token: string | null = null;
   let expiresAt = 0;
   let inflight: Promise<string> | null = null;
-  return async () => {
+  return async (opts) => {
+    if (opts?.refresh && !inflight) token = null; // 401 을 받은 토큰은 버린다 (이미 받는 중이면 그 결과를 쓴다)
     if (token && now() < expiresAt - 60_000) return token;
     inflight ??= (async () => {
       try {
@@ -155,7 +173,7 @@ export function serviceAccountTokenProvider(o: {
   sign?: (data: string) => Buffer;
   fetch?: Fetch;
   now?: () => number;
-}): () => Promise<string> {
+}): TokenProvider {
   const now = o.now ?? Date.now;
   const f = o.fetch ?? fetch;
   const sign =

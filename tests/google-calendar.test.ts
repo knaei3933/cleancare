@@ -12,6 +12,17 @@ import { loadOptions } from "../src/lib/config";
  * - POST   /calendars/{cid}/events        : body.id 가 이미 있으면(지운 것 포함) 409
  * - DELETE /calendars/{cid}/events/{id}  : 없으면 404, 이미 지웠으면 410
  */
+type Obj = Record<string, unknown>;
+function patchMerge(cur: Obj, patch: Obj): Obj {
+  const out: Obj = { ...cur };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) delete out[k];
+    else if (typeof v === "object" && !Array.isArray(v) && typeof out[k] === "object" && out[k] !== null) out[k] = patchMerge(out[k] as Obj, v as Obj);
+    else out[k] = v;
+  }
+  return out;
+}
+
 function fakeGoogle(opts: { failWith?: number[] } = {}) {
   const events = new Map<string, Record<string, unknown>>();
   const calls: { method: string; url: string; auth: string | null; body: unknown }[] = [];
@@ -33,7 +44,8 @@ function fakeGoogle(opts: { failWith?: number[] } = {}) {
     if (method === "PATCH" && id) {
       const cur = events.get(id);
       if (!cur) return json(404);
-      const next = { ...cur, ...body };
+      // Google 의 PATCH 처럼: 안쪽 객체는 섞고(merge), null 은 그 칸을 지운다 (L-r3-2 를 재현하려고)
+      const next = patchMerge(cur, body);
       events.set(id, next);
       return json(200, next);
     }
@@ -175,7 +187,8 @@ describe("GoogleCalendarGateway (가짜 서버, 실제 Google 연결 없음)", (
       [403, "GOOGLE_403"],
       [500, "GOOGLE_500"],
     ] as const) {
-      const { gw } = gateway(fakeGoogle({ failWith: [status] }));
+      // 401 은 새 토큰으로 한 번 더 보내므로, 두 번 다 실패하게 둔다
+      const { gw } = gateway(fakeGoogle({ failWith: [status, status] }));
       const err = await gw.upsert(ev()).catch((e) => e);
       expect(err).toBeInstanceOf(CalendarUnavailableError);
       expect(err.code).toBe(code);
@@ -319,5 +332,103 @@ describe("캘린더 설정 (fake / google 전환, 기본은 fake)", async () => 
   });
   it("모르는 값은 거절", () => {
     expect(() => calendarConfigFromEnv({ CALENDAR_PROVIDER: "timetree" })).toThrow();
+  });
+});
+
+describe("401 뒤에는 토큰을 버리고 한 번만 다시 받는다 (L-r3-1)", () => {
+  function rotatingTokens() {
+    let refreshes = 0;
+    const get = async (opts?: { refresh?: boolean }) => {
+      if (opts?.refresh) refreshes++;
+      return refreshes === 0 ? "tok-1" : `tok-${refreshes + 1}`;
+    };
+    return { get, refreshes: () => refreshes };
+  }
+
+  it("옛 토큰이 401 이면 새 토큰으로 같은 요청을 한 번 더 보내 성공한다", async () => {
+    const g = fakeGoogle();
+    const t = rotatingTokens();
+    const reject401 = (async (i: string | URL | Request, init?: RequestInit) => {
+      if (new Headers(init?.headers).get("authorization") === "Bearer tok-1") {
+        g.calls.push({ method: init?.method ?? "GET", url: String(i), auth: "Bearer tok-1", body: null });
+        return new Response("{}", { status: 401 });
+      }
+      return g.fetchImpl(i, init);
+    }) as typeof fetch;
+    const gw = new GoogleCalendarGateway({ calendarId: CAL_ID, getAccessToken: t.get, fetch: reject401 });
+    await gw.upsert(ev());
+    expect(t.refreshes()).toBe(1);
+    expect(g.calls.map((c) => `${c.method} ${c.auth}`)).toEqual(["PATCH Bearer tok-1", "PATCH Bearer tok-2", "POST Bearer tok-2"]);
+    expect(g.live()).toHaveLength(1);
+    // 그 뒤 요청은 새 토큰으로 바로 간다 (다시 받지 않음)
+    await gw.remove(APP_ID);
+    expect(t.refreshes()).toBe(1);
+  });
+
+  it("새 토큰도 401 이면 더 돌지 않고 GOOGLE_401 (다시 받기는 한 번뿐)", async () => {
+    const t = rotatingTokens();
+    let calls = 0;
+    const always401 = (async () => {
+      calls++;
+      return new Response("{}", { status: 401 });
+    }) as typeof fetch;
+    const gw = new GoogleCalendarGateway({ calendarId: CAL_ID, getAccessToken: t.get, fetch: always401 });
+    expect((await gw.remove(APP_ID).catch((e) => e)).code).toBe("GOOGLE_401");
+    expect(calls).toBe(2);
+    expect(t.refreshes()).toBe(1);
+  });
+
+  it("토큰 공급자는 refresh 요청을 받으면 캐시를 버리고 새로 받는다", async () => {
+    let n = 0;
+    const tokenFetch = (async () => {
+      n++;
+      return new Response(JSON.stringify({ access_token: `fake-token-${n}`, expires_in: 3600 }), { status: 200 });
+    }) as typeof fetch;
+    const get = oauthRefreshTokenProvider({ clientId: "cid", clientSecret: "cs", refreshToken: "rt", fetch: tokenFetch, now: () => 0 });
+    expect(await get()).toBe("fake-token-1");
+    expect(await get()).toBe("fake-token-1");
+    expect(await get({ refresh: true })).toBe("fake-token-2");
+    expect(await get()).toBe("fake-token-2");
+  });
+});
+
+describe("종일 ↔ 시간대 바꾸기에서 안 쓰는 칸을 지운다 (L-r3-2)", () => {
+  it("종일 → 시간대: PATCH 뒤 start/end 에 date 가 남지 않는다 (Google 처럼 섞는 PATCH)", async () => {
+    const { gw, g } = gateway();
+    await gw.upsert(ev({ start: null, end: null }));
+    await gw.upsert(ev({ start: "08:00", end: "13:00" }));
+    const e = g.events.get(googleEventId(APP_ID))!;
+    expect(e.start).toEqual({ dateTime: "2026-12-03T08:00:00", timeZone: "Asia/Tokyo" });
+    expect(e.end).toEqual({ dateTime: "2026-12-03T13:00:00", timeZone: "Asia/Tokyo" });
+  });
+
+  it("시간대 → 종일: dateTime·timeZone 이 남지 않는다", async () => {
+    const { gw, g } = gateway();
+    await gw.upsert(ev());
+    await gw.upsert(ev({ start: null, end: null }));
+    const e = g.events.get(googleEventId(APP_ID))!;
+    expect(e.start).toEqual({ date: "2026-12-03" });
+    expect(e.end).toEqual({ date: "2026-12-04" });
+  });
+
+  it("처음 만드는 POST 에는 null 칸을 보내지 않는다", async () => {
+    const { gw, g } = gateway();
+    await gw.upsert(ev());
+    const post = g.calls.find((c) => c.method === "POST")!;
+    expect(JSON.stringify(post.body)).not.toContain("null");
+  });
+});
+
+describe("호출 기록 (CALENDAR_DEBUG_LOG, 선택)", () => {
+  it("방법·eventId·상태 코드만 남기고, 토큰·캘린더 ID·일정 내용은 남기지 않는다", async () => {
+    const g = fakeGoogle();
+    const lines: string[] = [];
+    const gw = new GoogleCalendarGateway({ calendarId: CAL_ID, getAccessToken: async () => "test-access-token", fetch: g.fetchImpl as typeof fetch, log: (l) => lines.push(l) });
+    await gw.upsert(ev());
+    await gw.remove(APP_ID);
+    const id = googleEventId(APP_ID);
+    expect(lines).toEqual([`[calendar] PATCH ${id} -> 404`, `[calendar] POST ${id} -> 200`, `[calendar] DELETE ${id} -> 204`]);
+    const all = lines.join("\n");
+    for (const secret of ["test-access-token", CAL_ID, encodeURIComponent(CAL_ID), "입주 배송", "架空"]) expect(all).not.toContain(secret);
   });
 });
