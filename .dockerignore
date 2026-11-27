@@ -6,11 +6,10 @@ data
 backups
 secrets
 screenshots
-.env
-.env.*
-!.env.example
-*.pem
-*.key
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
 tsconfig.tsbuildinfo
 REPORT*.md
-REVIEW.md
+REVIEW*.md

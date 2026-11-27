@@ -10,11 +10,23 @@ KEEP="${BACKUP_KEEP_DAYS:-14}"
 AT="${BACKUP_AT:-03:30}"
 case "$KEEP" in ''|*[!0-9]*|0) echo "BACKUP_KEEP_DAYS 는 1 이상의 정수" >&2; exit 1 ;; esac
 case "$AT" in [0-2][0-9]:[0-5][0-9]) ;; *) echo "BACKUP_AT 는 HH:MM" >&2; exit 1 ;; esac
+OWNER="${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"
+case "$OWNER" in *[!0-9:]*|:*|*:) echo "BACKUP_UID/BACKUP_GID 는 숫자" >&2; exit 1 ;; esac
 umask 077
+
+# 앱의 마이그레이션이 끝나 신청 표가 생겼는지 (그 전의 dump 는 비어 있어 쓸모가 없다)
+ready() {
+  [ "$(psql -Atqc "select to_regclass('public.applications') is not null" 2>/dev/null)" = t ]
+}
 
 once() {
   f="$DIR/intake-$(date +%Y%m%d-%H%M%S).dump"
+  if ! ready; then
+    echo "backup skipped: database not ready (applications table missing)" >&2
+    return 1
+  fi
   if pg_dump -Fc --no-owner -f "$f.tmp"; then
+    chown "$OWNER" "$f.tmp"
     mv "$f.tmp" "$f"
     echo "backup ok: $(basename "$f")"
   else

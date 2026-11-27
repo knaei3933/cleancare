@@ -178,7 +178,9 @@ describe("비밀번호를 URL 에 넣지 않는다 (REVIEW-pg L3)", () => {
   });
 
   it("앱은 PGPASSWORD 환경 변수를 비밀번호로 넘긴다", () => {
-    expect(pgPoolConfig("postgres://u@h/d", { password: undefined }, { PGPASSWORD: "a@b/c" }).password).toBe("a@b/c");
-    expect(pgPoolConfig("postgres://u@h/d", {}, {}).password).toBeUndefined();
+    const withEnv = pgPoolConfig("postgres://u@h/d", { password: undefined }, { PGPASSWORD: "a@b/c:d#e%f" });
+    expect(decodeURIComponent(new URL(withEnv.connectionString!).password)).toBe("a@b/c:d#e%f");
+    expect(new URL(withEnv.connectionString!).host).toBe("h");
+    expect(new URL(pgPoolConfig("postgres://u@h/d", {}, {}).connectionString!).password).toBe("");
   });
 });

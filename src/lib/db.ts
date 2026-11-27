@@ -199,15 +199,50 @@ export async function createFileDb(dir: string): Promise<Db> {
   return db;
 }
 
-/**
- * Postgres (`pg` Pool).
- * @param opts.schema 테스트용: 이 schema 를 만들고 search_path 로 쓴다 (이름은 [a-z0-9_] 만)
- */
-export async function createPgDb(url: string, opts: { schema?: string; max?: number } = {}): Promise<Db> {
+export type PgOptions = {
+  /** 테스트용: 이 schema 를 만들고 search_path 로 쓴다 (이름은 [a-z0-9_] 만) */
+  schema?: string;
+  max?: number;
+  /** 비밀번호. 없으면 PGPASSWORD 환경 변수 (URL 에 넣지 않아도 되게: 특수 문자를 URL 인코딩할 필요가 없다) */
+  password?: string;
+  /** 연결을 기다리는 최대 시간 (기본 10초). 응답이 없는 DB 에 멈춰 있지 않게 */
+  connectTimeoutMs?: number;
+  /** 문장 하나의 최대 시간 (기본 30초) */
+  statementTimeoutMs?: number;
+  /** 시작할 때 마이그레이션 (기본 true) */
+  migrate?: boolean;
+};
+
+/** pg.Pool 설정 (시간 제한의 기본값을 한곳에) */
+export function pgPoolConfig(url: string, opts: PgOptions, env: Record<string, string | undefined> = process.env): pg.PoolConfig {
+  const password = opts.password ?? (env.PGPASSWORD || undefined);
+  // pg 는 connectionString 을 풀어 다른 값을 덮어쓰므로, 비밀번호는 URL 객체로 넣는다 (특수 문자는 여기서 인코딩된다)
+  let connectionString = url;
+  if (password !== undefined) {
+    const u = new URL(url);
+    if (!u.password) {
+      u.password = encodeURIComponent(password);
+      connectionString = u.toString();
+    }
+  }
+  return {
+    connectionString,
+    max: opts.max ?? 5,
+    connectionTimeoutMillis: opts.connectTimeoutMs ?? 10_000,
+    statement_timeout: opts.statementTimeoutMs ?? 30_000,
+    idle_in_transaction_session_timeout: 60_000,
+    ...(opts.schema ? { options: `-c search_path=${opts.schema}` } : {}),
+  };
+}
+
+/** Postgres (`pg` Pool). 비밀번호는 URL 대신 PGPASSWORD (또는 opts.password) 로 줄 수 있다. */
+export async function createPgDb(url: string, opts: PgOptions = {}): Promise<Db> {
   const { schema } = opts;
   if (schema !== undefined && !/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw new Error("schema 이름이 올바르지 않습니다");
+  const config = pgPoolConfig(url, opts);
   if (schema) {
-    const boot = new pg.Client({ connectionString: url });
+    const { options: _ignored, ...bootConfig } = config;
+    const boot = new pg.Client(bootConfig);
     await boot.connect();
     try {
       await boot.query(`create schema if not exists ${schema}`);
@@ -215,16 +250,13 @@ export async function createPgDb(url: string, opts: { schema?: string; max?: num
       await boot.end();
     }
   }
-  const pool = new pg.Pool({
-    connectionString: url,
-    max: opts.max ?? 5,
-    ...(schema ? { options: `-c search_path=${schema}` } : {}),
-  });
+  const pool = new pg.Pool(config);
   // 쉬고 있는 연결이 끊겨도(DB 재시작 등) 프로세스가 죽지 않게. 다음 query 가 새 연결을 만든다.
   pool.on("error", () => {});
   const db = wrapPg(pool, pool);
   try {
-    await migrate(db);
+    if (opts.migrate !== false) await migrate(db);
+    else await db.query("select 1");
   } catch (e) {
     await pool.end().catch(() => {});
     throw e;

@@ -217,6 +217,9 @@ export class ApplicationService {
         const src = hashToken(`submit:${meta.source}`);
         const { max, windowMinutes } = this.opts.submitLimit;
         const since = new Date(now.getTime() - windowMinutes * 60_000);
+        // REVIEW-pg M1: 같은 곳의 신청은 여기서 한 줄로 세운다 (세고 → 쓰는 사이에 다른 트랜잭션이 끼지 않게).
+        // 잠금은 트랜잭션이 끝나면 풀린다. PGlite 는 연결이 하나라 원래 한 줄이지만 같은 SQL 을 쓴다.
+        await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [src]);
         await tx.query("delete from submit_events where at < $1", [new Date(now.getTime() - 24 * 3600_000)]);
         const [{ n }] = await tx.query<{ n: number }>("select count(*)::int as n from submit_events where source_hash = $1 and at > $2", [src, since]);
         if (n >= max) return fail("RATE_LIMITED", `짧은 시간에 신청이 너무 많습니다. ${windowMinutes}분 뒤에 다시 보내 주세요.`);
@@ -489,15 +492,16 @@ export class ApplicationService {
    * "오늘"·"날짜"는 delivery.timeZone(Asia/Tokyo) 기준. 지운 건수만 retention_purges 에 남긴다.
    * 캘린더 일정은 건드리지 않는다 (지운 뒤에는 이 신청의 반영도 일어나지 않는다).
    */
-  async purgeExpired(): Promise<{ done: number; closed: number }> {
+  async purgeExpired(): Promise<{ done: number; closed: number; keptCalendarNotRemoved: number }> {
     const { doneDays, closedDays } = this.retention;
-    if (doneDays === null && closedDays === null) return { done: 0, closed: 0 };
+    if (doneDays === null && closedDays === null) return { done: 0, closed: 0, keptCalendarNotRemoved: 0 };
     const now = this.clock.now();
     const tz = this.opts.delivery.timeZone;
     const today = todayIn(tz, now);
     return this.db.transaction(async (tx) => {
       let done = 0;
       let closed = 0;
+      let keptCalendarNotRemoved = 0;
       if (doneDays !== null) {
         const rows = await tx.query(
           `delete from applications
@@ -509,17 +513,19 @@ export class ApplicationService {
         if (done > 0) await tx.query("insert into retention_purges (at, kind, days, count) values ($1, 'done', $2, $3)", [now, doneDays, done]);
       }
       if (closedDays !== null) {
-        const rows = await tx.query(
-          `delete from applications
-           where status in ('cancelled', 'rejected')
-             and ((case when status = 'cancelled' then cancelled_at else rejected_at end) at time zone $2)::date <= $1::date
-           returning id`,
-          [addDays(today, -closedDays), tz],
-        );
+        const cutoff = addDays(today, -closedDays);
+        const expired = `status in ('cancelled', 'rejected')
+             and ((case when status = 'cancelled' then cancelled_at else rejected_at end) at time zone $2)::date <= $1::date`;
+        // REVIEW-pg L1: 승인된 적이 있는데 일정 삭제가 끝났다고 기록되지 않은 신청(캘린더 반영 실패 등)은 지우지 않는다.
+        // 지우면 Google 에 주소가 든 일정이 남고, "캘린더 다시 반영" 도 더는 할 수 없기 때문. 대표가 다시 반영하면 다음 번에 지운다.
+        const calendarClear = `(approved_delivery_date is null or (calendar_status = 'synced' and calendar_version = version))`;
+        const rows = await tx.query(`delete from applications where ${expired} and ${calendarClear} returning id`, [cutoff, tz]);
         closed = rows.length;
+        const [{ n }] = await tx.query<{ n: number }>(`select count(*)::int as n from applications where ${expired} and not ${calendarClear}`, [cutoff, tz]);
+        keptCalendarNotRemoved = n;
         if (closed > 0) await tx.query("insert into retention_purges (at, kind, days, count) values ($1, 'closed', $2, $3)", [now, closedDays, closed]);
       }
-      return { done, closed };
+      return { done, closed, keptCalendarNotRemoved };
     });
   }
 

@@ -56,8 +56,15 @@ async function build(): Promise<Ctx> {
   await svc.migrateLegacyTimeSlots();
   // 보관 기간 (RETENTION_DAYS_*): 설정했을 때만. 시작할 때 한 번, 그 뒤 1시간마다.
   if (settings.retention.doneDays !== null || settings.retention.closedDays !== null) {
-    await svc.purgeExpired();
-    setInterval(() => void svc.purgeExpired().catch(() => console.error("retention purge failed")), 3600_000).unref();
+    // 건수만 로그에 (신청 id·개인정보는 찍지 않는다)
+    const purge = async () => {
+      const r = await svc.purgeExpired();
+      if (r.done || r.closed || r.keptCalendarNotRemoved) {
+        console.log(`retention: deleted done=${r.done} closed=${r.closed}; kept (calendar event not removed yet)=${r.keptCalendarNotRemoved}`);
+      }
+    };
+    await purge();
+    setInterval(() => void purge().catch(() => console.error("retention purge failed")), 3600_000).unref();
   }
   const username = process.env.ADMIN_USERNAME;
   const passwordHash = process.env.ADMIN_PASSWORD_HASH;

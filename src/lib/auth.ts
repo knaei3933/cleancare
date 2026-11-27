@@ -115,25 +115,24 @@ export class AdminAuth {
     return `${kind}:${hashToken(`login:${raw}`)}`;
   }
 
+  /**
+   * REVIEW-pg M1: 실패 수는 DB 안에서 한 문장으로 더한다 (읽고 → 계산해 → 쓰는 사이에 다른 요청이 끼면 수를 잃었다).
+   * upsert 가 행을 잠그므로, 같은 트랜잭션의 잠금 갱신까지 다른 요청은 기다린다.
+   */
   private async recordFailure(key: string, threshold: number, now: Date) {
     await this.db.transaction(async (tx) => {
       const [row] = await tx.query<{ failures: number; lock_count: number }>(
-        "select failures, lock_count from login_attempts where key = $1 for update",
-        [key],
+        `insert into login_attempts (key, failures, lock_count, locked_until, updated_at) values ($1, 1, 0, null, $2)
+         on conflict (key) do update set failures = login_attempts.failures + 1, updated_at = $2
+         returning failures, lock_count`,
+        [key, now],
       );
-      const failures = (row?.failures ?? 0) + 1;
-      let lockCount = row?.lock_count ?? 0;
-      let lockedUntil: Date | null = null;
-      if (failures >= threshold) {
+      if (row.failures >= threshold) {
         // 잠금이 풀린 뒤 또 틀리면 바로 다시, 더 길게 잠근다
-        lockedUntil = new Date(now.getTime() + Math.min(LOCK_BASE_MS * 2 ** lockCount, LOCK_MAX_MS));
-        lockCount++;
+        const lockedUntil = new Date(now.getTime() + Math.min(LOCK_BASE_MS * 2 ** row.lock_count, LOCK_MAX_MS));
+        await tx.query("update login_attempts set locked_until = $2, lock_count = lock_count + 1 where key = $1", [key, lockedUntil]);
       }
-      await tx.query(
-        `insert into login_attempts (key, failures, lock_count, locked_until, updated_at) values ($1, $2, $3, $4, $5)
-         on conflict (key) do update set failures = $2, lock_count = $3, locked_until = coalesce($4, login_attempts.locked_until), updated_at = $5`,
-        [key, failures, lockCount, lockedUntil, now],
-      );
     });
   }
+
 }
