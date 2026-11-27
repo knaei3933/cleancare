@@ -160,6 +160,9 @@ docker rm -f intake-pg-test
 - `src/lib/db.ts`: `DATABASE_URL` 이 있으면 `pg` Pool, 없으면 PGlite. `postgres://`·`postgresql://` 가 아닌 값이면 시작하지 않는다 (오타로 PGlite 에 조용히 쓰지 않게).
 - 마이그레이션(`SCHEMA`, `create/alter … if not exists`)은 시작할 때 자동. Postgres 에서는 `pg_advisory_xact_lock` 을 잡고 한 트랜잭션으로 돌려서, 프로세스가 동시에 떠도 겹치지 않는다.
 - 서버는 시작할 때(`instrumentation.ts`) DB 연결·마이그레이션·보관 기간 삭제를 하고, 설정이 잘못되었으면 멈춘다 (첫 요청을 기다리지 않음).
+- 시간 제한: 연결 10초, 문장 하나 30초, 트랜잭션 안에서 멈춘 연결 60초. DB 에 닿지 않으면 10초 뒤 `startup failed: … connection timeout` 으로 멈춘다 (Docker 는 다시 띄운다).
+- 비밀번호는 `DATABASE_URL` 에 넣지 않고 `PGPASSWORD` 로 준다 (`@ / : # %` 같은 문자를 URL 인코딩할 필요가 없다). URL 에 비밀번호가 있으면 그것을 쓴다.
+- 동시에 오는 요청: 신청 횟수 제한은 보낸 곳마다 `pg_advisory_xact_lock` 으로 한 줄로 세워 센다. 로그인 실패 수는 DB 안에서 한 문장(`failures = failures + 1`)으로 더한다. (PGlite 는 연결이 하나라 원래 한 줄)
 - 지금 PGlite 에 있는 데이터를 Postgres 로 옮기는 도구는 없다 (시험 데이터뿐이라 공개는 빈 DB 로 시작).
 
 ## 동의 (두 가지, 둘 다 필수)
@@ -189,6 +192,7 @@ docker rm -f intake-pg-test
 - 승인 대기·변경 확인 중·취소 요청 중인 신청은 지우지 않는다.
 - **지우는 방법: 신청 행을 통째로 지운다** (처리 기록 `application_history` 도 함께). 남기는 것은 `retention_purges` 의 "언제·어느 쪽(done/closed)·며칠 기준·몇 건" 뿐 (신청 id·개인정보 없음). 개인정보 칸만 비우는 방식은 처리 기록(변경 전/후 값·거절 코멘트)에도 개인정보가 있어 빠뜨리기 쉬워서 고르지 않았다.
 - **캘린더 일정은 건드리지 않는다.** Google 캘린더에 남은 지난 일정(주소 포함)은 대표가 따로 정리한다.
+- 거절·취소 때 **일정 삭제가 실패해 남아 있는 신청은 지우지 않는다** (승인된 적이 있고, 캘린더가 지금 상태로 맞춰졌다고 기록되지 않은 것). 지우면 주소가 든 일정이 남고 "캘린더 다시 반영" 도 할 수 없기 때문. 대표가 관리 화면에서 "캘린더 다시 반영" 을 해서 지워지면 다음 번에 지운다. 남긴 건수는 서버 로그에 `retention: … kept (calendar event not removed yet)=N` 으로 나온다 (건수만).
 - 서버가 시작할 때 한 번, 그 뒤 1시간마다 돈다.
 - 백업(아래)에는 지우기 전의 데이터가 `BACKUP_KEEP_DAYS` 동안 남는다.
 
@@ -199,9 +203,15 @@ docker rm -f intake-pg-test
 - 밖으로 열리는 것은 Caddy 의 80/443 뿐. app(3471)·postgres(5432) 는 컨테이너 사이에서만.
 - Caddy: `DOMAIN` 에 도메인을 넣으면 HTTPS 인증서를 자동으로 받고 갱신한다. 손님이 보낸 `X-Forwarded-For` 는 믿지 않고 다시 쓴다 → 앱은 `TRUSTED_PROXY_HOPS=1`. **앞에 CDN 을 두지 않는다.**
 - 앱 이미지는 node 사용자로 돌고, 비밀 값은 이미지에 넣지 않는다 (모두 실행할 때 환경 변수). Google 키는 `SECRETS_DIR` 폴더를 읽기 전용으로 붙여 `/run/intake-secrets/<파일>` 로 읽는다.
-- 백업: `backup` 컨테이너가 매일 `BACKUP_AT`(일본 시간, 기본 03:30) 이후 `pg_dump -Fc` 를 `BACKUP_DIR`(기본 `./backups`)에 뜨고, `BACKUP_KEEP_DAYS`(기본 14)일보다 오래된 것을 지운다. 파일은 root·권한 600.
+- 백업: `backup` 컨테이너가 매일 `BACKUP_AT`(일본 시간, 기본 03:30) 이후 `pg_dump -Fc` 를 `BACKUP_DIR`(기본 `./backups`)에 뜨고, `BACKUP_KEEP_DAYS`(기본 14)일보다 오래된 것을 지운다. 앱의 마이그레이션이 끝나기 전(신청 표가 없을 때)에는 뜨지 않는다 (빈 dump 방지, 5분 뒤 다시 봄). 파일은 권한 600, 주인은 `BACKUP_UID`/`BACKUP_GID`(기본 1000:1000 — 서버의 작업 사용자 `id -u`/`id -g` 로 맞춘다) → **sudo 없이** 밖으로 가져가고 되돌릴 수 있다.
   - 지금 한 번 뜨기: `docker compose exec backup sh /backup.sh once`
-  - 되돌리기: `docker compose exec -T postgres pg_restore -U intake -d intake --clean --if-exists --no-owner < backups/intake-YYYYMMDD-HHMMSS.dump` (앱을 먼저 멈춘다: `docker compose stop app`)
+  - 되돌리기 (서버의 작업 사용자로, sudo 없이):
+    ```sh
+    docker compose stop app
+    docker compose exec -T postgres pg_restore -U intake -d intake --clean --if-exists --no-owner < backups/intake-YYYYMMDD-HHMMSS.dump
+    docker compose start app
+    ```
+    또는 파일을 호스트에서 읽지 않고: `docker compose exec backup pg_restore -d intake --clean --if-exists --no-owner /backups/<파일>`
   - 되돌리기 연습 (지금 DB 를 건드리지 않음): `docker compose exec backup sh -c 'createdb restore_check && pg_restore --no-owner -d restore_check /backups/<파일> && psql -d restore_check -c "select count(*) from applications"; dropdb restore_check'`
   - **서버 밖으로도 옮겨 둔다** (서버가 통째로 없어지면 같이 없어지므로). 방법은 아래 "만드는 사람이 할 일" 6.
 
@@ -219,7 +229,7 @@ docker rm -f intake-pg-test
 
 1. 서버 기본 설정: OS 업데이트·자동 보안 업데이트, SSH 는 키로만, 방화벽은 22·80·443 만, Docker 설치.
 2. 작업 PC 에서 이미지를 만든다: `docker compose build` (1GB 서버에서는 `next build` 메모리가 모자랄 수 있다). `docker save move-in-intake:local | ssh <서버> docker load` 로 옮긴다 (레지스트리에 올리지 않는다).
-3. 서버에 이 폴더의 `docker-compose.yml`·`Caddyfile`·`ops/` 를 두고, `.env.example` 를 `.env` 로 복사해 값을 채운다 (`chmod 600 .env`). `POSTGRES_PASSWORD` 는 긴 무작위 값. `DOMAIN`=도메인, `APP_BASE_URL=https://<도메인>`, `CALENDAR_PROVIDER=google` 등.
+3. 서버에 이 폴더의 `docker-compose.yml`·`Caddyfile`·`ops/` 를 두고, `.env.example` 를 `.env` 로 복사해 값을 채운다 (`chmod 600 .env`). `POSTGRES_PASSWORD` 는 긴 무작위 값 (예: `openssl rand -hex 32`. URL 에 넣지 않으므로 특수 문자가 있어도 되지만, `.env` 에서 `$` 는 `$$` 로 적는다). `BACKUP_UID`/`BACKUP_GID` 는 작업 사용자의 `id -u`/`id -g`. Google 호출을 확인할 때만 `CALENDAR_DEBUG_LOG=1` (`.env.example` 에는 아직 이 이름이 없다). `DOMAIN`=도메인, `APP_BASE_URL=https://<도메인>`, `CALENDAR_PROVIDER=google` 등.
 4. DNS 가 서버를 가리키는지 확인한 뒤 `docker compose up -d` → `https://<도메인>/apply` 가 열리는지, 인증서가 붙었는지 본다.
 5. 확인: `BASE=https://<도메인> … python3 scripts/e2e_spoof.py` (가짜 XFF 로 제한을 못 피함), `scripts/smoke.sh`, `/admin` 은 로그인 필요, 쿠키에 `Secure`. 시험 신청은 끝나고 지운다.
 6. 백업을 서버 밖으로: 매일 작업 PC(또는 다른 저장소)로 `backups/` 를 가져오는 일을 정하고, **되돌리기 연습을 한 번** 한다.

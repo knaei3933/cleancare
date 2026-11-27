@@ -80,3 +80,106 @@
 4. **文の差しこみ**: 事業者名・問い合わせ先。案の「【주소】【대표자】【개인정보 담당자】」と「제정일」は、今回は入れていない（依頼が 3 つの値だったため）。②の「보는 사람」は「대표와 배송 담당자」と書いた。文は専門家の確認の前の案。
 5. **以前の申込**（チェック 1 つのころ）は、同意の記録が空。もう一度同意をもらうか、そのままにするか。
 6. バックアップの時刻・保存日数（既定 03:30・14 日）、サーバーの外の置き場所。
+
+---
+
+# 直し 1 回め（REVIEW-pg.md の指摘）＋ main の取りこみ
+
+- 進め方: `/oh-my-claudecode:execute`（TDD）。コミット: `742cd88`（REVIEW-pg をそのまま）→ `381e0dc`（main の merge）→ `b426b01`（落ちるテスト）→ `6486f32`（直し）→ この報告のコミット。
+- 外にはつないでいない（push・デプロイなし、本物の Google なし）。新しい pull はしていない（手元の公式 image だけ）。`.env`・`.env.*`・鍵は読んでいない。
+- 使い捨ての Postgres は `mii-pg-test`（127.0.0.1:55432）。終わってから `docker rm -f -v` で、無名のボリュームごと消した。compose の一式は `down -v` で消し、image `move-in-intake:local` も消した。ほかのコンテナ、すでにあったぶら下がったボリュームにはさわっていない。
+  - REVIEW-pg が書いている 2 つのぶら下がったボリューム（07:57Z・08:17Z）は、前の回で私が `docker rm -f`（`-v` なし）をしたときに残ったものかもしれない。きまりに従い、さわっていない。
+- **片づけでのしくじり（正直に）**: `.dockerignore` を確かめるために作った使い捨ての image を消すとき、`docker image prune -f` を打った。これは、**この機械のほかの人のものもふくめて、名前のない（dangling な）image をすべて消す**。ボリューム・コンテナ・名前のある image は消えない。何が消えたかの記録は取っていない。以後は、ID を名指しで消す。
+
+## 0. main（8cc8129）の取りこみ
+- `git merge --no-ff 8cc8129`。文字の上でのぶつかりはなかった（`README.md`・`src/lib/applications.ts`・`src/lib/server.ts` は自動でまざった）。中身も見た: `server.ts` は、鍵のファイルのエラー文と `CALENDAR_DEBUG_LOG` の口が足され、こちらの DB・同意・保存期間の部分はそのまま残った。
+- 両方の意図を残すために、`docker-compose.yml` に `CALENDAR_DEBUG_LOG` の受けわたしを足した。
+- **`.env.example` には足せなかった**: この環境の拒否のルールが、`.env.example` の名前の入ったコマンド（追記の `printf >>` や `git diff` もふくむ）を止める。README に「`.env.example` にはまだこの名前がない」と書いた。→ 足すかどうかを、コーディネーターかオーナーが決めること。
+- merge のあと: vitest は PGlite・Postgres ともに 131/131、tsc は 0。
+
+## M1. Postgres で同時の送信が上限をこえる／ログインの失敗の数が消える
+- **どこ・どう**:
+  - `applications.ts` の `submit`: 数える前に、`select pg_advisory_xact_lock(hashtextextended($1, 0))`（$1 = 送り元のハッシュ）を取る。同じ送り元のトランザクションは 1 本ずつになり、ロックはコミットで外れる。同じ SQL を PGlite でも流す。
+  - `auth.ts` の `recordFailure`: 「読む → 計算する → 書く」をやめた。`insert … on conflict do update set failures = login_attempts.failures + 1 … returning failures, lock_count` の 1 つの文で足す。upsert は行をロックするので、しめだしの更新（`locked_until`・`lock_count + 1`）も同じトランザクションの中で、ほかの要求を待たせたまま行う。
+- **テスト**: `tests/concurrency.test.ts`（2 件。PGlite と Postgres で同じものを流す）
+  - 同じ送り元から 12 件を同時に送る → 保存は 5 件だけ、`RATE_LIMITED` は 7 件、行は 5。ちがう送り元は通る。
+  - まちがったログインを 12 件同時に送る → 「送り元」と「送り元＋ID」の 2 つの数が、どちらも「まちがいと答えた数」と同じ。その後は正しいパスワードでもしめだされる。
+  - 赤の確かめ（直す前、Postgres）: 単独で 5 回流して、5 回とも落ちた（受けつけた数 7・8・7・6・6）。ログインも落ちた。
+- **実のルート**（`node server.mjs`、`TRUSTED_PROXY_HOPS=0`、:3320、新しい DB。`scripts/race.py` を足した: ブラウザで server action の要求を 1 つ捕まえて〔サーバーには送らない〕、同じものを 12 本同時に送る）:
+
+| DB | 申込 12 本 | ログイン 12 本 | DB の中 |
+|---|---|---|---|
+| Postgres 17（`race_pg`） | 受けつけ 5・上限 7（exit 0） | 「まちがい」12・「しめだし」0（exit 0） | 申込 5 行。`s:` failures=12（lock_count 3）、`su:` failures=12（lock_count 8）→ **数が 1 つも消えていない** |
+| PGlite | 受けつけ 5・上限 7（exit 0） | 「まちがい」5・「しめだし」7（exit 0） | 申込 5 行。`s:` 5、`su:` 5（lock_count 1）＝「まちがい」の数と同じ |
+
+  （PGlite は 1 本ずつ流れるので、5 回めのあとは「しめだし」が返る。Postgres は 12 本が同時に鍵の確かめを通ったあと、1 つずつ数えられる。どちらも、数と答えが合っている）
+- **変異**（こわす前にコミットし、逆の編集でもどした。もどしたあとの `git diff` は 0 行）:
+  - advisory lock を外す → Postgres で 3 回中 3 回落ちる。
+  - `failures = excluded.failures` にする → PGlite で 5 件・Postgres で 1 件落ちる。
+
+## L1. カレンダーの削除に失敗した申込が自動けしされる
+- **どこ・どう**: `purgeExpired` の closed の条件に `approved_delivery_date is null or (calendar_status = 'synced' and calendar_version = version)` を足した（一度も承認されていないもの＝予定がないもの、または今の版で予定を消したと記録されているもの、だけを消す）。のこしたものの件数を `keptCalendarNotRemoved` で返し、サーバーのログに `retention: deleted done=… closed=…; kept (calendar event not removed yet)=N` と件数だけを出す。配送ずみ（done）は前のまま（予定を残すのはオーナーの決めごと 3）。
+- **テスト**: `tests/retention.test.ts` に 2 件。
+  - 取り消しの承認で削除に失敗した → 期限をすぎても残り、`keptCalendarNotRemoved: 1`、`retention_purges` に行は増えない。「다시 반영」で予定が消えたら、次の回に消える。
+  - ことわりで削除に失敗したものは残る。一度も承認されていないものは消える。
+  - 前からある 8 件の期待値に `keptCalendarNotRemoved: 0` を足した。
+  - 変異（この条件を外す）→ 2 件落ちる。
+
+## L2. pg に接続・問い合わせのタイムアウトがない
+- **どこ・どう**: `db.ts` に `pgPoolConfig()` を足した。`connectionTimeoutMillis` 10 秒、`statement_timeout` 30 秒、`idle_in_transaction_session_timeout` 60 秒（`PgOptions` で変えられる）。schema を作るときの接続にも、同じ設定を使う。
+- **テスト**（`tests/db.test.ts`）:
+  - 何も答えない TCP サーバーにつなぐ → 0.5 秒の設定で、5 秒以内にエラーになる（両方の DB のときに流れる）。
+  - 既定の値。
+  - Postgres のとき: `select pg_sleep(2)` に 200ms の制限 → `statement timeout`。PGlite のときは、この 1 件は「PGlite である」ことだけを確かめる（PGlite にはこの制限がない）。
+- **実のサーバー**: 答えないポートを `DATABASE_URL` にして `node server.mjs` → **10 秒で `startup failed: Connection terminated due to connection timeout`、exit 1**。
+
+## L3. POSTGRES_PASSWORD を URL エンコードしていない
+- **どこ・どう**: compose の app は `DATABASE_URL=postgres://intake@postgres:5432/intake`（パスワードなし）＋ `PGPASSWORD=${POSTGRES_PASSWORD}`。`pgPoolConfig` は、URL にパスワードがないとき、`PGPASSWORD`（または `opts.password`）を `URL` オブジェクトで入れる（そこでエンコードされる）。pg は connectionString を開いて別に渡した `password` を上書きしてしまうので、こうした。README にも書いた。
+- **テスト**: Postgres に、パスワードが `p@ss/w:rd#%?&=+ ö` のロールを作り、URL にはパスワードを書かずにつなぐ → `current_user` がそのロールになる。`pgPoolConfig` の単体テスト（`a@b/c:d#e%f` がそのまま戻る・ホストが変わらない）。
+  - 注: 赤のときのテストは `config.password` を見ていた。上の pg の上書きのため、URL の中を見る形に書きかえた。
+- **Docker**: `POSTGRES_PASSWORD='p@ss/w:rd#%?&=+<無作為>'` で `compose up` → app は healthy。Caddy 越しの e2e も通った。
+
+## L4. バックアップの最初の 1 件が空／ホストからは sudo が要る
+- **どこ・どう**: `ops/backup.sh`。
+  - `to_regclass('public.applications')` がないあいだは取らない（`backup skipped: database not ready`、5 分後にもう一度）。
+  - 取ったファイルは `chown ${BACKUP_UID}:${BACKUP_GID}`（既定 1000:1000。数字でなければ起動しない）。
+  - compose の backup に `depends_on: app: service_healthy` を足した。
+  - README に、sudo の要らない戻し方 2 とおり（ホストのファイルから・コンテナの中から）を書いた。
+- **確かめ**（Docker）:
+  - 起動した直後の最初の dump は 14,914 バイト（表あり）、持ち主は `hermes hermes`、600、先頭は `PGDMP`。
+  - 表のない DB（`PGDATABASE=postgres`）で `once` → skipped、exit 1。
+  - **ホストの利用者のまま（sudo なし）**: `app` を止め、`delete from applications` → `pg_restore … < backups/…dump` で、件数が 13 → 0 → 13 にもどった（exit 0）。
+
+## L5. `.dockerignore` が下の階層に効かない
+- **どこ・どう**: `**/.env`・`**/.env.*`・`**/*.pem`・`**/*.key` にした。`!.env.example` の例外は外した（image に要らない）。`REVIEW.md` を `REVIEW*.md` にした。
+- **確かめ**: worktree の外の使い捨ての build context（`foo/.env`・`foo/.env.local`・`foo/bar/key.pem`・`foo/bar/x.key`・`.env`・`src/ok.ts` などの空のファイル）を `COPY . /ctx` して `find` → 残ったのは `.dockerignore`・`src/ok.ts`・`foo/REVIEW-pg.md` だけ。秘密の形のファイルは、どの階層でも入らない。
+
+## コマンドと終了コード（この回）
+
+| コマンド | 終了コード | 結果 |
+|---|---|---|
+| `git merge --no-ff --no-commit 8cc8129` | 0 | ぶつかりなし |
+| merge のあとの `npx vitest run`（PGlite／Postgres） | 0 / 0 | 131/131 ・ 131/131 |
+| 赤: `npx vitest run`（PGlite／Postgres） | 1 / 1 | 10 件・13 件 fail（同時の申込は、全体の 1 回では偶然通ったが、単独で 5 回流すと 5 回とも fail） |
+| 最後: `npx tsc --noEmit` | 0 | |
+| 最後: `npx vitest run`（PGlite） | 0 | 9 ファイル 140 件 |
+| 最後: `TEST_DATABASE_URL=… npx vitest run`（Postgres 17） | 0 | 9 ファイル 140 件。`t_*` の schema は 0 |
+| `npx next build` | 0 | |
+| `python3 scripts/race.py submit 12` / `login 12`（Postgres） | 0 / 0 | 上の表 |
+| 同じもの（PGlite） | 0 / 0 | 上の表 |
+| `node server.mjs`（答えない DB） | 1 | 10 秒で `startup failed: … connection timeout` |
+| `docker compose build` | 0 | |
+| `compose up`（特殊な文字のパスワード）→ Caddy 越しの `/apply` | 200 | app・postgres は healthy |
+| `compose -f … -f compose.e2e.yml up` → `e2e.py` | 0 | 26/26 |
+| `compose up`（本番の形）→ `e2e_spoof.py` / `smoke.sh` | 0 / 0 | 2/2 |
+| `backup.sh once`（表なし／あり） | 1 / 0 | skipped／ok |
+| sudo なしでもどす（`pg_restore < ホストのファイル`） | 0 | 13 → 0 → 13 |
+| `.dockerignore` の確かめの build | 0 | 上のとおり |
+| 変異 3 つ | — | 3 つとも落ちた。逆の編集でもどし、`git diff` は 0 行 |
+
+## のこったこと・決めてもらうこと（足した分）
+- `.env.example` に `CALENDAR_DEBUG_LOG`（と、必要なら `BACKUP_UID`/`BACKUP_GID`）を足すかどうか。拒否のルールで、私はこのファイルにさわれない。
+  - `BACKUP_UID`/`BACKUP_GID` は、compose の既定が 1000:1000 なので、.env になくても動く。
+- 配送ずみ（done）のときにカレンダーの状態が error のものも、今は自動けしの対象になる（予定を残すかどうかは、オーナーの決めごと 3 のまま）。
+- 本物の別々の送り元を区別できるか、本物の HTTPS は、手元では確かめられない（前と同じ）。
+- 別のレビュアーによる確認はしていない（サブエージェントなしの指示）。
