@@ -123,3 +123,68 @@
 - 本物のドメインでの HTTPS（証明書の取得）・VPS・本物の Google・CDN の前段。
 - 本番の形で、本物の別々の送り元の客を区別できるか（手元からは、全部 docker のゲートウェイから来る。REPORT-pg のとおり）。
 - 同意の文そのものの法的な妥当性（専門家の確認の前の案だと、作り手が書いている）。
+
+---
+
+# 再検収 r2（999e9f8 → f12512f）
+
+- 2026-11-27。前回と同じ別のセッションで、`/oh-my-claudecode:review` を使い、セキュリティの目でも見た。subagent は使っていない。コードは直していない。`.env*`・鍵のファイルは読んでいない。push・デプロイはしていない。
+- worktree `move-in-intake-pg`（`feat/pg-deploy`）だけで作業した。main のフォルダにはふれていない。ブランチは切りかえていない。
+- 機械全体にきく片づけ（`docker * prune`）は使っていない。消したのは、自分が名前をつけたものだけ（`review-mii-pg3`〈`--rm`〉、compose プロジェクト `review-mii-c2` を `down -v`、image `review-mii-app2:local`・`review-mii-ctxprobe:local`）。ぶら下がったボリューム（07:57Z・08:17Z・11/07）は前のときからあるもので、私のものではない。
+- ためしの場所: `$S/pg2`（ログ・race.sh・e2e）、`$S/probe6`、`$S/mut5`、`$S/compose2`、`$S/ctx-l5`。
+
+## 合否（r2）
+
+**合格: main にまぜてよい。公開の前にかならず直さないといけないものは、もうない。** 前の 6 つ（M1・L1〜L5）はすべて直った。main の直し 3 回めも落ちていない。新しく Low が 1 つある（L-r2-1: Postgres で同時にログインすると、しめだしの前にためせる回数が多い）。公開の前に直しておくとよいが、必須ではない。
+
+## 走らせたもの（r2）
+
+| コマンド | 終了コード | 結果 |
+|---|---|---|
+| `pnpm install --frozen-lockfile --ignore-scripts` | 0 | Lockfile is up to date |
+| `node_modules/.bin/vitest run`（PGlite） | 0 | **140 件 pass** |
+| `TEST_DATABASE_URL=postgres://rv:…@127.0.0.1:55433/intake_rv node_modules/.bin/vitest run`（使い捨ての `review-mii-pg3`） | 0 | **140 件 pass**。ログにパスワードは 0 件 |
+| `node_modules/.bin/tsc --noEmit`・`next build` | 0 / 0 | |
+| `node server.mjs`（Postgres、hops=1、:3330）＋ `scripts/e2e.py`・`smoke.sh` | 0 / 0 | **26/26** |
+| 実のルートで同時に送る `$S/pg2/race.sh`（Postgres・PGlite、hops=0、:3330） | — | 下の 1 |
+| ちがう送り元から同時に送る（Postgres、hops=1、20 本 × 2 回） | — | 下の 1 |
+| ためしのテスト `$S/probe6`（前の P1〜P5 ＋ P6） | 0 | 7 件 |
+| compose `review-mii-c2`（`build`・`up -d`。パスワードに `@/:#%` を入れた）→ Caddy 越しに `e2e_spoof.py`・`smoke.sh` | 0 / 0 | 2/2 |
+| `.dockerignore` のためし（git archive をスクラッチに広げ、下の階層に偽の秘密ファイルを置いて `docker build`） | 0 | 下の 1 |
+| 変異 7 件 × 2 つの DB（`$S/mut5`） | — | 下の 3 |
+
+## 1. 前の 6 つ
+
+| 指摘 | 結果 | どう確かめたか |
+|---|---|---|
+| **M1** 同時に送ると上限をこえる／ログインの数が消える | **直った** | **実のルート**（server action を 12 本・20 本同時に送る）:<br>**Postgres**: 申込 12 本 → token 5・「짧은 시간에」7（前回は 8 件保存）。DB の行も 5。ちがうパスワードで 20 本 → `s:` も `su:` も failures=13 で、「아이디 또는…」の 13 回と同じ（数が消えない）。<br>**PGlite**: 申込 5 / 7。ログインは 5 回ためして、15 回がしめだし。<br>probe P1（12 本同時）: pg 5・pglite 5。P2: 12 回が 2 つの鍵とも 12 |
+| advisory lock の鍵の作り方 | **よい** | `pg_advisory_xact_lock(hashtextextended(<送り元のハッシュ>, 0))`。64 ビットなので、ちがう送り元が同じ鍵になることはほぼない。トランザクションの終わりで外れる。ちがう送り元 20 本を同時に（hops=1・XFF で 20 か所）送ると、20 件とも保存され、遅くて 0.40 秒。24 時間より古い `submit_events` を 2 万行入れた状態でも、20 件とも保存、遅くて 0.09 秒、古い行は 0 行になった。deadlock・エラーはログになかった。（読んでわかったこと: ロックの前の「古い行を消す」は、送り元とは関係なく同じ行にさわる。なので、古い行があるときだけ、短いあいだ待ちあうことがありうる。ロックの順は、いつも「古い行の delete → 自分の鍵」なので、輪にはならない） |
+| **L1** 削除に失敗した予定が残ったまま消える | **直った** | probe P3・P6: 取り消しの承認で削除が失敗（error）→ 自動けしでは消えない（`keptCalendarNotRemoved:1`）→「다시 반영」で予定が消える → 次の自動けしで消える（`closed:1`）。起動のログには件数だけが出る |
+| **L2** 接続のタイムアウトがない | **直った** | だれも聞いていないポートを `DATABASE_URL` にして起動 → 10 秒で `startup failed: Connection terminated due to connection timeout`、exit 1。ほかに `statement_timeout` 30 秒、`idle_in_transaction_session_timeout` 60 秒 |
+| **L3** パスワードを URL に入れていた | **直った** | `DATABASE_URL` にはパスワードを入れず、`PGPASSWORD` で渡す。`p@ss:/#%w$rd?&=x` という role を作って起動 → `/apply` が 200、表が 7 つできた。compose でも、パスワードに `@/:#%` を入れて healthy になった。app の `DATABASE_URL` は `postgres://intake@postgres:5432/intake`。パスワードがちがうときのログは `password authentication failed for user "special"` だけで、値は 0 件 |
+| **L4** 最初のバックアップが空／ホストから sudo が要る | **直った** | compose の最初の dump は 14,914 バイト（app が healthy になってから。表を確かめてから取る）。持ち主は `1000:1000`・600（`BACKUP_UID/GID`）。README の手順どおり、ホストの利用者のまま `exec -T postgres … pg_restore < <ファイル>` で `restore_check` に戻せた（表 7 つ） |
+| **L5** `.dockerignore` が下の階層に効かない | **直った** | コピーした build context の `config/nested/.env`・`config/nested/.env.production`・`src/deep/fake.pem`・`src/deep/fake.key`・`REVIEW-pg.md` は、`COPY . .` のあと、イメージの中に 0 件だった |
+
+**6 つのうち 6 つが直った。**
+
+### Low（r2）
+
+**L-r2-1. Postgres で同時にログインすると、しめだしの前にためせるパスワードの数が多い**（`src/lib/auth.ts:53-75`。しめだしを確かめる → パスワードを検査する → 失敗を記録する、の 3 つがひとまとまりになっていない）
+- 実のルートで 20 本を同時に送ると、**Postgres では 13 回がパスワードの検査まで進んだ**（PGlite は 5 回）。数は正しく残り（13）、そのあとは 60 分しめだされる（`lock_count` が一度に 4〜9 まで上がる）。なので、1 時間にためせるのは、だいたい「同時に送る本数」ぶん。
+- 代表のパスワードは 12 文字以上・scrypt なので、当てられるおそれは低い。案: 送り元＋ID の鍵で、申込と同じ `pg_advisory_xact_lock` をログインの間とる（しめだしの確認から記録までを 1 列にする）。**公開の前に直しておくとよい（必須ではない）**。
+
+## 2. main（8cc8129）の merge
+
+- `src/lib/calendar/google.ts`・`tests/google-calendar.test.ts`・`tests/applications.test.ts` は、8cc8129 と**まったく同じ**（`git diff --quiet`）。
+- 401 での取りなおし（`google.ts:82-85, 133`）、PATCH での欄けし（`date: null`／`dateTime: null, timeZone: null`、`google.ts:34-35`）、時間帯の移行を 1 回だけにして終わった申込に印をつけない（`applications.ts` の `where … and approved_time_slot = $3 returning id` と `case when status in ('pending','approved')`）、`CALENDAR_DEBUG_LOG`（`server.ts:47`。compose にも渡している）、鍵のファイルの中身をエラーに出さない（`server.ts:34-35` の `try/catch`）。**どれも残っている**。
+- 8cc8129 から HEAD への `applications.ts`・`server.ts`・README のちがいは、この branch で足したもの（同意・保存期間・`createDbFromEnv`・公開の手順）だけだった。main の行を消しているところはない。
+- 変異 X6（401 の取りなおしを外す）は 2 fail、X7（PATCH の欄けしを外す）は 1〜2 fail。merge のあとも、テストが守っている。
+
+## 3. テストの意味（r2）
+
+- `.skip`・`.only`・`.todo`・`skipIf`・`expect(true)` はない（grep で 0 件）。
+- 変異（PGlite / Postgres）: X1 申込のロックを外す（**PGlite 140 pass / pg 1 fail**。PGlite は 1 本ずつ流れるので、Postgres でしか見えない）、X2 ログインの足し算を外す（5 / 5 fail）、X3 自動けしでカレンダーを見ない（2 / 2）、X4 接続のタイムアウトを外す（2 / 2）、X5 PGPASSWORD を読まない（1 / 1）、X6（2 / 2）、X7（1 / 2）。**すりぬけはない**。ただし M1 のテストは Postgres（`TEST_DATABASE_URL`）でしか効かない。CI で Postgres の回を必ず走らせること。
+
+## 見られなかったもの（r2）
+- 本物の HTTPS・VPS・本物の Google・本物の別々の回線（前回と同じ）。
+- `.env.example` の中身（ブリーフに従って読んでいない。README には `CALENDAR_DEBUG_LOG` が「`.env.example` にはまだない」と書いてある）。
