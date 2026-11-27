@@ -1,5 +1,5 @@
 import path from "node:path";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createFileDb, type Db } from "./db";
 import { ApplicationService } from "./applications";
@@ -38,4 +38,15 @@ export async function requireAdminOrRedirect(): Promise<{ username: string }> {
   const who = await auth.check(token);
   if (!who) redirect("/admin/login");
   return who;
+}
+
+/**
+ * 요청을 보낸 곳. 앱 앞의 프록시가 붙인 X-Forwarded-For 의 "마지막" 항목을 쓴다
+ * (Next 는 이 헤더가 없을 때만 소켓 주소를 넣는다). 프록시 없이 바로 공개하면
+ * 이 값은 보내는 쪽이 꾸밀 수 있으므로, 공개할 때는 프록시가 이 헤더를 덮어쓰게 한다 (README).
+ */
+export async function clientSource(): Promise<string> {
+  const xff = (await headers()).get("x-forwarded-for") ?? "";
+  const last = xff.split(",").map((x) => x.trim()).filter(Boolean).pop();
+  return (last ?? "unknown").slice(0, 100);
 }

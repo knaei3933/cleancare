@@ -5,8 +5,10 @@ import { dataToRaw, formToRaw, type FormState } from "@/src/lib/form";
 import { labelOf, loadOptions } from "@/src/lib/config";
 
 export type MyView = {
-  status: "pending" | "approved" | "cancelled";
+  status: "pending" | "approved" | "cancelled" | "rejected";
   changeRequested: boolean;
+  cancelRequested: boolean;
+  rejectComment: string | null;
   version: number;
   values: ReturnType<typeof dataToRaw>;
   rangeStart: string;
@@ -22,6 +24,9 @@ export async function loadMine(token: string): Promise<MyView | null> {
   return {
     status: v.status,
     changeRequested: v.changeRequested,
+    cancelRequested: v.cancelRequested,
+    // 거절 코멘트는 고객에게 보여 주기 위한 것 (대표 메모·할인 판단은 보이지 않음)
+    rejectComment: v.status === "rejected" ? v.rejectComment : null,
     version: v.version,
     values: dataToRaw(v.data),
     rangeStart: v.data.rangeStart,
@@ -46,5 +51,7 @@ export async function updateMine(prev: FormState, fd: FormData): Promise<FormSta
 export async function cancelMine(token: string): Promise<{ ok: boolean; message: string }> {
   const { svc } = await ctx();
   const res = await svc.cancelByCustomer(token);
-  return res.ok ? { ok: true, message: "신청을 취소했습니다." } : { ok: false, message: res.message };
+  return res.ok
+    ? { ok: true, message: "취소를 요청했습니다. 대표가 확인하면 취소가 확정됩니다." }
+    : { ok: false, message: res.message };
 }

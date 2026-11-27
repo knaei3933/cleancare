@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ctx, requireAdminOrRedirect } from "@/src/lib/server";
-import { CHANGE_MARK } from "@/src/lib/applications";
+import { CANCEL_MARK, CHANGE_MARK } from "@/src/lib/applications";
 import { AdminShell } from "../AdminShell";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +19,7 @@ export default async function DevCalendarPage() {
       ) : (
         <ol className="cal-list">
           {events.map((e) => (
-            <li key={e.key} className={e.title.startsWith(CHANGE_MARK) ? "flagged" : undefined}>
+            <li key={e.key} className={e.title.startsWith(CHANGE_MARK) || e.title.startsWith(CANCEL_MARK) ? "flagged" : undefined}>
               <div className="cal-when">
                 <span className="cal-date">{e.date}</span>
                 <span className="muted">{e.start ? `${e.start}~${e.end}` : "종일"}</span>

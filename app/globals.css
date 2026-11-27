@@ -144,10 +144,18 @@ button.danger-quiet { color: var(--bad); border-color: transparent; background: 
 .st-approved .status-pill, .status-pill.st-approved { background: var(--accent-soft); color: var(--accent); }
 .st-changed .status-pill, .status-pill.st-changed { background: var(--warn-soft); color: var(--warn); }
 .st-cancelled .status-pill, .status-pill.st-cancelled { background: #ecebea; color: #625e5b; }
+.st-rejected .status-pill, .status-pill.st-rejected { background: var(--bad-soft); color: var(--bad); }
+.status-pill.st-cancelreq { background: var(--bad-soft); color: var(--bad); }
 .status-card { padding: 20px; border-radius: var(--radius-m); background: var(--paper); border-left: 6px solid #9fb3d8; }
 .status-card.st-approved { border-left-color: var(--accent); }
 .status-card.st-changed { border-left-color: #e3a43a; }
 .status-card.st-cancelled { border-left-color: #b4afab; }
+.status-card.st-rejected { border-left-color: var(--bad); }
+.reject-note p { margin: 8px 0 0; }
+blockquote { margin: 10px 0 0; padding: 10px 14px; border-left: 4px solid currentColor; background: var(--paper); color: var(--ink); white-space: pre-wrap; border-radius: 0 var(--radius-s) var(--radius-s) 0; }
+.reject-note blockquote { background: var(--bad-soft); border-left-color: var(--bad); }
+.cancel-req { border: 2px solid var(--bad); }
+.cancel-req p { margin: 0 0 12px; }
 .status-card p { margin: 8px 0 0; }
 .status-date { font-size: 1.75rem; font-weight: 800; font-variant-numeric: tabular-nums; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
 .status-date .slot { font-size: 1.0625rem; font-weight: 600; }

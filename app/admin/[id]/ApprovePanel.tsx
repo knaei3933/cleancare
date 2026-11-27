@@ -10,6 +10,7 @@ type Props = {
   version: number;
   rangeStart: string;
   rangeEnd: string;
+  moveInDate: string;
   timeSlots: TimeSlot[];
   wantsDiscount: boolean;
   wantsUpgrade: boolean;
@@ -23,7 +24,9 @@ type Props = {
 export function ApprovePanel(p: Props) {
   const [state, action, pending] = useActionState(approve, { seq: 0, ok: false });
   const prevInRange = p.previous && p.previous.deliveryDate >= p.rangeStart && p.previous.deliveryDate <= p.rangeEnd;
-  const [date, setDate] = useState(prevInRange ? p.previous!.deliveryDate : "");
+  const earliest = p.moveInDate > p.rangeStart ? p.moveInDate : p.rangeStart;
+  const [date, setDate] = useState(prevInRange && p.previous!.deliveryDate >= earliest ? p.previous!.deliveryDate : "");
+  const [slot, setSlot] = useState(p.previous?.timeSlotId && p.timeSlots.some((s) => s.id === p.previous!.timeSlotId) ? p.previous.timeSlotId : "");
 
   return (
     <section className="sheet approve">
@@ -38,19 +41,21 @@ export function ApprovePanel(p: Props) {
         <input type="hidden" name="version" value={p.version} />
         <RangeStrip start={p.rangeStart} end={p.rangeEnd} minDays={p.minDays} maxDays={p.maxDays} pick={date} />
         <div className="field">
-          <label htmlFor="deliveryDate">배송일 (고객 희망 기간 안)</label>
-          <input type="date" id="deliveryDate" name="deliveryDate" min={p.rangeStart} max={p.rangeEnd} value={date} onChange={(e) => setDate(e.target.value)} required />
+          <label htmlFor="deliveryDate">배송일 (고객 희망 기간 안, 입주일 {p.moveInDate} 이후)</label>
+          <input type="date" id="deliveryDate" name="deliveryDate" min={earliest} max={p.rangeEnd} value={date} onChange={(e) => setDate(e.target.value)} required />
         </div>
-        <div className="field">
-          <label htmlFor="timeSlotId">시간대</label>
-          <select id="timeSlotId" name="timeSlotId" defaultValue={p.previous?.timeSlotId ?? ""}>
-            <option value="">정하지 않음 (종일 일정)</option>
+        <div className="field" role="radiogroup" aria-labelledby="slot-label">
+          <span className="label" id="slot-label">
+            시간대 (필수)
+          </span>
+          <div className="segmented">
             {p.timeSlots.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
+              <label key={s.id}>
+                <input type="radio" name="timeSlotId" value={s.id} required checked={slot === s.id} onChange={() => setSlot(s.id)} />
+                <span>{s.label}</span>
+              </label>
             ))}
-          </select>
+          </div>
         </div>
         <label className="check">
           <input type="checkbox" name="discountApplied" value="yes" defaultChecked={p.previous?.discountApplied ?? false} />
@@ -68,7 +73,7 @@ export function ApprovePanel(p: Props) {
           <label htmlFor="adminNote">메모 (캘린더에 들어갑니다)</label>
           <textarea id="adminNote" name="adminNote" rows={2} defaultValue={p.previous?.adminNote ?? ""} />
         </div>
-        <button type="submit" className="primary" disabled={pending || !date}>
+        <button type="submit" className="primary" disabled={pending || !date || !slot}>
           {pending ? "승인하는 중…" : "승인하고 캘린더에 넣기"}
         </button>
       </form>

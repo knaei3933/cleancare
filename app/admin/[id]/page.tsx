@@ -6,6 +6,7 @@ import { AdminShell } from "../AdminShell";
 import { CalendarBadge, StatusBadge } from "../StatusBadge";
 import { ApprovePanel } from "./ApprovePanel";
 import { ReissueLink } from "./ReissueLink";
+import { CancelRequestPanel, RejectPanel } from "./ClosePanel";
 import { retryCalendar } from "../actions";
 
 export const dynamic = "force-dynamic";
@@ -39,6 +40,9 @@ const ACTION_LABELS: Record<string, string> = {
   created: "고객이 신청",
   changed: "고객이 변경",
   cancelled: "고객이 취소",
+  cancel_requested: "고객이 취소 요청",
+  cancel_approved: "대표가 취소 승인",
+  rejected: "대표가 거절",
   approved: "대표가 승인",
   link_reissued: "대표가 링크 재발급",
   calendar_error: "캘린더 반영 실패",
@@ -87,7 +91,13 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
       <h1>{d.name}</h1>
 
       {app.status === "cancelled" && app.cancelledAt && (
-        <p className="banner banner-error">고객이 {fmt(app.cancelledAt)}에 취소했습니다.{app.approved ? " 캘린더 일정은 지웠습니다." : ""}</p>
+        <p className="banner banner-error">{fmt(app.cancelledAt)}에 취소를 승인했습니다.{app.approved ? " 캘린더 일정은 지웠습니다." : ""}</p>
+      )}
+      {app.status === "rejected" && (
+        <div className="banner banner-error">
+          <p>{app.rejectedAt ? `${fmt(app.rejectedAt)}에 ` : ""}거절했습니다.{app.approved ? " 캘린더 일정은 지웠습니다." : ""} 고객 링크 화면에 보이는 이유:</p>
+          <blockquote>{app.rejectComment}</blockquote>
+        </div>
       )}
       {app.changeRequested && lastChange && (
         <div className="banner banner-warn">
@@ -158,12 +168,16 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
         </section>
 
         <aside className="side">
-          {app.status === "pending" ? (
+          {app.cancelRequested && app.cancelRequestedAt && (
+            <CancelRequestPanel id={app.id} version={app.version} requestedAt={fmt(app.cancelRequestedAt)} hasEvent={!!app.approved} />
+          )}
+          {app.status === "pending" && !app.cancelRequested ? (
             <ApprovePanel
               id={app.id}
               version={app.version}
               rangeStart={d.rangeStart}
               rangeEnd={d.rangeEnd}
+              moveInDate={d.moveInDate}
               timeSlots={o.timeSlots}
               wantsDiscount={d.wantsDiscount}
               wantsUpgrade={d.wantsUpgrade}
@@ -194,7 +208,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
                   )}
                 </dl>
               ) : (
-                <p className="muted">승인 전에 취소되었습니다.</p>
+                <p className="muted">{app.status === "pending" ? "아직 승인 전입니다." : "승인 전에 끝난 신청입니다."}</p>
               )}
               <p className="muted">
                 희망 기간 {d.rangeStart} ~ {d.rangeEnd}
@@ -202,7 +216,11 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             </section>
           )}
 
-          {app.status !== "cancelled" && <ReissueLink id={app.id} />}
+          {(app.status === "pending" || app.status === "approved") && (
+            <RejectPanel id={app.id} version={app.version} hasEvent={!!app.approved} />
+          )}
+
+          {app.status !== "cancelled" && app.status !== "rejected" && <ReissueLink id={app.id} />}
 
           <section className="sheet">
             <h2>기록</h2>

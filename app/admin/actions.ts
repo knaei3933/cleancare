@@ -3,12 +3,16 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { ADMIN_COOKIE, ctx, requireAdminOrRedirect } from "@/src/lib/server";
+import { ADMIN_COOKIE, clientSource, ctx, requireAdminOrRedirect } from "@/src/lib/server";
 
 export async function login(_prev: { error?: string }, fd: FormData): Promise<{ error?: string }> {
   const { auth } = await ctx();
-  const s = await auth.login(String(fd.get("username") ?? ""), String(fd.get("password") ?? ""));
-  if (!s) return { error: "아이디 또는 비밀번호가 맞지 않습니다. 여러 번 틀리면 10분 동안 로그인할 수 없습니다." };
+  const s = await auth.login(String(fd.get("username") ?? ""), String(fd.get("password") ?? ""), await clientSource());
+  if (!s.ok) {
+    if (s.reason === "LOCKED") return { error: `여러 번 틀려서 이 기기에서는 잠시 로그인할 수 없습니다. 약 ${Math.ceil(s.retryAfterMs / 60000)}분 뒤에 다시 해 주세요.` };
+    if (s.reason === "DISABLED") return { error: "관리자 계정이 설정되지 않았습니다. README 의 ADMIN_USERNAME·ADMIN_PASSWORD_HASH 설정을 확인해 주세요." };
+    return { error: "아이디 또는 비밀번호가 맞지 않습니다. 같은 기기에서 여러 번 틀리면 잠시 잠깁니다." };
+  }
   (await cookies()).set(ADMIN_COOKIE, s.token, {
     httpOnly: true,
     sameSite: "lax",
@@ -55,10 +59,34 @@ export async function retryCalendar(fd: FormData) {
   revalidatePath(`/admin/${id}`);
 }
 
-export async function reissueLink(id: string): Promise<{ token: string }> {
+export async function reissueLink(id: string): Promise<{ token: string | null }> {
   await requireAdminOrRedirect();
   const { svc } = await ctx();
-  const token = await svc.reissueToken(id);
+  const token = await svc.reissueToken(String(id));
   revalidatePath(`/admin/${id}`);
   return { token };
+}
+
+export type CloseState = { seq: number; ok: boolean; message?: string };
+
+/** 고객의 취소 요청을 승인 → 취소 성립, 일정 삭제 */
+export async function approveCancel(prev: CloseState, fd: FormData): Promise<CloseState> {
+  await requireAdminOrRedirect();
+  const { svc } = await ctx();
+  const id = String(fd.get("id") ?? "");
+  const res = await svc.approveCancel(id, Number(fd.get("version")));
+  revalidatePath(`/admin/${id}`);
+  revalidatePath("/admin");
+  return res.ok ? { seq: prev.seq + 1, ok: true, message: "취소를 승인했습니다. 캘린더 일정이 있었다면 지웠습니다." } : { seq: prev.seq + 1, ok: false, message: res.message };
+}
+
+/** 거절 (코멘트 필수, 고객 링크 화면에 보임) */
+export async function reject(prev: CloseState, fd: FormData): Promise<CloseState> {
+  await requireAdminOrRedirect();
+  const { svc } = await ctx();
+  const id = String(fd.get("id") ?? "");
+  const res = await svc.reject(id, Number(fd.get("version")), String(fd.get("comment") ?? ""));
+  revalidatePath(`/admin/${id}`);
+  revalidatePath("/admin");
+  return res.ok ? { seq: prev.seq + 1, ok: true, message: "거절했습니다. 고객의 링크 화면에 코멘트가 보입니다." } : { seq: prev.seq + 1, ok: false, message: res.message };
 }

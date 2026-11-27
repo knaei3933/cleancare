@@ -26,6 +26,9 @@ export function ApplicationForm({ options: o, earliest, action, initial = {}, hi
   const values = state.values ?? initial;
   const err = state.errors ?? {};
   const [range, setRange] = useState({ start: s(values.rangeStart), end: s(values.rangeEnd) });
+  const [moveIn, setMoveIn] = useState(s(values.moveInDate));
+  // 배송은 입주일 이후만 (서버도 같은 검사를 한다)
+  const startMin = moveIn && moveIn > earliest ? moveIn : earliest;
 
   useEffect(() => {
     if (state.ok && state.seq > 0) onSaved?.(state);
@@ -59,7 +62,7 @@ export function ApplicationForm({ options: o, earliest, action, initial = {}, hi
       <fieldset>
         <legend>입주하실 곳</legend>
         <Field label="입주일" name="moveInDate" error={err.moveInDate}>
-          <input type="date" name="moveInDate" id="moveInDate" defaultValue={s(values.moveInDate)} required />
+          <input type="date" name="moveInDate" id="moveInDate" defaultValue={s(values.moveInDate)} onChange={(e) => setMoveIn(e.target.value)} required />
         </Field>
         <Field label="이름" name="name" error={err.name}>
           <input name="name" id="name" autoComplete="name" defaultValue={s(values.name)} required />
@@ -128,14 +131,14 @@ export function ApplicationForm({ options: o, earliest, action, initial = {}, hi
       <fieldset className="range-set">
         <legend>배송 희망 기간</legend>
         <p className="note">
-          이 기간 안에서 대표가 배송일을 정해 연락드립니다. {o.delivery.minRangeDays}일 이상 넉넉히 잡아 주세요.
+          이 기간 안에서 대표가 배송일과 시간대(오전·오후)를 정해 연락드립니다. {o.delivery.minRangeDays}일 이상 넉넉히 잡아 주세요. 입주일보다 앞선 날은 고를 수 없습니다.
         </p>
         <div className="row">
           <Field label="이 날부터" name="rangeStart" error={err.rangeStart}>
-            <input type="date" name="rangeStart" id="rangeStart" min={earliest} defaultValue={range.start} onChange={(e) => setRange((r) => ({ ...r, start: e.target.value }))} />
+            <input type="date" name="rangeStart" id="rangeStart" min={startMin} defaultValue={range.start} onChange={(e) => setRange((r) => ({ ...r, start: e.target.value }))} />
           </Field>
           <Field label="이 날까지" name="rangeEnd" error={err.rangeEnd}>
-            <input type="date" name="rangeEnd" id="rangeEnd" min={range.start || earliest} defaultValue={range.end} onChange={(e) => setRange((r) => ({ ...r, end: e.target.value }))} />
+            <input type="date" name="rangeEnd" id="rangeEnd" min={range.start || startMin} defaultValue={range.end} onChange={(e) => setRange((r) => ({ ...r, end: e.target.value }))} />
           </Field>
         </div>
         <RangeStrip start={range.start} end={range.end} minDays={o.delivery.minRangeDays} maxDays={o.delivery.maxRangeDays} />
