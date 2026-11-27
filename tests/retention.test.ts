@@ -36,7 +36,7 @@ describe("보관 기간이 지난 신청 지우기 (purgeExpired)", () => {
     const t = await setup();
     await delivered(t);
     t.setNow(jst("2036-01-01T00:00:00"));
-    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 0 });
+    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 0, keptCalendarNotRemoved: 0 });
     expect(await count(t)).toBe(1);
   });
 
@@ -44,10 +44,10 @@ describe("보관 기간이 지난 신청 지우기 (purgeExpired)", () => {
     const t = await setup(undefined, { retention: { doneDays: 30, closedDays: null } });
     await delivered(t); // 12/7 + 30일 = 2027-01-06
     t.setNow(jst("2027-01-05T23:59:59"));
-    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 0 });
+    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 0, keptCalendarNotRemoved: 0 });
     expect(await count(t)).toBe(1);
     t.setNow(jst("2027-01-06T00:00:00"));
-    expect(await t.svc.purgeExpired()).toEqual({ done: 1, closed: 0 });
+    expect(await t.svc.purgeExpired()).toEqual({ done: 1, closed: 0, keptCalendarNotRemoved: 0 });
     expect(await count(t)).toBe(0);
   });
 
@@ -82,7 +82,7 @@ describe("보관 기간이 지난 신청 지우기 (purgeExpired)", () => {
     const cancelReq = await delivered(t);
     expect((await t.svc.cancelByCustomer(cancelReq.token)).ok).toBe(true); // 취소 요청 중 (승인 후)
     t.setNow(jst("2027-06-01T00:00:00"));
-    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 0 });
+    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 0, keptCalendarNotRemoved: 0 });
     expect(await count(t)).toBe(3);
   });
 
@@ -101,13 +101,13 @@ describe("보관 기간이 지난 신청 지우기 (purgeExpired)", () => {
     expect((await t.svc.approveCancel(b.id, 2)).ok).toBe(true);
 
     t.setNow(jst("2027-05-29T23:59:59"));
-    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 0 });
+    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 0, keptCalendarNotRemoved: 0 });
     t.setNow(jst("2027-05-30T00:00:00"));
-    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 1 });
+    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 1, keptCalendarNotRemoved: 0 });
     expect(await t.svc.getForAdmin(a.id)).toBeNull();
     expect(await t.svc.getForAdmin(b.id)).not.toBeNull();
     t.setNow(jst("2027-05-31T00:00:00"));
-    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 1 });
+    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 1, keptCalendarNotRemoved: 0 });
     expect(await count(t)).toBe(0);
   });
 
@@ -118,7 +118,43 @@ describe("보관 기간이 지난 신청 지우기 (purgeExpired)", () => {
     await t.svc.reject(a.id, 1, "가상 사유");
     await delivered(t);
     t.setNow(jst("2027-06-01T00:00:00"));
-    expect(await t.svc.purgeExpired()).toEqual({ done: 1, closed: 0 });
+    expect(await t.svc.purgeExpired()).toEqual({ done: 1, closed: 0, keptCalendarNotRemoved: 0 });
     expect(await t.svc.getForAdmin(a.id)).not.toBeNull();
+  });
+});
+
+describe("캘린더 일정이 지워지지 않은 신청은 지우지 않는다 (REVIEW-pg L1)", () => {
+  it("취소 승인 때 일정 삭제가 실패했으면 보관 기간이 지나도 남기고 건수를 알린다. 다시 반영해 지워지면 다음 번에 지운다", async () => {
+    const t = await setup(undefined, { retention: { doneDays: null, closedDays: 30 } });
+    const r = await delivered(t);
+    expect((await t.svc.cancelByCustomer(r.token)).ok).toBe(true);
+    t.calendar.failNext = true; // 취소 승인 때의 remove 가 실패
+    expect((await t.svc.approveCancel(r.id, 3)).ok).toBe(true);
+    expect((await t.svc.getForAdmin(r.id))!.calendarStatus).toBe("error");
+    expect(t.calendar.events.has(r.id)).toBe(true);
+
+    t.setNow(jst("2027-03-01T00:00:00"));
+    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 0, keptCalendarNotRemoved: 1 });
+    expect(await t.svc.getForAdmin(r.id)).not.toBeNull();
+    expect(await t.db.query("select 1 from retention_purges")).toHaveLength(0);
+
+    await t.svc.retryCalendar(r.id); // 대표가 "캘린더 다시 반영"
+    expect(t.calendar.events.has(r.id)).toBe(false);
+    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 1, keptCalendarNotRemoved: 0 });
+    expect(await t.svc.getForAdmin(r.id)).toBeNull();
+  });
+
+  it("거절 때 일정 삭제가 실패한 것도 같다. 승인된 적 없는(일정이 없던) 신청은 그대로 지운다", async () => {
+    const t = await setup(undefined, { retention: { doneDays: null, closedDays: 1 } });
+    const r = await delivered(t);
+    t.calendar.failNext = true;
+    expect((await t.svc.reject(r.id, 2, "가상 사유")).ok).toBe(true);
+    const never = await t.svc.submit(sampleForm());
+    if (!never.ok) throw new Error("submit");
+    expect((await t.svc.reject(never.id, 1, "가상 사유")).ok).toBe(true);
+    t.setNow(jst("2027-03-01T00:00:00"));
+    expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 1, keptCalendarNotRemoved: 1 });
+    expect(await t.svc.getForAdmin(r.id)).not.toBeNull();
+    expect(await t.svc.getForAdmin(never.id)).toBeNull();
   });
 });
