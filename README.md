@@ -112,3 +112,12 @@ npm run typecheck
 ## 다른 Postgres 로 옮길 때
 
 `src/lib/db.ts` 의 `Db` 인터페이스(`query`, `transaction`)만 맞추면 된다. `pg` 의 Pool 로 같은 두 함수를 구현하고 `SCHEMA` 를 실행하면 된다. (지금은 의존성을 늘리지 않으려고 넣지 않았다.)
+
+## 화면 확인 스크립트
+
+```sh
+npm run start                                   # 다른 터미널에서
+BASE=http://127.0.0.1:3471 bash scripts/smoke.sh   # 로그인 없이 대표 화면 → 로그인 화면으로 가는지
+BASE=http://127.0.0.1:3471 ADMIN_USER=owner ADMIN_PASS=... python3 scripts/screenshots.py screenshots
+```
+`screenshots/` 의 그림은 가상 값으로 찍은 것이다.
