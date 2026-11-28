@@ -69,3 +69,57 @@
 3. バックアップを置く NAS の共有フォルダと、NAS の外へのコピー先。保持 14 日でよいか。
 4. ことわり・取り消しの保存も 5 年でよいか（今は配送ずみと同じ 5 年。もっと短くもできる）。
 5. 同意文の表記を「1825일 뒤」のままにするか「5년」にするか。
+
+---
+
+# 直し 1 回め（REVIEW-nas.md の指摘、a409443 → HEAD）
+
+コミット数 `git rev-list --count 611a234..feat/nas` = 15（この REPORT の追記を含む。この回は 9 コミット）。同じ worktree・`feat/nas`。master にはさわっていない。`REVIEW-nas.md` は未追跡のまま（検収の人のファイルなので、コミットしていない）。
+
+## 指摘ごと
+
+| 指摘 | どう直したか（どこ） | どのテスト |
+|---|---|---|
+| **M1** `.env` の変更が `docker start` で入らない | `deploy/nas/README-ko.md` の頭に「`.env` を変えたら `docker compose up -d`。start/restart/compose restart では入らない。UGREEN のどのボタンが作りなおしかは未確認」。`.env` のあとの「다시 시작」をすべて `docker compose up -d` に（2・4・5・7 章）。7 章（Supabase）を作りなおし: 1 stop → 2 dump → 4 `docker run --rm -it -v "$PWD":/w postgres:17-alpine pg_restore …`（NAS に pg_restore が無いため。L5 もいっしょに）→ 5 `.env` → 6 `docker compose up -d` → 7 `printenv DATABASE_URL` で確かめる → 8 `docker compose stop postgres backup`・`rm -- move.dump` → 9 もどしも `up -d` | **7 章を手元でそのとおりにやりなおした**（`.env` のかわりにスクラッチの env ファイル、Supabase のかわりに 55433 の `cleancare-nas-pgtest` の DB `migrated` を `cleancare-edge` につないだもの。TLS は無い）。NAS の申込 5 件 → dump 0 → restore 0（5 件）→ **わざと `docker start` すると `DATABASE_URL` は古いまま**（`postgres://intake@postgres:5432/intake`）→ `compose up -d` 0 で新しい URL → `compose stop postgres backup` のあとで e2e.py 26/26（migrated が 13 件、NAS の DB は止まっている）→ 9 段のもどし `up -d` で NAS の DB にもどり、NAS 側は 5 件のまま |
+| **M2** トークンが起動のあとの章 | 2 章「Cloudflare Tunnel 토큰 만들기 (NAS에 올리기 전에)」（トークン・Public Hostname）→ 3 章 NAS に入れる（`.env` にトークンと `APP_BASE_URL`）→ 4 章 公開の確かめ。章番号をふりなおした | 文書だけ（順を目で確かめた。トークンが空だと一式が上がらないことは `nas-compose.test.ts` の既存テストのとおり） |
+| **M3** IPv6 でしめだしをぬけられる | `src/lib/client-ip.mjs` に `sourceKey`（IPv6 は先頭 64 ビットで `xxxx:xxxx:xxxx:xxxx::/64`、`::ffff:a.b.c.d` と IPv4 はアドレスのまま、`[…]`・`%zone` をとる、アドレスでない値はそのまま）と `clientKey`（= `sourceKey(pickClientIp(…))`）。`server.mjs` は `clientKey` で `x-intake-client` をきめる → ログインのしめだしと申込の上限の両方が /64 で数える | 先に赤: `client-ip.test.ts` 4 件・`auth.test.ts` 1 件（「같은 /64 에서 5번 틀리면 같은 /64 의 다른 주소도 잠김, 다른 /64 는 들어감」）が `not a function` で fail → 実装して 27/27。変異（IPv6 をまとめない）で 3 fail、もどした。実のルート `scripts/e2e_ipv6.py`（新規、HOPS=1 の app に XFF `6.6.6.6, 2001:db8:…` を毎回かえて）3/3。変異（`server.mjs` を `pickClientIp` にもどして image を作りなおす）で **1/3**（申込 6/6 通る・しめだし無し）、もどした |
+| **M4** Node 20 EOL | `Dockerfile` `ARG NODE_IMAGE=node:22.23.5-bookworm-slim`（`node:22-bookworm-slim` と同じ digest の、いまの 22 LTS の最新パッチ。amd64・arm64 あり）、fakeedge も同じ | 先に赤: `nas-compose.test.ts`「Node 판 (M4)」2 件（22 の版まで固定・fakeedge が同じ）が fail → 直して pass。app の `node -v` = v22.23.5（amd64）。arm64 は `buildx --platform linux/arm64` 0 → qemu で起動、`/admin/login` 200、`v22.23.5 arm64`。tsc・next build・vitest・e2e をやりなおした（下の表） |
+| **M5** Supabase の `sslmode=require` | README-ko 7 章 5 段に「`?sslmode=require` が要る。⚠ 未確認: いまの `pg` は require を証明書の検査として扱い、`self-signed certificate in certificate chain` で落ちるおそれ。移す前に作業者が本物で 1 回ためす。ためす前はこの章をしない」。`deploy/nas/.env.example` の `DATABASE_URL` の上にも同じこと | 文書だけ。**Supabase にはつないでいない（未確認のまま）**。手元の 7 章のためしは TLS なし |
+| **L1** 本物での HOPS の確かめ | README-ko 4 章 3〜7 段: LTE のスマホでわざと 5 回まちがえる → 6 回目の正しいパスワードで「잠시 로그인할 수 없습니다」→ すぐ家の Wi-Fi の PC で入れること。入れなければ HOPS がちがう、公開を止めて作業者へ。スマホのしめだしは 1 分でとける | 文書だけ（本物の cloudflared は手元で動かせない） |
+| **L2** compose のテストの穴 | `nas-compose.test.ts` に: 秘密の名前（`_` で区切った部分が PASSWORD・TOKEN・HASH・SECRET・KEY）に `${X:-値}` の既定が無い（ほかの変数へわたすのだけ可）・postgres/backup/app の秘密の値は渡した値そのまま／image のタグは数字の版で始まる（自分で組む app だけ `:local`）／本文に `ports`・`network_mode`・`privileged` が無い／全サービス `unless-stopped`・postgres は `pg_isready`・Dockerfile の HEALTHCHECK | 変異 11 個（コミットのあと、`sed` → `git diff` のパッチを `git apply -R`、毎回 `git diff` 空を確認）: postgres の既定パスワード 1 fail・トークンの既定 3・ハッシュの既定 2・`postgres:alpine` 1・`cloudflared:latest` 2・版なし 2・postgres に `127.0.0.1:5432` 2・app に `3330:3330` 3・backup に `network_mode: host` は compose config 自体がエラーでファイルごと fail・postgres `restart: "no"` 1・healthcheck `true` 1。すべてつかまった |
+
+## コマンドと終了コード（この回）
+
+| コマンド | 終了 | 結果 |
+|---|---|---|
+| `npx vitest run tests/client-ip.test.ts tests/auth.test.ts`（M3 の実装前） | 1 | 5 fail（赤） |
+| 同上（実装後） / 変異（まとめない） | 0 / 1 | 27/27 / 3 fail |
+| `npx vitest run tests/nas-compose.test.ts`（M4 前） | 1 | 1 fail（赤） |
+| 同上（L2 の追加後） / 変異 11 個 | 0 / すべて 1 | 18/18 |
+| `docker buildx build --platform linux/arm64 --output type=docker,dest=<スクラッチ>.tar .`（Node 22） | 0 | 起動して `/admin/login` 200、`v22.23.5 arm64` |
+| `compose --env-file <スクラッチ> -f docker-compose.yml -f compose.local-test.yml up -d --build app postgres backup fakeedge`（amd64） | 0 | app healthy、`node -v` v22.23.5 |
+| 7 章: `docker stop` / `pg_dump` / `docker run … pg_restore` / `compose up -d` / `compose stop postgres backup` / もどしの `up -d` | 0 / 0 / 0 / 0 / 0 / 0 | 上の M1 の行 |
+| （7 章の途中）`BASE=http://127.0.0.1:3330 python3 -I scripts/e2e.py` | 0 | 26/26（移したあとの DB で） |
+| `python3 -I scripts/e2e_ipv6.py`（HOPS=1、:3330） / 変異 `server.mjs` | 0 / 1 | 3/3 / 1/3 |
+| `TEST_DATABASE_URL=postgres://intake:***@127.0.0.1:55433/intake_test npx vitest run`（PG 17.11） | 0 | 10 ファイル 165 件。xact_commit 2418、`t_*` 0 |
+| `npx vitest run`（PGlite） | 0 | 10 ファイル 165 件 |
+| `npx tsc --noEmit` | 0 | |
+| `npx next build` | 0 | |
+| さいご: `compose … down -v` → `up -d --build app postgres backup fakeedge` | 0 | 4 つ起動、app healthy、image の `server.mjs` に `clientKey` |
+| `BASE=http://127.0.0.1:3330 python3 -I scripts/e2e.py` | 0 | 26/26 |
+| `BASE=http://127.0.0.1:3331 python3 -I scripts/e2e_spoof.py`（fakeedge 越し、HOPS=1） | 0 | 2/2 |
+| `BASE=http://127.0.0.1:3330 python3 -I scripts/e2e_ipv6.py` | 0 | 3/3 |
+| `docker exec cleancare-backup sh /backup.sh once` | 0 | dump ができた |
+
+片づけ（名前で）: `compose --profile tunnel down -v`（コンテナ・`cleancare-pgdata`・`cleancare-db`）、`docker rm -f -v cleancare-nas-pgtest`、`docker network rm cleancare-edge`（pgtest をつないでいたので最後に）、`docker rmi cleancare-intake-app:local`・`cleancare-intake-app:arm64-check`。スクラッチの env・パスワード・ハッシュ・dump・tar・バックアップは `rm --` で消した。`tsconfig.tsbuildinfo` は `git diff` のパッチを `git apply -R` でもどした。prune は使っていない（default builder のキャッシュはのこる）。pull したのは公式の `node:22.23.5-bookworm-slim` だけ（タグの確認に `docker buildx imagetools inspect` を使った）。
+
+## のこったこと
+- **M5 は未確認のまま**: 本物の Supabase で `sslmode=require` が通るかはためしていない。落ちるなら CA を渡す設定（`sslrootcert` か `NODE_EXTRA_CA_CERTS`）を足す必要がある。README には「ためす前はこの章をしない」と書いた。
+- **M1**: UGREEN の画面のどのボタンが作りなおしかは見られないので、README は SSH の `docker compose up -d` を確かな方法として書いた。
+- **M3**: /64 でまとめるので、同じ /64 を使う人たち（同じ家・同じ会社）は、ひとまとまりで 5 回・5 件の上限になる。IPv4 の NAT と同じ扱い。Cloudflare の Access か WAF のレート制限を `/admin/*` にかける（検収の①）のは、Cloudflare 側の設定なので今回は入れていない。
+- 今回直していない検収の指摘: L3（postgres の版の固定を minor まで・digest）、L4（`.dockerignore` の `**/secrets`・`**/backups`）、L6（外のバックアップの保持・塩なしハッシュ）。L5 は M1 のついでに 7 章 4 段だけ直した。
+- レビューの別のレーンは動かしていない（task が「サブエージェントなし」のため）。もう一度検収を通すこと。
+
+## 代表に決めてもらうこと（前のものに足して）
+1. `/admin/*` に Cloudflare Access（メールでのログイン）をかけるか（コードを変えずに、総当たりをさらに止められる）。
+2. Supabase に移す前に、作業者が本物の Supabase で 1 回ためすのを許すか（そのための Supabase のプロジェクトをだれが作るか）。
