@@ -71,6 +71,9 @@
 3. Supabase 프로젝트를 만들고, Connect에서 접속 주소(직접 연결, 포트 5432)를 확인합니다. NAS에 IPv6가 없으면 "Session pooler" 주소를 씁니다.
 4. 복원 (NAS에 pg_restore가 없으므로 컨테이너로): `docker run --rm -it -v "$PWD":/w postgres:17-alpine pg_restore --no-owner --no-acl -d "postgresql://postgres@db.<프로젝트>.supabase.co:5432/postgres?sslmode=require" /w/move.dump` (비밀번호는 물어볼 때 입력. Session pooler면 사용자 이름이 `postgres.<프로젝트>`)
 5. `.env`에 `DATABASE_URL=postgresql://postgres@db.<프로젝트>.supabase.co:5432/postgres?sslmode=require`와 `DATABASE_PASSWORD=`(Supabase DB 비밀번호)를 넣습니다.
+   - Supabase는 암호화 연결이 필요하므로 `?sslmode=require`를 꼭 붙입니다.
+   - ⚠ 확인하지 못함: 앱의 `pg`는 `sslmode=require`를 "인증서까지 검사"로 다룹니다. Supabase의 인증서를 믿지 못해 `self-signed certificate in certificate chain`으로 실패할 수 있습니다.
+   - 그래서 옮기기 전에 작업자가 실제 Supabase로 한 번 시험합니다 (필요하면 Supabase의 CA 인증서를 넣는 설정을 더함). 시험 전에는 이 장을 하지 않습니다.
 6. `docker compose up -d` (app이 새 `DATABASE_URL`로 새로 만들어집니다). 관리 화면에서 신청 목록이 그대로인지 봅니다.
 7. 확인: `docker exec cleancare-app printenv DATABASE_URL`이 Supabase 주소인지 봅니다.
 8. 잘 되면 `docker compose stop postgres backup` (백업은 Supabase 쪽에서). `move.dump`는 개인정보가 들어 있으니 `rm -- move.dump`.
