@@ -1,0 +1,68 @@
+# NAS(UGREEN)에서 돌리기
+
+앱과 DB를 대표님 NAS의 Docker에서 돌립니다. 밖에서는 Cloudflare Tunnel로만 들어옵니다. NAS의 포트는 열지 않습니다.
+
+컨테이너: `cleancare-app` · `cleancare-postgres` · `cleancare-backup` · `cleancare-cloudflared`
+네트워크: `cleancare-db`(밖으로 못 나감) · `cleancare-edge` / 볼륨: `cleancare-pgdata`
+
+## 1. 이미지 만들기 (작업 PC)
+
+1. NAS의 CPU를 확인합니다: Intel/AMD면 `linux/amd64`, ARM이면 `linux/arm64`.
+2. 저장소 폴더에서: `docker buildx build --platform linux/amd64 -t cleancare-intake-app:local --output type=docker,dest=cleancare-app.tar .` (ARM이면 `linux/arm64`)
+3. `cleancare-app.tar`를 NAS의 공유 폴더로 복사합니다.
+4. NAS에서 직접 만들어도 됩니다 (`docker compose build`). 다만 메모리가 적으면 오래 걸립니다.
+
+## 2. NAS에 올리기 (UGREEN Container Manager)
+
+1. 저장소 폴더 전체를 NAS 공유 폴더(예: `docker/cleancare`)에 복사합니다. (`.env`·키 파일은 빼고)
+2. Container Manager → 이미지 → 가져오기 → `cleancare-app.tar`.
+3. `deploy/nas/.env.example`을 같은 폴더의 `.env`로 복사합니다.
+4. `.env`에 값을 채웁니다: `POSTGRES_PASSWORD`(긴 무작위), `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`(`pnpm run hash-password`), `CLOUDFLARE_TUNNEL_TOKEN`(3장), `BACKUP_DIR`(NAS 공유 폴더 경로).
+5. `BACKUP_UID`·`BACKUP_GID`는 SSH에서 `id -u`·`id -g`로 확인한 값.
+6. Container Manager → 프로젝트 → 만들기 → 경로를 `deploy/nas`로, `docker-compose.yml`을 고릅니다.
+7. 시작을 누릅니다. 네 컨테이너가 모두 "실행 중"이면 됩니다 (`cleancare-app`은 "healthy").
+8. 포트 설정은 하지 않습니다. 공유기의 포트 포워딩도 하지 않습니다.
+
+## 3. Cloudflare Tunnel 만들기
+
+1. Cloudflare에 도메인을 등록해 둡니다.
+2. Cloudflare 대시보드 → Zero Trust → Networks → Tunnels → Create a tunnel → `Cloudflared`.
+3. 이름: `cleancare-intake`. 설치 방법에서 Docker를 고르고, 나온 명령의 `--token` 뒤 값만 복사합니다.
+4. 그 값을 `.env`의 `CLOUDFLARE_TUNNEL_TOKEN`에 넣고 프로젝트를 다시 시작합니다.
+5. Public Hostname 추가: 주소는 예 `apply.<도메인>`, Service는 `HTTP` · `cleancare-app:3330`.
+6. 터널 상태가 "Healthy"가 되면 `https://apply.<도메인>`으로 열어 봅니다.
+7. `.env`의 `APP_BASE_URL`을 `https://apply.<도메인>`으로 바꾸고 다시 시작합니다.
+8. 토큰이 새면: 대시보드에서 터널의 토큰을 새로 만들고 `.env`를 바꿉니다.
+
+## 4. 보관 기간
+
+1. 배송 완료된 신청: 배송일부터 5년(1825일) 뒤에 자동으로 지웁니다.
+2. 거절·취소된 신청: 그날부터 5년(1825일) 뒤에 자동으로 지웁니다.
+3. 바꾸려면 `.env`의 `RETENTION_DAYS_DONE` / `RETENTION_DAYS_CLOSED`에 일수를 적고 다시 시작합니다.
+4. 기간을 바꾸면 동의 문구의 판이 바뀝니다 (그 뒤 신청부터 새 문구).
+
+## 5. 백업과 되돌리기
+
+1. 매일 03:30(일본 시간) 뒤에 `BACKUP_DIR`에 `intake-날짜-시각.dump`가 생깁니다. 14일치를 남깁니다.
+2. 이 폴더를 NAS 밖(다른 디스크·클라우드)으로도 복사해 둡니다.
+3. 지금 바로 한 번: `docker exec cleancare-backup sh /backup.sh once`
+4. 되돌리기 ① 앱과 백업을 멈춥니다: `docker stop cleancare-app cleancare-backup`
+5. 되돌리기 ② 복원: `docker exec -i cleancare-postgres pg_restore -U intake -d intake --clean --if-exists --no-owner < <백업 폴더>/intake-YYYYMMDD-HHMMSS.dump`
+6. 되돌리기 ③ 다시 시작: `docker start cleancare-app cleancare-backup`
+7. 되돌린 뒤 관리 화면에서 신청 목록을 확인합니다.
+
+## 6. Supabase로 옮길 때
+
+1. 앱을 멈춥니다: `docker stop cleancare-app cleancare-backup`
+2. 덤프: `docker exec cleancare-postgres pg_dump -U intake -d intake -Fc --no-owner --no-acl > move.dump`
+3. Supabase 프로젝트를 만들고, Connect에서 접속 주소(직접 연결, 포트 5432)를 확인합니다. NAS에 IPv6가 없으면 "Session pooler" 주소를 씁니다.
+4. 복원: `pg_restore --no-owner --no-acl -d "postgresql://postgres@db.<프로젝트>.supabase.co:5432/postgres" move.dump` (비밀번호는 물어볼 때 입력)
+5. `.env`에 `DATABASE_URL=postgresql://postgres@db.<프로젝트>.supabase.co:5432/postgres?sslmode=require`와 `DATABASE_PASSWORD=`(Supabase DB 비밀번호)를 넣습니다.
+6. `docker start cleancare-app`. 관리 화면에서 신청 목록이 그대로인지 봅니다.
+7. 잘 되면 `cleancare-postgres`·`cleancare-backup`은 멈춥니다 (백업은 Supabase 쪽에서).
+8. 문제가 있으면 `.env`의 `DATABASE_URL`·`DATABASE_PASSWORD`를 비우고 다시 시작하면 NAS의 DB로 돌아갑니다.
+
+## 7. 지우기 (필요할 때만)
+
+1. 프로젝트 멈춤: Container Manager → 프로젝트 → 중지.
+2. 데이터까지 지우려면 볼륨 `cleancare-pgdata`만 이름으로 지웁니다. (다른 볼륨은 건드리지 않습니다)
