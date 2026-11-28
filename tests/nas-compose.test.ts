@@ -1,0 +1,154 @@
+import { afterAll, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+/**
+ * NAS(UGREEN) 용 compose (deploy/nas) 의 약속을 `docker compose config` 로 풀어서 확인한다.
+ * - 이름·네트워크·볼륨은 cleancare- 로 시작 (NAS 의 다른 컨테이너와 부딪치지 않게)
+ * - 호스트로 여는 포트는 없음 (공개는 Cloudflare Tunnel). 시험용 덧씌우기도 127.0.0.1 만
+ * - 보관 기간 기본 5년 (1825일), TRUSTED_PROXY_HOPS=1 (cloudflared 1단), 포트 3330
+ * 이 테스트는 docker CLI 가 필요하다 (.env 는 읽지 않는다: 빈 --env-file 을 준다).
+ */
+const root = path.resolve(import.meta.dirname, "..");
+const nasDir = path.join(root, "deploy", "nas");
+const composeFile = path.join(nasDir, "docker-compose.yml");
+const localTestFile = path.join(nasDir, "compose.local-test.yml");
+const tmp = mkdtempSync(path.join(tmpdir(), "cleancare-nas-compose-"));
+const emptyEnv = path.join(tmp, "empty.env");
+writeFileSync(emptyEnv, "");
+afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+
+const REQUIRED = {
+  POSTGRES_PASSWORD: "dummy-pg",
+  ADMIN_USERNAME: "dummy-owner",
+  ADMIN_PASSWORD_HASH: "dummy-hash",
+  CLOUDFLARE_TUNNEL_TOKEN: "dummy-token",
+};
+
+type Svc = {
+  container_name?: string;
+  image?: string;
+  environment?: Record<string, string>;
+  ports?: { host_ip?: string; published?: string; target: number }[];
+  networks?: Record<string, unknown>;
+  command?: string[];
+  profiles?: string[];
+};
+type Config = {
+  name: string;
+  services: Record<string, Svc>;
+  networks?: Record<string, { name: string; internal?: boolean }>;
+  volumes?: Record<string, { name: string }>;
+};
+
+function config(extraEnv: Record<string, string> = {}, files = [composeFile]): Config {
+  const args = ["compose", "--env-file", emptyEnv, ...files.flatMap((f) => ["-f", f]), "config", "--format", "json"];
+  const out = execFileSync("docker", args, {
+    cwd: tmp,
+    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? tmp, ...REQUIRED, ...extraEnv },
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return JSON.parse(out) as Config;
+}
+
+describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
+  const c = config();
+
+  it("app · postgres · backup · cloudflared 가 있고, Caddy 는 없다", () => {
+    expect(Object.keys(c.services).sort()).toEqual(["app", "backup", "cloudflared", "postgres"]);
+  });
+
+  it("프로젝트·컨테이너·네트워크·볼륨 이름이 모두 cleancare- 로 시작", () => {
+    expect(c.name).toMatch(/^cleancare-/);
+    for (const [k, s] of Object.entries(c.services)) expect(s.container_name, k).toMatch(/^cleancare-/);
+    expect(Object.keys(c.networks ?? {}).length).toBeGreaterThan(0);
+    for (const n of Object.values(c.networks ?? {})) expect(n.name).toMatch(/^cleancare-/);
+    expect(Object.keys(c.volumes ?? {}).length).toBeGreaterThan(0);
+    for (const v of Object.values(c.volumes ?? {})) expect(v.name).toMatch(/^cleancare-/);
+  });
+
+  it("호스트로 여는 포트가 하나도 없다 (공개는 Cloudflare Tunnel 만)", () => {
+    for (const [k, s] of Object.entries(c.services)) expect(s.ports ?? [], k).toEqual([]);
+  });
+
+  it("DB 네트워크는 internal (밖으로 나가지 못함), cloudflared 는 DB 네트워크에 없다", () => {
+    const nets = c.networks ?? {};
+    const pgNets = Object.keys(c.services.postgres.networks ?? {});
+    expect(pgNets.length).toBe(1);
+    expect(nets[pgNets[0]].internal).toBe(true);
+    expect(Object.keys(c.services.cloudflared.networks ?? {})).not.toContain(pgNets[0]);
+    expect(Object.keys(c.services.backup.networks ?? {})).toEqual(pgNets);
+  });
+
+  it("app: 포트 3330, TRUSTED_PROXY_HOPS=1 (cloudflared 1단), 보관 기간 기본 5년 = 1825일", () => {
+    const e = c.services.app.environment ?? {};
+    expect(e.PORT).toBe("3330");
+    expect(e.TRUSTED_PROXY_HOPS).toBe("1");
+    expect(e.RETENTION_DAYS_DONE).toBe("1825");
+    expect(e.RETENTION_DAYS_CLOSED).toBe("1825");
+  });
+
+  it("보관 기간은 환경 변수로 바꿀 수 있다", () => {
+    const e = config({ RETENTION_DAYS_DONE: "730", RETENTION_DAYS_CLOSED: "90" }).services.app.environment ?? {};
+    expect(e.RETENTION_DAYS_DONE).toBe("730");
+    expect(e.RETENTION_DAYS_CLOSED).toBe("90");
+  });
+
+  it("DB 는 기본이 NAS 의 postgres, DATABASE_URL·DATABASE_PASSWORD 로 바꿔 끼울 수 있다 (Supabase 로 옮길 때)", () => {
+    const e = c.services.app.environment ?? {};
+    expect(e.DATABASE_URL).toBe("postgres://intake@postgres:5432/intake");
+    expect(e.PGPASSWORD).toBe(REQUIRED.POSTGRES_PASSWORD);
+    const s = config({ DATABASE_URL: "postgresql://u@db.example.invalid:5432/postgres", DATABASE_PASSWORD: "other" }).services.app.environment ?? {};
+    expect(s.DATABASE_URL).toBe("postgresql://u@db.example.invalid:5432/postgres");
+    expect(s.PGPASSWORD).toBe("other");
+  });
+
+  it("cloudflared: 토큰은 환경 변수 이름으로만 (파일에 값이 없다), 앱 쪽 네트워크에 있다", () => {
+    const cf = c.services.cloudflared;
+    expect(cf.image).toMatch(/^cloudflare\/cloudflared:\d{4}\.\d+\.\d+$/);
+    expect(cf.command).toEqual(["tunnel", "--no-autoupdate", "run"]);
+    expect(cf.environment?.TUNNEL_TOKEN).toBe(REQUIRED.CLOUDFLARE_TUNNEL_TOKEN);
+    const text = readFileSync(composeFile, "utf8");
+    expect(text).toContain("${CLOUDFLARE_TUNNEL_TOKEN:?");
+    const appNets = Object.keys(c.services.app.networks ?? {});
+    expect(Object.keys(cf.networks ?? {}).some((n) => appNets.includes(n))).toBe(true);
+  });
+
+  it("토큰·비밀번호가 없으면 compose 가 멈춘다 (빈 값으로 뜨지 않게)", () => {
+    for (const k of Object.keys(REQUIRED)) {
+      expect(() => config({ [k]: "" }), k).toThrow();
+    }
+  });
+
+  it("이미지는 판을 고정 (latest·판 없음 금지)", () => {
+    for (const [k, s] of Object.entries(c.services)) {
+      expect(s.image, k).toMatch(/:[\w.-]+$/);
+      expect(s.image, k).not.toMatch(/:latest$/);
+    }
+  });
+
+  it(".env.example 에 compose 가 읽는 이름이 모두 있고, 값은 비어 있다", () => {
+    const names = new Set([...readFileSync(composeFile, "utf8").matchAll(/\$\{([A-Z_][A-Z0-9_]*)/g)].map((m) => m[1]));
+    const lines = readFileSync(path.join(nasDir, ".env.example"), "utf8").split("\n");
+    const entries = lines.filter((l) => /^[A-Z_][A-Z0-9_]*=/.test(l));
+    for (const l of entries) expect(l, "값을 적지 않는다").toMatch(/^[A-Z_][A-Z0-9_]*=$/);
+    const listed = new Set(entries.map((l) => l.slice(0, -1)));
+    for (const n of names) expect(listed.has(n), n).toBe(true);
+  });
+});
+
+describe("시험용 덧씌우기 (compose.local-test.yml)", () => {
+  const t = config({}, [composeFile, localTestFile]);
+  it("여는 포트는 127.0.0.1 만", () => {
+    const ports = Object.values(t.services).flatMap((s) => s.ports ?? []);
+    expect(ports.length).toBeGreaterThan(0);
+    for (const p of ports) expect(p.host_ip).toBe("127.0.0.1");
+  });
+  it("cloudflared 는 시험에서 띄우지 않는다 (토큰 없음), 대신 가짜 edge 가 있다", () => {
+    expect(t.services.cloudflared.profiles).toEqual(["tunnel"]);
+    expect(t.services.fakeedge.container_name).toMatch(/^cleancare-/);
+  });
+});
