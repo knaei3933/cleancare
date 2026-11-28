@@ -123,11 +123,38 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     }
   });
 
-  it("이미지는 판을 고정 (latest·판 없음 금지)", () => {
+  it("이미지는 판을 고정 (latest·판 없음 금지): 태그가 숫자 판으로 시작 (직접 빌드하는 app 만 :local)", () => {
     for (const [k, s] of Object.entries(c.services)) {
-      expect(s.image, k).toMatch(/:[\w.-]+$/);
-      expect(s.image, k).not.toMatch(/:latest$/);
+      if (k === "app") {
+        expect(s.image).toBe("cleancare-intake-app:local");
+        continue;
+      }
+      expect(s.image, k).toMatch(/^[\w./-]+:\d+(\.\d+)*(-[\w.-]+)?$/);
     }
+  });
+
+  it("비밀 값에 기본값이 없다 (REVIEW-nas L2): PASSWORD·TOKEN·HASH·SECRET 의 ${X:-값} 금지 (다른 변수로 넘기는 것만)", () => {
+    const text = readFileSync(composeFile, "utf8");
+    const secretName = (n: string) => n.split("_").some((p) => ["PASSWORD", "TOKEN", "HASH", "SECRET", "KEY"].includes(p));
+    const bad = [...text.matchAll(/\$\{([A-Z0-9_]+):?-([^}$]+)\}/g)].filter((m) => secretName(m[1])).map((m) => m[0]);
+    expect(bad).toEqual([]);
+    // 풀어 놓은 값도 넘긴 값 그대로 (어디서도 다른 값이 끼어들지 않음)
+    expect(c.services.postgres.environment?.POSTGRES_PASSWORD).toBe(REQUIRED.POSTGRES_PASSWORD);
+    expect(c.services.backup.environment?.PGPASSWORD).toBe(REQUIRED.POSTGRES_PASSWORD);
+    expect(c.services.app.environment?.ADMIN_PASSWORD_HASH).toBe(REQUIRED.ADMIN_PASSWORD_HASH);
+  });
+
+  it("호스트 네트워크·포트 공개를 쓰지 않는다 (본문에 ports·network_mode·privileged 없음)", () => {
+    const text = readFileSync(composeFile, "utf8");
+    expect(text).not.toMatch(/^\s*(ports|network_mode|privileged)\s*:/m);
+    for (const [k, s] of Object.entries(c.services)) expect((s as { network_mode?: string }).network_mode, k).toBeUndefined();
+  });
+
+  it("모두 unless-stopped 로 다시 뜨고, postgres·app 은 healthcheck 가 있다", () => {
+    for (const [k, s] of Object.entries(c.services)) expect((s as { restart?: string }).restart, k).toBe("unless-stopped");
+    const hc = (c.services.postgres as { healthcheck?: { test?: string[] } }).healthcheck?.test ?? [];
+    expect(hc.join(" ")).toContain("pg_isready");
+    expect(readFileSync(path.join(root, "Dockerfile"), "utf8")).toMatch(/^HEALTHCHECK .*\n\s+CMD .*\/admin\/login/m);
   });
 
   it(".env.example 에 compose 가 읽는 이름이 모두 있고, 값은 비어 있다", () => {
