@@ -140,6 +140,18 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
   });
 });
 
+describe("Node 판 (REVIEW-nas M4): 지원 중인 LTS(22) 의 공식 이미지, 판까지 고정", () => {
+  const NODE = /^node:22\.\d+\.\d+-bookworm-slim$/;
+  it("Dockerfile 의 NODE_IMAGE", () => {
+    const m = readFileSync(path.join(root, "Dockerfile"), "utf8").match(/^ARG NODE_IMAGE=(\S+)$/m);
+    expect(m?.[1]).toMatch(NODE);
+  });
+  it("시험용 fakeedge 도 같은 이미지", () => {
+    const m = readFileSync(path.join(root, "Dockerfile"), "utf8").match(/^ARG NODE_IMAGE=(\S+)$/m);
+    expect(config({}, [composeFile, localTestFile]).services.fakeedge.image).toBe(m?.[1]);
+  });
+});
+
 describe("시험용 덧씌우기 (compose.local-test.yml)", () => {
   const t = config({}, [composeFile, localTestFile]);
   it("여는 포트는 127.0.0.1 만", () => {

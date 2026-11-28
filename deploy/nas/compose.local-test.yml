@@ -9,7 +9,7 @@ services:
   cloudflared:
     profiles: ["tunnel"]
   fakeedge:
-    image: node:20.19-bookworm-slim
+    image: node:22.23.5-bookworm-slim
     container_name: cleancare-fakeedge
     depends_on:
       - app

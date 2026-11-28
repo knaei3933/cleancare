@@ -1,6 +1,7 @@
 # move-in-intake: Next.js + 커스텀 서버(server.mjs). 이미지 안에 비밀 값은 넣지 않는다 (모두 실행할 때 환경 변수로).
 # 빌드: docker compose build   (VPS 의 1GB 메모리로는 next build 가 모자랄 수 있으니 작업자 PC 에서 만든다)
-ARG NODE_IMAGE=node:20.19-bookworm-slim
+# Node 22 LTS (20 은 2026-04-30 에 지원 끝). 판까지 고정, 올릴 때는 이 줄과 deploy/nas/compose.local-test.yml 을 함께.
+ARG NODE_IMAGE=node:22.23.5-bookworm-slim
 
 FROM ${NODE_IMAGE} AS deps
 WORKDIR /app
