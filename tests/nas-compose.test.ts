@@ -47,7 +47,7 @@ function config(extraEnv: Record<string, string> = {}, files = [composeFile]): C
   const args = ["compose", "--env-file", emptyEnv, ...files.flatMap((f) => ["-f", f]), "config", "--format", "json"];
   const out = execFileSync("docker", args, {
     cwd: tmp,
-    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? tmp, ...REQUIRED, ...extraEnv },
+    env: { NODE_ENV: "test", PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? tmp, ...REQUIRED, ...extraEnv },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
