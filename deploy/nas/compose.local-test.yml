@@ -1,0 +1,25 @@
+# 시험 전용 덧씌우기 (작업 PC 에서만. NAS 에서는 쓰지 않는다):
+#   docker compose -f docker-compose.yml -f compose.local-test.yml up -d --build app postgres backup fakeedge
+# - cloudflared 는 토큰이 없으므로 띄우지 않는다 (profile "tunnel").
+# - app 을 127.0.0.1:3330 에 직접 (e2e.py 용), fakeedge(Cloudflare 흉내) 를 127.0.0.1:3331 에.
+services:
+  app:
+    ports:
+      - "127.0.0.1:3330:3330"
+  cloudflared:
+    profiles: ["tunnel"]
+  fakeedge:
+    image: node:20.19-bookworm-slim
+    container_name: cleancare-fakeedge
+    depends_on:
+      - app
+    command: ["node", "/fake-edge.mjs"]
+    environment:
+      UPSTREAM: http://app:3330
+      PORT: "3331"
+    volumes:
+      - ./fake-edge.mjs:/fake-edge.mjs:ro
+    networks:
+      - edge
+    ports:
+      - "127.0.0.1:3331:3331"

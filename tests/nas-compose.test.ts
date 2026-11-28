@@ -148,7 +148,9 @@ describe("시험용 덧씌우기 (compose.local-test.yml)", () => {
     for (const p of ports) expect(p.host_ip).toBe("127.0.0.1");
   });
   it("cloudflared 는 시험에서 띄우지 않는다 (토큰 없음), 대신 가짜 edge 가 있다", () => {
-    expect(t.services.cloudflared.profiles).toEqual(["tunnel"]);
+    // profile "tunnel" 이라 기본 config/up 에서 빠진다
+    expect(t.services.cloudflared).toBeUndefined();
+    expect(Object.keys(config({}, [composeFile]).services)).toContain("cloudflared");
     expect(t.services.fakeedge.container_name).toMatch(/^cleancare-/);
   });
 });

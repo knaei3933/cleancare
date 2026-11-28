@@ -1,0 +1,121 @@
+# NAS(UGREEN Container Manager) 용 한 벌: app · postgres · backup · cloudflared(Cloudflare Tunnel)
+# - 공개는 Cloudflare Tunnel 만. NAS 의 포트는 하나도 밖으로 열지 않는다 (ports 없음).
+# - NAS 의 다른 컨테이너와 부딪치지 않게 이름·네트워크·볼륨은 모두 cleancare- 로 시작.
+# - 값은 같은 폴더의 .env 에 (이름은 .env.example). .env 는 git 에 올리지 않는다.
+#   docker compose up -d --build        (README-ko.md)
+name: cleancare-intake
+
+services:
+  app:
+    build:
+      context: ../..
+    image: cleancare-intake-app:local
+    container_name: cleancare-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # 기본은 이 NAS 의 postgres. Supabase 로 옮길 때는 DATABASE_URL·DATABASE_PASSWORD 만 바꾼다 (README-ko.md).
+      # 비밀번호는 URL 에 넣지 않는다 (앱이 PGPASSWORD 를 읽어 넣는다).
+      DATABASE_URL: ${DATABASE_URL:-postgres://intake@postgres:5432/intake}
+      PGPASSWORD: ${DATABASE_PASSWORD:-${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 를 .env 에}}
+      # 앞에 믿는 프록시는 cloudflared 1단 (손님 → Cloudflare → cloudflared → app).
+      # Cloudflare 가 X-Forwarded-For 끝에 손님 주소를 붙이고, app 의 소켓은 cloudflared.
+      TRUSTED_PROXY_HOPS: "1"
+      HOST: 0.0.0.0
+      PORT: "3330"
+      ADMIN_USERNAME: ${ADMIN_USERNAME:?ADMIN_USERNAME 을 .env 에}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:?ADMIN_PASSWORD_HASH 를 .env 에}
+      APP_BASE_URL: ${APP_BASE_URL:-}
+      CALENDAR_PROVIDER: ${CALENDAR_PROVIDER:-fake}
+      GOOGLE_CALENDAR_ID: ${GOOGLE_CALENDAR_ID:-}
+      GOOGLE_SERVICE_ACCOUNT_KEY_FILE: ${GOOGLE_SERVICE_ACCOUNT_KEY_FILE:-}
+      CALENDAR_DEBUG_LOG: ${CALENDAR_DEBUG_LOG:-}
+      BUSINESS_NAME: ${BUSINESS_NAME:-}
+      PRIVACY_CONTACT: ${PRIVACY_CONTACT:-}
+      # 보관 기간 (일). 배송 완료 = 배송일부터, 거절·취소 = 그날부터. 기본 5년 = 1825일. .env 에서 바꿀 수 있다.
+      RETENTION_DAYS_DONE: ${RETENTION_DAYS_DONE:-1825}
+      RETENTION_DAYS_CLOSED: ${RETENTION_DAYS_CLOSED:-1825}
+    volumes:
+      # Google 서비스 계정 키(JSON)를 둘 NAS 의 폴더 (권한 600). 키 경로는 /run/intake-secrets/<파일 이름>
+      - ${SECRETS_DIR:-./secrets}:/run/intake-secrets:ro
+    networks:
+      - db
+      - edge
+    mem_limit: 512m
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: cleancare-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: intake
+      POSTGRES_DB: intake
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 를 .env 에}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U intake -d intake"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 256m
+
+  backup:
+    image: postgres:17-alpine
+    container_name: cleancare-backup
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # 앱이 마이그레이션을 끝낸 뒤에 첫 백업을 뜬다 (빈 dump 가 되지 않게)
+      app:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/backup.sh", "loop"]
+    environment:
+      PGHOST: postgres
+      PGUSER: intake
+      PGDATABASE: intake
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 를 .env 에}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      BACKUP_AT: ${BACKUP_AT:-03:30}
+      # 백업 파일의 주인 (NAS 의 사용자. SSH 에서 `id -u` / `id -g`)
+      BACKUP_UID: ${BACKUP_UID:-1000}
+      BACKUP_GID: ${BACKUP_GID:-1000}
+      TZ: Asia/Tokyo
+    volumes:
+      - ../../ops/backup.sh:/backup.sh:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    networks:
+      - db
+    mem_limit: 128m
+
+  cloudflared:
+    image: cloudflare/cloudflared:2025.11.1
+    container_name: cleancare-cloudflared
+    restart: unless-stopped
+    depends_on:
+      - app
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      # Cloudflare Zero Trust 에서 만든 터널의 토큰 (값은 .env 에만)
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?CLOUDFLARE_TUNNEL_TOKEN 을 .env 에}
+    networks:
+      - edge
+    mem_limit: 128m
+
+networks:
+  # postgres·backup 은 밖으로 나가지 못하는 네트워크에만
+  db:
+    name: cleancare-db
+    internal: true
+  # app ↔ cloudflared (app 은 Google 캘린더로 나가야 하므로 internal 아님)
+  edge:
+    name: cleancare-edge
+
+volumes:
+  pgdata:
+    name: cleancare-pgdata
