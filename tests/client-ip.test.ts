@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseHops, pickClientIp } from "../src/lib/client-ip.mjs";
+import { clientKey, parseHops, pickClientIp, sourceKey } from "../src/lib/client-ip.mjs";
 
 describe("보낸 곳 판별 (L-r2-1): 믿는 프록시 단수", () => {
   it("단수 0 (기본): X-Forwarded-For 는 무시하고 소켓 주소", () => {
@@ -48,5 +48,33 @@ describe("보낸 곳 판별 (L-r2-1): 믿는 프록시 단수", () => {
     expect(() => parseHops("-1")).toThrow();
     expect(() => parseHops("abc")).toThrow();
     expect(() => parseHops("9")).toThrow();
+  });
+});
+
+describe("세는 단위 (REVIEW-nas M3): IPv6 는 /64 로 묶는다", () => {
+  it("IPv6 는 앞 64비트(/64) 하나로 센다: 같은 /64 의 다른 주소는 같은 값", () => {
+    expect(sourceKey("2001:db8:1:2::1")).toBe("2001:db8:1:2::/64");
+    expect(sourceKey("2001:db8:1:2:ffff:ffff:ffff:ffff")).toBe("2001:db8:1:2::/64");
+    expect(sourceKey("2001:0DB8:0001:0002:0:0:0:5")).toBe("2001:db8:1:2::/64");
+    expect(sourceKey("2001:db8:1:3::1")).toBe("2001:db8:1:3::/64");
+    expect(sourceKey("2001:db8::1")).toBe("2001:db8:0:0::/64");
+    expect(sourceKey("::1")).toBe("0:0:0:0::/64");
+    expect(sourceKey("fe80::1%eth0")).toBe("fe80:0:0:0::/64");
+    expect(sourceKey("[2001:db8:1:2::9]")).toBe("2001:db8:1:2::/64");
+  });
+  it("IPv4·IPv4 매핑 IPv6 는 주소 그대로 (IPv4 1개 = 1곳)", () => {
+    expect(sourceKey("198.51.100.20")).toBe("198.51.100.20");
+    expect(sourceKey("::ffff:198.51.100.20")).toBe("198.51.100.20");
+    expect(sourceKey("::ffff:c633:6414")).toBe("198.51.100.20");
+  });
+  it("주소가 아닌 값은 그대로 (길이 100 이하)", () => {
+    expect(sourceKey("unknown")).toBe("unknown");
+    expect(sourceKey("not:an:ip:zz::1")).toBe("not:an:ip:zz::1");
+    expect(sourceKey("x".repeat(500)).length).toBeLessThanOrEqual(100);
+  });
+  it("clientKey = 단수로 고른 손님 주소를 세는 단위로 (server.mjs 가 쓰는 것)", () => {
+    expect(clientKey("6.6.6.6, 2001:db8:1:2::77", "172.30.0.5", 1)).toBe("2001:db8:1:2::/64");
+    expect(clientKey("2001:db8:9:9::1, 198.51.100.20", "172.30.0.5", 1)).toBe("198.51.100.20");
+    expect(clientKey(undefined, "::ffff:10.0.0.1", 0)).toBe("10.0.0.1");
   });
 });

@@ -4,7 +4,7 @@
 // 사용: npm run build && npm start   (HOST·PORT 로 바꿀 수 있음, 기본 127.0.0.1:3471)
 import http from "node:http";
 import next from "next";
-import { parseHops, pickClientIp } from "./src/lib/client-ip.mjs";
+import { clientKey, parseHops } from "./src/lib/client-ip.mjs";
 
 const dev = process.argv.includes("--dev");
 const hostname = process.env.HOST ?? "127.0.0.1";
@@ -22,7 +22,8 @@ await app.prepare();
 http
   .createServer((req, res) => {
     delete req.headers[HEADER];
-    req.headers[HEADER] = pickClientIp(req.headers["x-forwarded-for"], req.socket.remoteAddress, hops);
+    // IPv6 는 /64 로 묶은 값 (REVIEW-nas M3)
+    req.headers[HEADER] = clientKey(req.headers["x-forwarded-for"], req.socket.remoteAddress, hops);
     handle(req, res);
   })
   .listen(port, hostname, () => {

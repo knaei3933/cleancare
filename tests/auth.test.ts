@@ -3,6 +3,7 @@ import type { Db } from "../src/lib/db";
 import { createTestDb } from "./db-helper";
 import { AdminAuth, AuthError } from "../src/lib/auth";
 import { hashPassword, verifyPassword } from "../src/lib/password.mjs";
+import { clientKey } from "../src/lib/client-ip.mjs";
 
 const USER = "owner";
 const PASS = "test-only-password-1234";
@@ -157,5 +158,17 @@ describe("login_attempts 정리 (L-r2-3)", () => {
     advance(DAY + 60_000);
     await auth.login(USER, PASS, OWNER_IP);
     expect(await db.query("select 1 from login_attempts")).toHaveLength(0);
+  });
+});
+
+describe("IPv6 로 주소를 바꿔 가며 잠금을 피할 수 없다 (REVIEW-nas M3)", () => {
+  it("같은 /64 안에서 매번 다른 주소로 5번 틀리면, 같은 /64 의 다른 주소도 잠긴다. 다른 /64 의 대표는 들어간다", async () => {
+    const { auth } = await makeAuth();
+    const via = (ip: string) => clientKey(`6.6.6.6, ${ip}`, "172.30.0.5", 1);
+    for (let i = 1; i <= 5; i++) expect((await auth.login(USER, "nope", via(`2001:db8:66:1::${i.toString(16)}`))).ok).toBe(false);
+    const r = await auth.login(USER, PASS, via("2001:db8:66:1:abcd::99"));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toBe("LOCKED");
+    expect((await auth.login(USER, PASS, via("2001:db8:77:1::1"))).ok).toBe(true);
   });
 });
