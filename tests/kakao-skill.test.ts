@@ -5,6 +5,7 @@ import {
   isAllowedCallbackUrl,
   kakaoConfigFromEnv,
   postToCallback,
+  readBodyLimited,
   secretMatches,
   type KakaoDeps,
 } from "../src/lib/ai/kakao";
@@ -37,7 +38,8 @@ async function deps(reply: () => FakeReply, over: Partial<KakaoDeps> = {}) {
   closers.push(fake.close);
   const posted: { url: string; payload: any }[] = [];
   const d: KakaoDeps = {
-    config: { enabled: true, secret: SECRET, callbackHosts: ["bot-api.kakao.com"] },
+    // 이 파일은 llm 모드(AI 가 쓴 답)를 본다. faq-only(기본)는 kakao-faq-only.test.ts
+    config: { enabled: true, secret: SECRET, callbackHosts: ["bot-api.kakao.com"], replyMode: "llm" },
     reply: { llm: { baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 3000 }, faq: () => FAQ },
     limiter: new RateLimiter(10, 60_000),
     deadlineMs: 300,
@@ -252,5 +254,30 @@ describe("postToCallback (기본 콜백 보내기)", () => {
     expect(JSON.parse(String(init.body))).toEqual(simple("x"));
     const r302 = vi.fn(async () => new Response(null, { status: 302, headers: { location: "http://10.10.10.3/" } }));
     await expect(postToCallback(CB, simple("x"), ["bot-api.kakao.com"], r302 as unknown as typeof fetch)).rejects.toThrow();
+  });
+});
+
+describe("L6: 몸을 다 보내지 않고 멈추면 (비밀을 아는 상대라도) 시간 제한", () => {
+  it("첫 조각 뒤로 멈춘 몸 → TIMEOUT 으로 끝나고 읽기를 멈춘다", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('{"userRequest":'));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const t0 = Date.now();
+    expect(await readBodyLimited(body, 64 * 1024, 150)).toEqual({ ok: false, status: 408 });
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(cancelled).toBe(true);
+  });
+  it("넘치면 413, 제때 끝나면 글", async () => {
+    const big = new ReadableStream<Uint8Array>({ pull: (c) => c.enqueue(new Uint8Array(32 * 1024)) });
+    expect(await readBodyLimited(big, 64 * 1024, 1000)).toEqual({ ok: false, status: 413 });
+    const small = new Response("안녕").body;
+    expect(await readBodyLimited(small, 64 * 1024, 1000)).toEqual({ ok: true, text: "안녕" });
+    expect(await readBodyLimited(null, 64 * 1024, 1000)).toEqual({ ok: true, text: "" });
   });
 });

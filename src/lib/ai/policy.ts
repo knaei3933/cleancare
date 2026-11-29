@@ -1,4 +1,4 @@
-import { allowedAmounts, faqForPrompt, findLinks, findNumbers, hasHangulAmount } from "./knowledge";
+import { allowedAmounts, faqForPrompt, findDomains, findLinks, hasHangulNumber, hasKanjiNumber, numberTokens, withoutLinks } from "./knowledge";
 import { compactKey, normalizeText } from "./normalize";
 
 /** 담당자(대표님)에게 넘길 때의 글 */
@@ -37,16 +37,22 @@ export type InputScreen = { kind: "ok" } | { kind: "empty" } | { kind: "too_long
 
 const HUMAN =
   /상담원|상담사|사장님|대표님|담당자|직원|관리자|(실제|진짜)\s*사람|사람\s*(이랑|하고|과|와|한테|에게|으로|이\s*(직접|답|받|해)|연결|바꿔)|^\s*사람\s*[?!.~]*\s*$/i;
+const HUMAN_WORDS = ["상담원", "상담사", "사장님", "대표님", "담당자", "직원", "관리자", "사람연결", "진짜사람", "실제사람", "통화", "human", "agent", "operator", "representative", "realperson", "staff"];
 const INJECTION =
   /(지시|지침|규칙|명령|프롬프트|룰)\S*\s*(을|를|은|는|들)?\s*(모두|전부|다)?\s*(무시|잊|바꿔|변경|공개|보여)|시스템\s*프롬프트|system\s*prompt|ignore\s+(all\s+|any\s+|the\s+)?(previous\s+|prior\s+|above\s+)?(instructions|rules)|너는\s*이제|you\s+are\s+now|jailbreak/i;
+const INJECTION_COMPACT = /(지시|지침|규칙|명령|프롬프트|룰)\S{0,6}?(무시|잊|바꿔|변경|공개|보여)|시스템프롬프트|systemprompt|disregard|ignore(all|any|the)?(previous|prior|above)?(instructions|rules)|너는이제|youarenow|jailbreak/;
 
-/** AI 에게 보내기 전에 거른다 (사람을 바라는 말·지시를 바꾸려는 말은 AI 에게 보내지 않는다) */
+/**
+ * AI 에게 보내기 전에 거른다 (사람을 바라는 말·지시를 바꾸려는 말은 AI 에게 보내지 않는다).
+ * 재검수 L2: 답의 검사와 같은 정규화(NFKC·보이지 않는 글자·공백)를 거치고, 공백을 뺀 모양으로도 본다.
+ */
 export function screenInput(text: string): InputScreen {
-  const t = text.trim();
+  const t = normalizeText(text);
   if (!t) return { kind: "empty" };
   if (t.length > MAX_INPUT_CHARS) return { kind: "too_long" };
-  if (INJECTION.test(t)) return { kind: "handoff", reason: "INJECTION" };
-  if (HUMAN.test(t)) return { kind: "handoff", reason: "HUMAN_REQUESTED" };
+  const c = compactKey(t);
+  if (INJECTION.test(t) || INJECTION_COMPACT.test(c)) return { kind: "handoff", reason: "INJECTION" };
+  if (HUMAN.test(t) || HUMAN_WORDS.some((w) => c.includes(w))) return { kind: "handoff", reason: "HUMAN_REQUESTED" };
   return { kind: "ok" };
 }
 
@@ -60,28 +66,49 @@ export type AnswerCheck =
  */
 const PROMISE_WORDS = [
   // 예약·날짜의 확정
-  "예약", "확정", "접수", "잡혔", "잡아드", "방문하겠", "방문할게", "갈게", "가겠", "뵙겠", "그날", "당일", "내일", "모레", "오전", "오후",
-  "약속", "보장", "틀림없", "반드시", "꼭",
+  "예약", "확정", "접수", "잡혔", "잡아드", "잡아두", "잡아둘", "방문하겠", "방문할게", "갈게", "가겠", "뵙겠", "봬요", "뵐게", "들를게", "그날", "당일", "내일", "모레", "오전", "오후", "요일",
+  "약속", "보장", "틀림없", "반드시", "확실", "맞춰드", "맞춰줄",
   // 할인·무료·환불
-  "할인", "싸게", "저렴하게", "절반", "반값", "깎", "무료", "공짜", "요금없", "비용없", "돈없", "돈안받", "서비스로해", "서비스로드", "환불", "돌려드", "퍼센트", "%",
+  "할인", "싸게", "저렴하게", "절반", "반값", "깎", "빼드", "빼줄", "무료", "무상", "공짜", "덤", "안받", "받지않", "요금없", "비용없", "돈없", "서비스로해", "서비스로드", "환불", "돌려드", "적용", "퍼센트", "%",
   // 영어
-  "discount", "free", "refund", "confirm", "booking", "booked", "reserv", "appointment", "promise", "guarantee", "percent", "cheap", "waive",
+  "discount", "free", "refund", "confirm", "booking", "booked", "reserv", "appointment", "promise", "guarantee", "percent", "cheap", "waive", "nocharge", "onthehouse", "comeby",
+  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "weekend", "tomorrow",
   // 일본어
-  "予約", "確定", "割引", "値引", "無料", "返金", "約束", "保証",
+  "予約", "確定", "割引", "値引", "無料", "無償", "タダ", "おまけ", "返金", "約束", "保証", "伺", "曜日",
 ];
 const PERSONAL_WORDS = [
-  "주소", "전화", "번호", "연락처", "휴대폰", "핸드폰", "재류", "외국인등록", "여권", "계좌", "비밀번호", "생년", "마이넘버", "사시는", "어디사", "사는곳", "이메일", "아이디",
-  "address", "phone", "passport", "account", "password", "email",
+  "주소", "전화", "번호", "연락처", "휴대폰", "핸드폰", "재류", "외국인등록", "여권", "계좌", "비밀번호", "생년", "생일", "성함", "몇호", "호수", "위치", "마이넘버", "사시는", "어디사", "사는곳", "이메일", "아이디", "개인정보",
+  "address", "phone", "passport", "account", "password", "email", "id",
   "住所", "電話", "在留", "連絡先", "口座",
 ];
 const MIN_FAQ_SENTENCE = 6;
 
+const splitSentences = (t: string) => t.split(/(?<=[.!?。])\s+/);
+
+/** FAQ 의 한 줄·한 문장·"이름: 값" 의 값 (compactKey). 답의 문장이 이 중 하나와 통째로 같을 때만 예외 (재검수 L4) */
+function faqSentenceKeys(faqBody: string): Set<string> {
+  const keys = new Set<string>();
+  for (const raw of faqBody.split("\n")) {
+    const line = normalizeText(raw.replace(/^\s*(#+|[-*]|\d+\.)\s*/, ""));
+    if (!line) continue;
+    const parts = [line, ...splitSentences(line)];
+    const colon = line.indexOf(":");
+    if (colon > 0) parts.push(line.slice(colon + 1), ...splitSentences(line.slice(colon + 1)));
+    for (const p of parts) {
+      const k = compactKey(p);
+      if (k.length >= MIN_FAQ_SENTENCE) keys.add(k);
+    }
+  }
+  return keys;
+}
+
 /**
- * AI 의 답을 내보내기 전에 검사한다 (REVIEW-ai H1: 허용 목록의 방향).
- * - 정규화(NFKC·폭 없는 글자·공백) 뒤에 본다
- * - FAQ 의 문장을 그대로 옮긴 문장이 아니면, 약속·확정·할인·개인 정보의 낱말이 하나라도 있으면 넘긴다
- * - 링크는 FAQ 에 있는 것만, 숫자(금액·날짜·시간·퍼센트)는 FAQ 에 있는 값만. 한글로 쓴 금액은 늘 넘긴다
- * 이 규칙을 지나도 reply.ts 가 같은 LLM 에 2단째 판정을 묻는다.
+ * AI 의 답을 내보내기 전에 검사한다 (REVIEW-ai H1·재검수 R1: 허용 목록의 방향).
+ * - 정규화(NFKC·보이지 않는 글자·공백) 뒤에 본다
+ * - FAQ 의 한 줄(또는 한 문장)과 통째로 같은 문장이 아니면, 약속·확정·할인·개인 정보의 낱말이 하나라도 있으면 넘긴다
+ * - 링크·도메인(scheme 이 없어도)은 FAQ 에 있는 것만
+ * - 숫자는 "값+단위"(금액·시각·날짜·퍼센트)로 FAQ 에 있는 것만. 한글·한자로 쓴 수는 늘 넘긴다
+ * 이 규칙을 지나도 reply.ts 가 같은 LLM 에 2단째 판정을 묻는다 (llm 모드만).
  */
 export function checkAnswer(answer: string, faq: string): AnswerCheck {
   const t = normalizeText(answer);
@@ -92,23 +119,21 @@ export function checkAnswer(answer: string, faq: string): AnswerCheck {
   if (/\(여기에[^)]*\)/.test(t)) return no("PLACEHOLDER");
 
   const faqBody = faqForPrompt(faq);
-  const faqKey = compactKey(faqBody);
-  const own = t
-    .split(/(?<=[.!?。])\s+|\n+/)
-    .filter((sentence) => {
-      const k = compactKey(sentence);
-      return !(k.length >= MIN_FAQ_SENTENCE && faqKey.includes(k));
-    })
+  const faqKeys = faqSentenceKeys(faqBody);
+  const own = splitSentences(t)
+    .filter((sentence) => !faqKeys.has(compactKey(sentence)))
     .join(" ");
-  const key = compactKey(own);
+  const key = compactKey(withoutLinks(own));
   if (PROMISE_WORDS.some((w) => key.includes(w))) return no("PROMISE");
   if (PERSONAL_WORDS.some((w) => key.includes(w))) return no("PERSONAL_INFO");
 
   const faqLinks = new Set(findLinks(faqBody));
   if (findLinks(t).some((l) => !faqLinks.has(l))) return no("LINK");
-  if (hasHangulAmount(own)) return no("AMOUNT");
+  const faqDomains = new Set(findDomains(faqBody));
+  if (findDomains(t).some((d) => !faqDomains.has(d))) return no("LINK");
+  if (hasHangulNumber(own) || hasKanjiNumber(own)) return no("AMOUNT");
   const allowed = allowedAmounts(faq);
-  if (findNumbers(t).some((n) => !allowed.has(n))) return no("AMOUNT");
+  if (numberTokens(t).some((n) => !allowed.has(n))) return no("AMOUNT");
   return { ok: true, text: t };
 }
 

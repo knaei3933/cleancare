@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { HANDOFF_TEXT } from "./policy";
 import type { RateLimiter } from "./rate-limit";
+import { selectFaqReply } from "./faq-select";
 import { generateReply, type ReplyDeps, type ReplyResult } from "./reply";
 
 /**
@@ -17,9 +18,14 @@ export const RATE_LIMITED_TEXT = "메시지가 많아 잠시 후 다시 보내 �
 const DEFAULT_CALLBACK_HOSTS = ["bot-api.kakao.com"];
 export const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_DEADLINE_MS = 4000;
-const CALLBACK_POST_TIMEOUT_MS = 10_000;
+export const CALLBACK_POST_TIMEOUT_MS = 10_000;
 
-export type KakaoConfig = { enabled: boolean; secret: string | null; callbackHosts: string[] };
+/**
+ * replyMode (재검수 R3): faq-only(기본) = AI 는 FAQ 항목 번호만 고르고 FAQ 의 문장 그대로 보낸다 / llm = AI 가 쓴 답 → 규칙 → 판정.
+ * 모르는 값은 faq-only (안전한 쪽).
+ */
+export type KakaoReplyMode = "faq-only" | "llm";
+export type KakaoConfig = { enabled: boolean; secret: string | null; callbackHosts: string[]; replyMode: KakaoReplyMode };
 
 export function kakaoConfigFromEnv(env: Record<string, string | undefined>): KakaoConfig {
   const secret = env.KAKAO_SKILL_SECRET?.trim() ?? "";
@@ -31,6 +37,7 @@ export function kakaoConfigFromEnv(env: Record<string, string | undefined>): Kak
     enabled: env.KAKAO_SKILL_ENABLED?.trim().toLowerCase() === "true",
     secret: secret.length >= 16 ? secret : null,
     callbackHosts: hosts.length ? hosts : DEFAULT_CALLBACK_HOSTS,
+    replyMode: env.KAKAO_REPLY_MODE?.trim().toLowerCase() === "llm" ? "llm" : "faq-only",
   };
 }
 
@@ -57,26 +64,43 @@ export function isAllowedCallbackUrl(raw: unknown, hosts: string[]): raw is stri
   return hosts.includes(host);
 }
 
+/** 몸을 다 받기까지의 시간 제한 (재검수 L6: 비밀을 아는 상대가 몸을 보내다 멈춰도 연결을 오래 잡지 않게) */
+export const BODY_READ_TIMEOUT_MS = 10_000;
+
 /**
- * 몸을 max 바이트까지만 읽는다 (REVIEW-ai M1). 넘으면 읽기를 멈추고(cancel) null.
- * content-length 가 없는 chunked 몸에도 듣는다.
+ * 몸을 max 바이트까지만, timeoutMs 안에 읽는다 (REVIEW-ai M1·재검수 L6).
+ * 넘치면 413, 늦으면 408. 어느 쪽이든 읽기를 멈춘다(cancel). content-length 가 없는 chunked 몸에도 듣는다.
  */
-export async function readBodyLimited(body: ReadableStream<Uint8Array> | null, max: number): Promise<string | null> {
-  if (!body) return "";
+export async function readBodyLimited(
+  body: ReadableStream<Uint8Array> | null,
+  max: number,
+  timeoutMs = BODY_READ_TIMEOUT_MS,
+): Promise<{ ok: true; text: string } | { ok: false; status: 408 | 413 }> {
+  if (!body) return { ok: true, text: "" };
   const reader = body.getReader();
   const parts: Uint8Array[] = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel().catch(() => {});
-      return null;
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<"timeout">((r) => (timer = setTimeout(() => r("timeout"), timeoutMs)));
+  try {
+    for (;;) {
+      const next = await Promise.race([reader.read(), timeout]);
+      if (next === "timeout") {
+        await reader.cancel().catch(() => {});
+        return { ok: false, status: 408 };
+      }
+      if (next.done) break;
+      total += next.value.byteLength;
+      if (total > max) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, status: 413 };
+      }
+      parts.push(next.value);
     }
-    parts.push(value);
+  } finally {
+    clearTimeout(timer);
   }
-  return Buffer.concat(parts).toString("utf8");
+  return { ok: true, text: Buffer.concat(parts).toString("utf8") };
 }
 
 export function skillText(text: string) {
@@ -136,7 +160,8 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   if (!deps.limiter.take(who).ok) return { status: 200, json: skillText(RATE_LIMITED_TEXT) };
 
   const ac = new AbortController();
-  const pending = generateReply(utterance, deps.reply, { signal: ac.signal }).catch((): ReplyResult => ({ kind: "error", error: "BAD_RESPONSE" }));
+  const answer = config.replyMode === "llm" ? generateReply : selectFaqReply;
+  const pending = answer(utterance, deps.reply, { signal: ac.signal }).catch((): ReplyResult => ({ kind: "error", error: "BAD_RESPONSE" }));
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), deps.deadlineMs ?? DEFAULT_DEADLINE_MS)));
   const first = await Promise.race([pending, late]);

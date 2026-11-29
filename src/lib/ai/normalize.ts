@@ -1,10 +1,11 @@
 /**
  * 검사 전에 글을 같은 모양으로 (REVIEW-ai H1·L2).
  * - NFKC: 전각 숫자·문자·기호(１２，０００・％・ｓｙｓｔｅｍ)를 보통 모양으로
- * - 폭이 없는 글자·제어 문자(U+200B–U+200F, U+2060–U+206F, U+FEFF, U+00AD, Cc)를 지움
+ * - 보이지 않는 글자(Default_Ignorable_Code_Point)·제어 문자를 지움
  * - 공백은 하나로
  */
-const INVISIBLE = /[­᠎​-‏‪-‮⁠-⁯﻿]|[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
+/** 보이지 않는 글자 (REVIEW-ai 재검수 R1): Default_Ignorable_Code_Point 전부(초성 채움 U+115F·CGJ·이체자 선택자·태그 문자 등) + 제어 문자 (공백류는 남겨 아래에서 하나로) */
+const INVISIBLE = /(?![\t\n\r ])[\p{Default_Ignorable_Code_Point}\p{Cc}]/gu;
 
 export function normalizeText(s: string): string {
   return s.normalize("NFKC").replace(INVISIBLE, "").replace(/\s+/g, " ").trim();

@@ -17,7 +17,7 @@ export class LlmError extends Error {
 }
 
 const DEFAULT_TIMEOUT_MS = 20000;
-const MAX_TIMEOUT_MS = 280000; // 카카오 콜백(5분) 안에 끝나게
+const MAX_TIMEOUT_MS = 240000; // 한 번의 상한. 답+판정 전체는 reply.ts 의 REPLY_DEADLINE_MS(4분)로 묶는다
 
 /** 설정이 없으면 null. 값이 이상하면 던진다 (값 자체는 메시지에 넣지 않는다). */
 export function llmConfigFromEnv(env: Record<string, string | undefined>): LlmConfig | null {
