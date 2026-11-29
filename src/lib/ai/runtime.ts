@@ -11,10 +11,11 @@ export const KAKAO_PER_MINUTE = 6;
 
 /**
  * 서버가 시작할 때 부른다 (src/lib/server.ts → instrumentation.ts). 잘못된 AI 설정이면 던져서 시작을 멈춘다.
- * 지금은 KAKAO_REPLY_MODE (faq-only 만). 값은 메시지에 넣지 않는다.
+ * KAKAO_REPLY_MODE (faq-only 만)와 LLM_* (주소·시간·생각·글자 수). 값은 메시지에 넣지 않는다.
  */
 export function validateAiEnv(env: Record<string, string | undefined> = process.env): void {
   kakaoConfigFromEnv(env);
+  llmConfigFromEnv(env); // 直し 5 T2: LLM_BASE_URL·LLM_TIMEOUT_MS·LLM_REASONING·LLM_MAX_TOKENS
 }
 
 const g = globalThis as unknown as { __aiLimiters?: { draft: RateLimiter; kakao: RateLimiter } };

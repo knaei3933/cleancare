@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { chatCompletion, LlmError, llmConfigFromEnv } from "../src/lib/ai/llm";
+import { validateAiEnv } from "../src/lib/ai/runtime";
 import { closedLocalUrl, startFakeLlm } from "./fake-llm";
 
 const closers: (() => Promise<void>)[] = [];
@@ -211,5 +212,23 @@ describe("直し 4 追記: llama.cpp 등 reasoning_effort 를 모르는 서버",
     closers.push(b.close);
     await chatCompletion({ baseUrl: b.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, [{ role: "user", content: "x" }]).catch(() => {});
     expect(b.requests).toHaveLength(1);
+  });
+});
+
+describe("直し 5 T2: LLM_* 의 이상한 값은 시작할 때 멈춘다 (validateAiEnv → src/lib/server.ts → instrumentation)", () => {
+  const base = { LLM_BASE_URL: "http://192.0.2.10:11434/v1", LLM_MODEL: "m" };
+  it.each([
+    [{ LLM_REASONING: "maybe" }],
+    [{ LLM_MAX_TOKENS: "99999" }],
+    [{ ...base, LLM_REASONING: "maybe" }],
+    [{ ...base, LLM_MAX_TOKENS: "abc" }],
+    [{ ...base, LLM_TIMEOUT_MS: "0" }],
+    [{ LLM_BASE_URL: "file:///etc/passwd", LLM_MODEL: "m" }],
+  ])("%j → 멈춤", (env) => {
+    expect(() => validateAiEnv(env)).toThrow(/LLM_/);
+  });
+  it("비어 있거나 맞는 값이면 그대로 시작", () => {
+    expect(() => validateAiEnv({})).not.toThrow();
+    expect(() => validateAiEnv({ ...base, LLM_REASONING: "on", LLM_MAX_TOKENS: "2000", LLM_TIMEOUT_MS: "30000" })).not.toThrow();
   });
 });

@@ -31,6 +31,17 @@ const MAX_TIMEOUT_MS = 240000; // 한 번의 상한. 답+판정 전체는 reply.
 
 /** 설정이 없으면 null. 값이 이상하면 던진다 (값 자체는 메시지에 넣지 않는다). */
 export function llmConfigFromEnv(env: Record<string, string | undefined>): LlmConfig | null {
+  // 直し 5 T2: 생각·글자 수의 값은 주소가 없어도 먼저 본다 (이상하면 시작할 때 멈춘다)
+  const r = env.LLM_REASONING?.trim().toLowerCase() ?? "";
+  if (r !== "" && r !== "off" && r !== "on") throw new Error("LLM_REASONING 은 off(기본) 또는 on 입니다");
+  const rawM = env.LLM_MAX_TOKENS?.trim();
+  let maxTokens = DEFAULT_MAX_TOKENS;
+  if (rawM) {
+    maxTokens = Number(rawM);
+    if (!/^\d+$/.test(rawM) || maxTokens < MIN_MAX_TOKENS || maxTokens > MAX_MAX_TOKENS) {
+      throw new Error(`LLM_MAX_TOKENS 는 ${MIN_MAX_TOKENS}~${MAX_MAX_TOKENS} 사이의 숫자입니다`);
+    }
+  }
   const base = env.LLM_BASE_URL?.trim() ?? "";
   const model = env.LLM_MODEL?.trim() ?? "";
   if (!base || !model) return null;
@@ -49,16 +60,6 @@ export function llmConfigFromEnv(env: Record<string, string | undefined>): LlmCo
     timeoutMs = Number(rawT);
     if (!/^\d+$/.test(rawT) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
       throw new Error(`LLM_TIMEOUT_MS 는 1~${MAX_TIMEOUT_MS} 사이의 밀리초 숫자입니다`);
-    }
-  }
-  const r = env.LLM_REASONING?.trim().toLowerCase() ?? "";
-  if (r !== "" && r !== "off" && r !== "on") throw new Error("LLM_REASONING 은 off(기본) 또는 on 입니다");
-  const rawM = env.LLM_MAX_TOKENS?.trim();
-  let maxTokens = DEFAULT_MAX_TOKENS;
-  if (rawM) {
-    maxTokens = Number(rawM);
-    if (!/^\d+$/.test(rawM) || maxTokens < MIN_MAX_TOKENS || maxTokens > MAX_MAX_TOKENS) {
-      throw new Error(`LLM_MAX_TOKENS 는 ${MIN_MAX_TOKENS}~${MAX_MAX_TOKENS} 사이의 숫자입니다`);
     }
   }
   const key = env.LLM_API_KEY?.trim();
