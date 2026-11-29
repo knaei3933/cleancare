@@ -1,13 +1,15 @@
 # 시험 전용 덧씌우기 (작업 PC 에서만. NAS 에서는 쓰지 않는다):
 #   docker compose -f docker-compose.yml -f compose.local-test.yml up -d --build app postgres backup fakeedge
-# - cloudflared 는 토큰이 없으므로 띄우지 않는다 (profile "tunnel").
-# - app 을 127.0.0.1:3330 에 직접 (e2e.py 용), fakeedge(Cloudflare 흉내) 를 127.0.0.1:3331 에.
+# - cloudflared 는 쓰지 않는다 (토큰 없음. 본체 compose 에도 없다). 대신 fakeedge(Cloudflare 흉내).
+# - app 은 공개 때(compose.public.yml)와 같이 1단·secure 쿠키로 시험한다 (e2e_spoof.py 가 fakeedge 를 거친다).
+# - app 을 127.0.0.1:3330 에 직접 (e2e.py 용, 10.10.10.3 은 열지 않는다), fakeedge 를 127.0.0.1:3331 에.
 services:
   app:
-    ports:
+    ports: !override
       - "127.0.0.1:3330:3330"
-  cloudflared:
-    profiles: ["tunnel"]
+    environment:
+      TRUSTED_PROXY_HOPS: "1"
+      ADMIN_COOKIE_SECURE: "true"
   fakeedge:
     image: node:22.23.5-bookworm-slim
     container_name: cleancare-fakeedge

@@ -1,0 +1,27 @@
+# 공개 도메인을 쓰게 되었을 때만 덧씌운다 (지금은 쓰지 않는다: 사내 10.10.10.3 전용).
+#   docker compose -f docker-compose.yml -f compose.public.yml up -d        (README-ko.md "나중에 공개할 때")
+# - 사내 포트(10.10.10.3:3330)는 닫고, 밖에서는 Cloudflare Tunnel 로만 들어온다.
+# - 앞의 믿는 프록시는 cloudflared 1단 (손님 → Cloudflare → cloudflared → app).
+#   Cloudflare 가 X-Forwarded-For 끝에 손님 주소를 붙이고, app 의 소켓은 cloudflared.
+# - https 가 되므로 관리 화면 쿠키는 secure 로 되돌린다.
+services:
+  app:
+    ports: !reset []
+    environment:
+      TRUSTED_PROXY_HOPS: "1"
+      ADMIN_COOKIE_SECURE: "true"
+
+  cloudflared:
+    image: cloudflare/cloudflared:2025.11.1
+    platform: linux/amd64
+    container_name: cleancare-cloudflared
+    restart: unless-stopped
+    depends_on:
+      - app
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      # Cloudflare Zero Trust 에서 만든 터널의 토큰 (값은 .env 에만)
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?CLOUDFLARE_TUNNEL_TOKEN 을 .env 에}
+    networks:
+      - edge
+    mem_limit: 128m

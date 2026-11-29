@@ -1,9 +1,15 @@
 # NAS(UGREEN)에서 돌리기
 
-앱과 DB를 대표님 NAS의 Docker에서 돌립니다. 밖에서는 Cloudflare Tunnel로만 들어옵니다. NAS의 포트는 열지 않습니다.
+앱과 DB를 대표님 NAS의 Docker에서 돌립니다. 지금은 **사내 전용**입니다: 사무실 LAN에서 `http://10.10.10.3:3330` 으로만 씁니다. 공개 도메인은 쓰지 않고, 공유기의 포트 포워딩도 하지 않습니다.
 
-컨테이너: `cleancare-app` · `cleancare-postgres` · `cleancare-backup` · `cleancare-cloudflared`
-네트워크: `cleancare-db`(밖으로 못 나감) · `cleancare-edge` / 볼륨: `cleancare-pgdata`
+- NAS: UGREEN NASync DXP4800 Plus (UGOS, Intel x86 = `linux/amd64`), 사내 주소 `10.10.10.3`
+- 컨테이너: `cleancare-app` · `cleancare-postgres` · `cleancare-backup` (공개할 때만 `cleancare-cloudflared`)
+- 네트워크: `cleancare-db`(밖으로 못 나감) · `cleancare-edge` / 볼륨: `cleancare-pgdata`
+- 백업 위치: 클린케어 전용 공유 폴더 `\\10.10.10.3\CleanCareClaening` (다른 공유 폴더에는 두지 않습니다)
+
+> **주의: 공개 도메인이 없으면 손님이 카카오톡에서 신청서 링크를 열 수 없습니다.**
+> `http://10.10.10.3:3330/...` 은 사무실 LAN 안에서만 열리는 주소라, 손님의 휴대폰(LTE·집 Wi-Fi)에서는 열 수 없습니다.
+> 손님에게 링크를 보내려면 나중에 4장(공개할 때)을 해야 합니다. 그때까지는 대표님이 사무실에서 대신 입력합니다.
 
 > **`.env`를 바꾼 뒤에는 꼭 컨테이너를 새로 만듭니다**: NAS에 SSH로 들어가 `cd <저장소>/deploy/nas && docker compose up -d`.
 > `docker start`·`docker restart`·`docker compose restart`로는 새 값이 들어가지 않습니다 (옛 값 그대로 돕니다).
@@ -11,42 +17,52 @@
 
 ## 1. 이미지 만들기 (작업 PC)
 
-1. NAS의 CPU를 확인합니다: Intel/AMD면 `linux/amd64`, ARM이면 `linux/arm64`.
-2. 저장소 폴더에서: `docker buildx build --platform linux/amd64 -t cleancare-intake-app:local --output type=docker,dest=cleancare-app.tar .` (ARM이면 `linux/arm64`)
-3. `cleancare-app.tar`를 NAS의 공유 폴더로 복사합니다.
-4. NAS에서 직접 만들어도 됩니다 (`docker compose build`). 다만 메모리가 적으면 오래 걸립니다.
+1. DXP4800 Plus 는 Intel x86 이므로 `linux/amd64` 로 만듭니다 (compose 에도 `platform: linux/amd64` 가 적혀 있습니다).
+2. 저장소 폴더에서: `docker buildx build --platform linux/amd64 -t cleancare-intake-app:local --output type=docker,dest=cleancare-app.tar .`
+3. `cleancare-app.tar`를 NAS로 복사합니다 (예: `\\10.10.10.3\CleanCareClaening` 에 잠깐 두고, 가져온 뒤 지웁니다).
+4. NAS에서 직접 만들어도 됩니다 (`docker compose build`). 다만 시간이 걸립니다.
 
-## 2. Cloudflare Tunnel 토큰 만들기 (NAS에 올리기 전에)
+## 2. NAS에 올리기 (UGREEN Container Manager)
 
-토큰이 없으면 3장의 시작에서 컨테이너가 하나도 뜨지 않습니다. 먼저 만듭니다.
+1. 저장소 폴더 전체를 NAS에 복사합니다. (`.env`·키 파일은 빼고)
+2. Container Manager → 이미지 → 가져오기 → `cleancare-app.tar`.
+3. `deploy/nas/.env.example`을 같은 폴더의 `.env`로 복사합니다.
+4. `.env`에 값을 채웁니다: `POSTGRES_PASSWORD`(긴 무작위), `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`(`pnpm run hash-password`), `BACKUP_DIR`(6장 1단), `BACKUP_UID`·`BACKUP_GID`(SSH에서 `id -u`·`id -g`).
+5. `APP_BASE_URL` 은 비워 두면 `http://10.10.10.3:3330` 입니다. `CLOUDFLARE_TUNNEL_TOKEN` 은 지금은 비워 둡니다 (공개하지 않는 지금은 필요 없음).
+6. Container Manager → 프로젝트 → 만들기 → 경로를 `deploy/nas`로, `docker-compose.yml`을 고릅니다. (또는 SSH에서 `cd <저장소>/deploy/nas && docker compose up -d`)
+7. 시작합니다. 세 컨테이너가 모두 "실행 중"이면 됩니다 (`cleancare-app`은 "healthy").
+8. 앱은 NAS의 사내 주소 `10.10.10.3` 의 3330 번에만 열립니다. 공유기의 포트 포워딩은 하지 않습니다.
+9. NAS의 사내 주소가 바뀌면 `docker-compose.yml` 의 `10.10.10.3:3330:3330` 과 `.env` 의 `APP_BASE_URL` 을 같이 바꿉니다. 공유기에서 NAS 에 늘 `10.10.10.3` 을 주도록 "DHCP 고정(예약)" 해 두면 바뀌지 않습니다.
+
+**관리 화면 쿠키 (`ADMIN_COOKIE_SECURE`)**
+- 사내의 `http://` 에서는 secure 쿠키가 브라우저에 저장되지 않아 로그인할 수 없으므로, 사내 http 일 때만 `ADMIN_COOKIE_SECURE=false` 로 둡니다 (`docker-compose.yml` 에 적혀 있습니다).
+- 공개할 때는 반드시 `true` 로 되돌립니다 (4장의 `compose.public.yml` 이 `true` 로 바꿉니다).
+- `true`·`false` 밖의 값이면 앱이 시작하지 않습니다. `false` 이면 시작할 때 로그에 경고가 한 줄 나옵니다.
+
+## 3. 사내에서 확인 (처음 한 번)
+
+1. 사무실 PC의 브라우저에서 `http://10.10.10.3:3330/apply` 가 열리는지 봅니다.
+2. `http://10.10.10.3:3330/admin/login` 에서 로그인되는지 봅니다 (안 되면 위의 `ADMIN_COOKIE_SECURE` 를 확인).
+3. 기기 구분 확인 ①: 사무실 PC A에서 일부러 비밀번호를 5번 틀립니다. 6번째에 맞는 비밀번호를 넣으면 "잠시 로그인할 수 없습니다"가 나와야 합니다.
+4. 기기 구분 확인 ②: 바로 다른 PC B(또는 사무실 Wi-Fi의 휴대폰)에서 맞는 비밀번호로 로그인이 되어야 합니다.
+5. ②에서도 잠기면 모든 기기가 한 곳으로 세어지고 있는 것입니다 (Docker 가 손님 주소를 바꿔 넘기는 경우. 확인하지 못함). 작업자에게 알립니다.
+6. PC A의 잠금은 1분 뒤에 풀립니다.
+
+## 4. 나중에 공개할 때 (지금은 하지 않음: Cloudflare Tunnel)
+
+공개 도메인을 쓰기로 정했을 때만 합니다. 그 전에는 필요 없습니다.
 
 1. Cloudflare에 도메인을 등록해 둡니다.
 2. Cloudflare 대시보드 → Zero Trust → Networks → Tunnels → Create a tunnel → `Cloudflared`.
 3. 이름: `cleancare-intake`. 설치 방법에서 Docker를 고르고, 나온 명령의 `--token` 뒤 값만 복사해 둡니다.
 4. Public Hostname 추가: 주소는 예 `apply.<도메인>`, Service는 `HTTP` · `cleancare-app:3330`.
-
-## 3. NAS에 올리기 (UGREEN Container Manager)
-
-1. 저장소 폴더 전체를 NAS 공유 폴더(예: `docker/cleancare`)에 복사합니다. (`.env`·키 파일은 빼고)
-2. Container Manager → 이미지 → 가져오기 → `cleancare-app.tar`.
-3. `deploy/nas/.env.example`을 같은 폴더의 `.env`로 복사합니다.
-4. `.env`에 값을 채웁니다: `CLOUDFLARE_TUNNEL_TOKEN`(2장 3단), `APP_BASE_URL`(`https://apply.<도메인>`), `POSTGRES_PASSWORD`(긴 무작위), `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`(`pnpm run hash-password`), `BACKUP_DIR`(NAS 공유 폴더 경로).
-5. `BACKUP_UID`·`BACKUP_GID`는 SSH에서 `id -u`·`id -g`로 확인한 값.
-6. Container Manager → 프로젝트 → 만들기 → 경로를 `deploy/nas`로, `docker-compose.yml`을 고릅니다. (또는 SSH에서 `cd <저장소>/deploy/nas && docker compose up -d`)
-7. 시작합니다. 네 컨테이너가 모두 "실행 중"이면 됩니다 (`cleancare-app`은 "healthy").
-8. 포트 설정은 하지 않습니다. 공유기의 포트 포워딩도 하지 않습니다.
-
-## 4. 공개 확인 (처음 한 번)
-
-1. Cloudflare의 터널 상태가 "Healthy"인지 봅니다.
-2. `https://apply.<도메인>/apply`가 열리는지 봅니다.
-3. 손님 구분 확인 ①: 휴대폰을 Wi-Fi에서 끊고(LTE) `https://apply.<도메인>/admin/login`에서 일부러 비밀번호를 5번 틀립니다.
-4. 손님 구분 확인 ②: 휴대폰에서 6번째에 맞는 비밀번호를 넣으면 "잠시 로그인할 수 없습니다"가 나와야 합니다.
-5. 손님 구분 확인 ③: 바로 집 Wi-Fi의 PC에서 맞는 비밀번호로 로그인이 되어야 합니다.
-6. ③에서도 잠기면 손님이 모두 한 곳으로 세어지고 있는 것입니다 (`TRUSTED_PROXY_HOPS`가 틀림). 공개를 멈추고 작업자에게 알립니다.
-7. ②에서 잠기지 않고 들어가 버려도 손님 구분이 틀린 것입니다. 마찬가지로 공개를 멈추고 작업자에게 알립니다.
-8. 휴대폰의 잠금은 1분 뒤에 풀립니다.
-9. 토큰이 새면: 대시보드에서 터널의 토큰을 새로 만들고 `.env`를 바꾼 뒤 `docker compose up -d`.
+5. `.env` 에 `CLOUDFLARE_TUNNEL_TOKEN`(3단의 값), `APP_BASE_URL=https://apply.<도메인>` 을 적습니다.
+6. `cd <저장소>/deploy/nas && docker compose -f docker-compose.yml -f compose.public.yml up -d`
+   - 사내 포트(10.10.10.3:3330)는 닫히고, 밖에서는 Tunnel 로만 들어옵니다. `TRUSTED_PROXY_HOPS=1`(cloudflared 1단), `ADMIN_COOKIE_SECURE=true` 가 됩니다.
+   - 그 뒤로는 `docker compose` 를 쓸 때마다 두 파일(`-f docker-compose.yml -f compose.public.yml`)을 같이 적습니다.
+7. Cloudflare의 터널 상태가 "Healthy"인지, `https://apply.<도메인>/apply`가 열리는지 봅니다.
+8. 손님 구분 확인: 휴대폰을 Wi-Fi에서 끊고(LTE) `https://apply.<도메인>/admin/login`에서 일부러 5번 틀린 뒤, 6번째에 맞는 비밀번호로 잠겨야 하고, 바로 사무실 PC에서는 로그인이 되어야 합니다. 어느 쪽이든 다르면 공개를 멈추고 작업자에게 알립니다 (`TRUSTED_PROXY_HOPS` 가 틀림).
+9. 토큰이 새면: 대시보드에서 터널의 토큰을 새로 만들고 `.env`를 바꾼 뒤 6단의 명령을 다시 합니다.
 
 ## 5. 보관 기간
 
@@ -57,13 +73,18 @@
 
 ## 6. 백업과 되돌리기
 
-1. 매일 03:30(일본 시간) 뒤에 `BACKUP_DIR`에 `intake-날짜-시각.dump`가 생깁니다. 14일치를 남깁니다.
-2. 이 폴더를 NAS 밖(다른 디스크·클라우드)으로도 복사해 둡니다.
-3. 지금 바로 한 번: `docker exec cleancare-backup sh /backup.sh once`
-4. 되돌리기 ① 앱과 백업을 멈춥니다: `docker stop cleancare-app cleancare-backup`
-5. 되돌리기 ② 복원: `docker exec -i cleancare-postgres pg_restore -U intake -d intake --clean --if-exists --no-owner < <백업 폴더>/intake-YYYYMMDD-HHMMSS.dump`
-6. 되돌리기 ③ 다시 시작: `docker start cleancare-app cleancare-backup`
-7. 되돌린 뒤 관리 화면에서 신청 목록을 확인합니다.
+1. 백업은 클린케어 전용 공유 폴더 `\\10.10.10.3\CleanCareClaening` 안에 둡니다. 다른 공유 폴더에는 두지 않습니다.
+   - Windows 탐색기에서 `\\10.10.10.3\CleanCareClaening\intake-backups` 폴더를 만듭니다.
+   - NAS 안의 경로를 SSH에서 확인합니다: `ls -d /volume*/CleanCareClaening` (예: `/volume1/CleanCareClaening`. 확인하지 못함)
+   - `.env` 의 `BACKUP_DIR` 에 그 경로 + `/intake-backups` 를 적습니다 (예: `BACKUP_DIR=/volume1/CleanCareClaening/intake-backups`).
+   - 이 공유 폴더에 들어갈 수 있는 사람만 백업(개인정보가 들어 있음)을 볼 수 있게, 공유 폴더의 권한을 대표님 계정만으로 해 둡니다.
+2. 매일 03:30(일본 시간) 뒤에 `BACKUP_DIR`에 `intake-날짜-시각.dump`가 생깁니다. 14일치를 남깁니다.
+3. 이 폴더를 NAS 밖(다른 디스크·클라우드)으로도 복사해 둡니다.
+4. 지금 바로 한 번: `docker exec cleancare-backup sh /backup.sh once` → `\\10.10.10.3\CleanCareClaening\intake-backups` 에 파일이 생겼는지 봅니다.
+5. 되돌리기 ① 앱과 백업을 멈춥니다: `docker stop cleancare-app cleancare-backup`
+6. 되돌리기 ② 복원: `docker exec -i cleancare-postgres pg_restore -U intake -d intake --clean --if-exists --no-owner < <백업 폴더>/intake-YYYYMMDD-HHMMSS.dump`
+7. 되돌리기 ③ 다시 시작: `docker start cleancare-app cleancare-backup`
+8. 되돌린 뒤 관리 화면에서 신청 목록을 확인합니다.
 
 ## 7. Supabase로 옮길 때
 
@@ -144,7 +165,7 @@ AI 는 `content/ai/faq-ko.md` 에 적힌 것만 답합니다. 예약 확정·할
 
 ## 11. 카카오 오픈빌더 연결 (비즈니스 인증을 받은 뒤에만)
 
-지금은 꺼져 있습니다 (`/api/kakao/skill` 은 404). 비즈니스 인증 채널·비즈앱이 준비된 뒤에 켭니다.
+지금은 꺼져 있습니다 (`/api/kakao/skill` 은 404). 비즈니스 인증 채널·비즈앱이 준비되고, 4장(공개)을 한 뒤에만 켭니다 (카카오는 사내 주소에 들어올 수 없습니다).
 
 1. 긴 무작위 값을 만듭니다 (16자 이상): `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`.
 2. `.env` 에 `KAKAO_SKILL_ENABLED=true` · `KAKAO_SKILL_SECRET=<1의 값>` 을 적고 `docker compose up -d`.

@@ -1,8 +1,10 @@
-# NAS(UGREEN Container Manager) 용 한 벌: app · postgres · backup · cloudflared(Cloudflare Tunnel)
-# - 공개는 Cloudflare Tunnel 만. NAS 의 포트는 하나도 밖으로 열지 않는다 (ports 없음).
+# NAS(UGREEN NASync DXP4800 Plus, UGOS, Intel x86 = amd64) 용 한 벌: app · postgres · backup
+# - 지금은 사내 전용: app 만 NAS 의 사내 주소 10.10.10.3:3330 에 연다 (공개 도메인 없음, 공유기 포트 포워딩 없음).
+#   앞에 프록시가 없으므로 TRUSTED_PROXY_HOPS=0, https 가 아니므로 ADMIN_COOKIE_SECURE=false.
+# - 공개할 때만 compose.public.yml 을 덧씌운다 (cloudflared, 호스트 포트 없음, TRUSTED_PROXY_HOPS=1, secure 쿠키).
 # - NAS 의 다른 컨테이너와 부딪치지 않게 이름·네트워크·볼륨은 모두 cleancare- 로 시작.
 # - 값은 같은 폴더의 .env 에 (이름은 .env.example). .env 는 git 에 올리지 않는다.
-#   docker compose up -d --build        (README-ko.md)
+#   docker compose up -d        (README-ko.md)
 name: cleancare-intake
 
 services:
@@ -10,6 +12,7 @@ services:
     build:
       context: ../..
     image: cleancare-intake-app:local
+    platform: linux/amd64
     container_name: cleancare-app
     restart: unless-stopped
     depends_on:
@@ -20,14 +23,17 @@ services:
       # 비밀번호는 URL 에 넣지 않는다 (앱이 PGPASSWORD 를 읽어 넣는다).
       DATABASE_URL: ${DATABASE_URL:-postgres://intake@postgres:5432/intake}
       PGPASSWORD: ${DATABASE_PASSWORD:-${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 를 .env 에}}
-      # 앞에 믿는 프록시는 cloudflared 1단 (손님 → Cloudflare → cloudflared → app).
-      # Cloudflare 가 X-Forwarded-For 끝에 손님 주소를 붙이고, app 의 소켓은 cloudflared.
-      TRUSTED_PROXY_HOPS: "1"
+      # 사내에서 바로 들어온다 (앞에 프록시 없음) → 소켓의 주소가 손님. X-Forwarded-For 는 믿지 않는다.
+      # 공개할 때는 compose.public.yml 이 "1"(cloudflared 1단)로 바꾼다.
+      TRUSTED_PROXY_HOPS: "0"
+      # 사내의 http 에서는 secure 쿠키가 브라우저에 저장되지 않아 관리 화면에 로그인할 수 없다 → false.
+      # 공개(https)할 때는 compose.public.yml 이 "true" 로 되돌린다.
+      ADMIN_COOKIE_SECURE: "false"
       HOST: 0.0.0.0
       PORT: "3330"
       ADMIN_USERNAME: ${ADMIN_USERNAME:?ADMIN_USERNAME 을 .env 에}
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:?ADMIN_PASSWORD_HASH 를 .env 에}
-      APP_BASE_URL: ${APP_BASE_URL:-}
+      APP_BASE_URL: ${APP_BASE_URL:-http://10.10.10.3:3330}
       CALENDAR_PROVIDER: ${CALENDAR_PROVIDER:-fake}
       GOOGLE_CALENDAR_ID: ${GOOGLE_CALENDAR_ID:-}
       GOOGLE_SERVICE_ACCOUNT_KEY_FILE: ${GOOGLE_SERVICE_ACCOUNT_KEY_FILE:-}
@@ -56,6 +62,9 @@ services:
       - ${SECRETS_DIR:-./secrets}:/run/intake-secrets:ro
       # AI 가 보는 FAQ (대표님이 고치는 파일). 고치면 다시 시작하지 않아도 다음 질문부터 반영
       - ../../content/ai:/app/content/ai:ro
+    # NAS 의 사내 주소에만 연다 (0.0.0.0 이 아님). NAS 의 주소가 바뀌면 여기와 APP_BASE_URL 을 같이 바꾼다.
+    ports:
+      - "10.10.10.3:3330:3330"
     networks:
       - db
       - edge
@@ -63,6 +72,7 @@ services:
 
   postgres:
     image: postgres:17-alpine
+    platform: linux/amd64
     container_name: cleancare-postgres
     restart: unless-stopped
     environment:
@@ -82,6 +92,7 @@ services:
 
   backup:
     image: postgres:17-alpine
+    platform: linux/amd64
     container_name: cleancare-backup
     restart: unless-stopped
     depends_on:
@@ -104,23 +115,11 @@ services:
       TZ: Asia/Tokyo
     volumes:
       - ../../ops/backup.sh:/backup.sh:ro
+      # 백업을 두는 곳: 클린케어 전용 공유 폴더 \\10.10.10.3\CleanCareClaening 안의 폴더 (README-ko 6장).
+      # .env 의 BACKUP_DIR 에 NAS 안의 경로를 적는다 (SSH 에서 확인. 예: /volume1/CleanCareClaening/intake-backups)
       - ${BACKUP_DIR:-./backups}:/backups
     networks:
       - db
-    mem_limit: 128m
-
-  cloudflared:
-    image: cloudflare/cloudflared:2025.11.1
-    container_name: cleancare-cloudflared
-    restart: unless-stopped
-    depends_on:
-      - app
-    command: ["tunnel", "--no-autoupdate", "run"]
-    environment:
-      # Cloudflare Zero Trust 에서 만든 터널의 토큰 (값은 .env 에만)
-      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?CLOUDFLARE_TUNNEL_TOKEN 을 .env 에}
-    networks:
-      - edge
     mem_limit: 128m
 
 networks:
@@ -128,7 +127,7 @@ networks:
   db:
     name: cleancare-db
     internal: true
-  # app ↔ cloudflared (app 은 Google 캘린더로 나가야 하므로 internal 아님)
+  # app 이 밖(Google 캘린더)으로 나가는 길. 공개할 때는 cloudflared 도 여기에 (internal 아님)
   edge:
     name: cleancare-edge
 
