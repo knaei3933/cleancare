@@ -1,8 +1,32 @@
 import type { RateLimiter } from "./rate-limit";
-import { generateReply, type HandoffReason, type ReplyDeps } from "./reply";
+import { generateDraft, type DraftWarning, type HandoffReason, type ReplyDeps } from "./reply";
 import { MAX_INPUT_CHARS } from "./policy";
 
-export type DraftState = { ok: true; draft: string; note?: string } | { ok: false; message: string };
+/** warnings 가 있으면 화면은 "확인했습니다" 를 누른 뒤에만 복사할 수 있다 */
+export type DraftState = { ok: true; draft: string; note?: string; warnings?: string[] } | { ok: false; message: string };
+
+const q = (xs: string[]) => xs.map((x) => `「${x}」`).join(" ");
+/** 초안의 경고 (直し 3): 글은 그대로 두고, 무엇에 걸렸는지 대표님께 */
+function warningText(w: DraftWarning): string {
+  switch (w.reason) {
+    case "PROMISE":
+      return `예약·확정·할인·무료·환불 같은 말이 있습니다: ${q(w.found)}. 약속이 되지 않는지 확인해 주세요.`;
+    case "PERSONAL_INFO":
+      return `개인 정보에 관한 말이 있습니다: ${q(w.found)}. 채팅으로 개인 정보를 달라고 하지 않는지 확인해 주세요.`;
+    case "AMOUNT":
+      return `FAQ 에 없는 숫자(금액·날짜·시간)가 있습니다: ${q(w.found)}. 맞는지 확인해 주세요.`;
+    case "LINK":
+      return `FAQ 에 없는 링크·주소가 있습니다: ${q(w.found)}. 보내도 되는 곳인지 확인해 주세요.`;
+    case "PLACEHOLDER":
+      return "FAQ 의 빈칸 '(여기에 적어 주세요)' 가 들어 있습니다. 실제 내용으로 바꿔 주세요.";
+    case "TOO_LONG":
+      return `글이 깁니다 (${w.found.join("")}). 카카오톡에는 1000자까지 들어갑니다.`;
+    case "JUDGE":
+      return "2단째 검사(AI)가 약속·확정·개인 정보 요구가 있다고 보았거나, 확실하지 않다고 했습니다. 확인해 주세요.";
+    case "DEADLINE":
+      return "2단째 검사가 시간 안에 끝나지 않았습니다. 확인해 주세요.";
+  }
+}
 
 const NOTES: Record<HandoffReason, string> = {
   HUMAN_REQUESTED: "손님이 사람(담당자)을 찾고 있어, AI 에게 보내지 않고 넘기는 글을 냈습니다. 직접 답해 주세요.",
@@ -29,10 +53,10 @@ export async function draftForAdmin(username: string, text: string, deps: { repl
   if (!take.ok) {
     return { ok: false, message: `너무 자주 눌렀습니다 (1분에 ${deps.limiter.max}번까지). 약 ${Math.ceil(take.retryAfterMs / 1000)}초 뒤에 다시 해 주세요.` };
   }
-  const r = await generateReply(text, deps.reply);
+  const r = await generateDraft(text, deps.reply);
   switch (r.kind) {
-    case "answer":
-      return { ok: true, draft: r.text };
+    case "draft":
+      return r.warnings.length ? { ok: true, draft: r.text, warnings: r.warnings.map(warningText) } : { ok: true, draft: r.text };
     case "handoff":
       return { ok: true, draft: r.text, note: NOTES[r.reason] };
     case "invalid":

@@ -231,3 +231,9 @@ table.apps { width: 100%; border-collapse: collapse; background: var(--paper); b
 @media (max-width: 560px) { .cal-list li { grid-template-columns: 1fr; gap: 4px; } }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* AI 답변 초안: 경고 목록과 "확인했습니다" */
+.warn-list { margin: 0; padding-left: 1.2em; }
+.warn-list li { margin: 4px 0; }
+.confirm-check { display: flex; gap: 8px; align-items: center; min-height: 44px; font-weight: 600; }
+.confirm-check input { width: 20px; height: 20px; }

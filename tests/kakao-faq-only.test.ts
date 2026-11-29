@@ -34,7 +34,7 @@ async function fake(select: FakeReply, other: FakeReply = { content: "50% 할인
   return { f, reply: { llm: { baseUrl: f.baseUrl, model: "m", apiKey: null, timeoutMs: 1000 }, faq: () => FAQ } };
 }
 
-describe("KAKAO_REPLY_MODE (직し 3: 카카오는 faq-only 만)", () => {
+describe("KAKAO_REPLY_MODE (直し 3: 카카오는 faq-only 만)", () => {
   it("비움·faq-only 만 받는다", () => {
     expect(() => kakaoConfigFromEnv({})).not.toThrow();
     expect(() => kakaoConfigFromEnv({ KAKAO_REPLY_MODE: "" })).not.toThrow();

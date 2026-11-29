@@ -9,10 +9,15 @@ export function ReplyDraftClient() {
   const [message, setMessage] = useState("");
   const [draft, setDraft] = useState("");
   const [copied, setCopied] = useState<"idle" | "ok" | "fail">("idle");
+  // 直し 3: 경고가 있는 초안은 "확인했습니다" 를 누른 뒤에만 복사할 수 있다
+  const [confirmed, setConfirmed] = useState(false);
+  const warnings = state.ok === true ? (state.warnings ?? []) : [];
+  const needsConfirm = warnings.length > 0;
 
   useEffect(() => {
     if (state.ok === true) setDraft(state.draft);
     setCopied("idle");
+    setConfirmed(false);
   }, [state]);
 
   async function copy() {
@@ -54,14 +59,31 @@ export function ReplyDraftClient() {
           </p>
         )}
         {state.ok === true && state.note && <p className="banner banner-warn">{state.note}</p>}
+        {needsConfirm && (
+          <div className="banner banner-warn" role="alert">
+            <p>
+              <strong>보내기 전에 확인할 것</strong> (초안은 AI 가 쓴 그대로입니다)
+            </p>
+            <ul className="warn-list">
+              {warnings.map((w, i) => (
+                <li key={i}>{w}</li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
 
       {state.ok === true && (
         <div className="field">
           <label htmlFor="draft">답변 초안 (고쳐서 쓸 수 있어요)</label>
           <textarea id="draft" rows={6} value={draft} onChange={(e) => setDraft(e.target.value)} />
+          {needsConfirm && (
+            <label className="confirm-check">
+              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> 위의 경고를 읽고 초안을 확인했습니다
+            </label>
+          )}
           <div>
-            <button type="button" onClick={copy} disabled={!draft}>
+            <button type="button" onClick={copy} disabled={!draft || (needsConfirm && !confirmed)}>
               복사하기
             </button>{" "}
             <span className="muted" aria-live="polite">

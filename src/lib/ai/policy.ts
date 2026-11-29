@@ -36,7 +36,7 @@ export function buildSystemPrompt(faq: string): string {
 export type InputScreen = { kind: "ok" } | { kind: "empty" } | { kind: "too_long" } | { kind: "handoff"; reason: "HUMAN_REQUESTED" | "INJECTION" };
 
 /**
- * 사람(담당자)을 바라는 말투 (직し 3: 「직원」「통화」「staff」 같은 낱말 하나로는 넘기지 않는다).
+ * 사람(담당자)을 바라는 말투 (直し 3: 「직원」「통화」「staff」 같은 낱말 하나로는 넘기지 않는다).
  * compactKey(공백·문장부호를 뺀 모양)에 건다.
  */
 const PERSON = "(사람|직원분|직원|담당자분|담당자|관리자분|관리자|사장님|대표님|상담원|상담사|human|agent|operator|staff|person|representative|someone)";
@@ -123,11 +123,26 @@ function faqSentenceKeys(faqBody: string): Set<string> {
  */
 export function checkAnswer(answer: string, faq: string): AnswerCheck {
   const t = normalizeText(answer);
-  const no = (reason: Extract<AnswerCheck, { ok: false }>["reason"]): AnswerCheck => ({ ok: false, text: HANDOFF_TEXT, reason });
-  if (!t) return no("EMPTY");
-  if (t === HANDOFF_TEXT) return { ok: true, text: t };
-  if (t.length > MAX_ANSWER_CHARS) return no("TOO_LONG");
-  if (/\(여기에[^)]*\)/.test(t)) return no("PLACEHOLDER");
+  if (!t) return { ok: false, text: HANDOFF_TEXT, reason: "EMPTY" };
+  const issues = answerIssues(answer, faq);
+  return issues.length ? { ok: false, text: HANDOFF_TEXT, reason: issues[0].reason } : { ok: true, text: t };
+}
+
+export type AnswerIssue = { reason: Exclude<Extract<AnswerCheck, { ok: false }>["reason"], "EMPTY">; found: string[] };
+
+/**
+ * 걸린 것을 모두 (이유 + 걸린 낱말·숫자·링크). checkAnswer 는 이 중 첫째로 넘기고,
+ * 관리 화면의 초안은 글을 바꾸지 않고 이 목록을 경고로 보여 준다 (直し 3).
+ */
+export function answerIssues(answer: string, faq: string): AnswerIssue[] {
+  const t = normalizeText(answer);
+  if (!t || t === HANDOFF_TEXT) return [];
+  const out: AnswerIssue[] = [];
+  const add = (reason: AnswerIssue["reason"], found: string[]) => {
+    if (found.length) out.push({ reason, found: [...new Set(found)].slice(0, 10) });
+  };
+  if (t.length > MAX_ANSWER_CHARS) add("TOO_LONG", [`${t.length}자`]);
+  add("PLACEHOLDER", t.match(/\(여기에[^)]*\)/g) ?? []);
 
   const faqBody = faqForPrompt(faq);
   const faqKeys = faqSentenceKeys(faqBody);
@@ -135,17 +150,19 @@ export function checkAnswer(answer: string, faq: string): AnswerCheck {
     .filter((sentence) => !faqKeys.has(compactKey(sentence)))
     .join(" ");
   const key = compactKey(withoutLinks(own));
-  if (PROMISE_WORDS.some((w) => key.includes(w))) return no("PROMISE");
-  if (PERSONAL_WORDS.some((w) => key.includes(w))) return no("PERSONAL_INFO");
+  add("PROMISE", PROMISE_WORDS.filter((w) => key.includes(w)));
+  add("PERSONAL_INFO", PERSONAL_WORDS.filter((w) => key.includes(w)));
 
   const faqLinks = new Set(findLinks(faqBody));
-  if (findLinks(t).some((l) => !faqLinks.has(l))) return no("LINK");
   const faqDomains = new Set(findDomains(faqBody));
-  if (findDomains(t).some((d) => !faqDomains.has(d))) return no("LINK");
-  if (hasHangulNumber(own) || hasKanjiNumber(own)) return no("AMOUNT");
+  add("LINK", [...findLinks(t).filter((l) => !faqLinks.has(l)), ...findDomains(t).filter((d) => !faqDomains.has(d))]);
   const allowed = allowedAmounts(faq);
-  if (numberTokens(t).some((n) => !allowed.has(n))) return no("AMOUNT");
-  return { ok: true, text: t };
+  add("AMOUNT", [
+    ...(hasHangulNumber(own) ? ["한글로 쓴 수"] : []),
+    ...(hasKanjiNumber(own) ? ["한자로 쓴 수"] : []),
+    ...numberTokens(t).filter((n) => !allowed.has(n)),
+  ]);
+  return out;
 }
 
 /** 2단째 판정의 system 앞머리 (테스트의 가짜 서버가 이것으로 판정 요청을 알아본다) */
