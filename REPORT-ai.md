@@ -272,3 +272,56 @@ f61237f（= master）からの続き。同じ worktree・ブランチ。1 つず
 - `llama-server` の考えを切るオプションの名前（`--reasoning off`／`--reasoning-budget 0`）は版による。README には両方を書いた。
 - L3 は直していない。
 - この直しのレビューはまだ。
+
+---
+
+## 直し 5（REVIEW-ai.md「再検収 4」の低ののこり、Orca task_f8f13bee35cc）
+
+- master = ab1e18d（feat/ai-reply と同じ）からの続き。1 つずつコミットし、どれも赤を先に確かめた。
+- コミットの数: `git rev-list --count master..feat/ai-reply` → **6**（この REPORT のコミットをふくむ）。
+
+| 項目 | 直し | テスト（赤 → 緑） |
+|---|---|---|
+| **T1** 関係のない 400 でも「reasoning_effort をことわる」と覚える | 400／422 のとき、エラーの本文（2000 字まで）に `reasoning` があるときだけ、項目なしで 1 回やりなおす。覚えるのは、そのやりなおしが**成功したときだけ**。本文に `reasoning` がない 400 は、やりなおさずに `BAD_RESPONSE` にして、覚えない。再検収の例（1 回めだけ `context too long` の 400）では、やりなおしは成功しうるので、「成功したときだけ」だけでは足りない。そのため 2 つの条件を両方入れた | `ai-llm.test.ts`: 1 回めだけ `context too long` → BAD_RESPONSE。次の要求にも項目が付く（`[true,true]`）。いつも `unknown field: reasoning_effort` で 400 → 2 要求で BAD_RESPONSE。次も項目が付く（`[true,false,true,false]`）。llama.cpp のつもりの、項目だけをことわるサーバー → 前と同じ（2 回めから項目なし）。直す前は 2 件が赤 |
+| **T2** `LLM_REASONING`・`LLM_MAX_TOKENS` がまちがっていても起動が止まらない | `validateAiEnv` が `llmConfigFromEnv` も呼ぶ（`src/lib/server.ts` → `instrumentation.ts` で止まる）。`LLM_REASONING`・`LLM_MAX_TOKENS` は、`LLM_BASE_URL` がなくても先に調べる。`LLM_BASE_URL`・`LLM_TIMEOUT_MS` のまちがいも、起動で止まるようになった（`KAKAO_REPLY_MODE` と同じ形） | `ai-llm.test.ts`: `validateAiEnv` に 6 とおりのまちがった値 → 投げる。空・正しい値 → 通す。テストの名前「이상한 값은 시작할 때 멈춘다」が、いまの動きと合った。本物のサーバーでも確かめた（下）。直す前は 6 件が赤 |
+| **S1'** 新しい言い方 | **人をのぞむ 14 例はすべて引きつぎ**。**ふつうの質問 11 例は通る**。どちらにも取れる 1 例は引きつぎの側にした（12 例＝11＋1）。直した中身は次のとおり。PERSON に 인간・책임자・매니저・manager を足した。얘기・이야기・대화・말 は、望む言い方の終わり（하고싶・할래・원해・부탁 …）が付くときだけ数える。`랑` と、前に付く `직접` を許す。답변원해・연락바랍・pls・`<人>좀`（文の終わり）を足した。자동응답 말고・`Is there a real human`・代わりの人 も足した。せばめたのは次のとおり。`사람없어` は文の終わりだけ。`기계말고` は外した。`I want … someone` は文の終わりだけ。`担当者` は「代わ・話・つない・お願い・呼」と組んだときだけ | `ai-policy.test.ts`: 14＋11＋1。広げても止めないかのガードとして、`관리회사 담당자랑 이야기해야 하나요?`・`청소하는 사람이랑 같이 있어야 하나요?`・`직원이랑 같이 와요?`・`매니저 이름이 뭐예요?`・`인간적인 서비스네요` → 通る。前の 12＋22＋20 例もそのまま通る。直す前は 15 件が赤（ぬけ 10・止めすぎ 5） |
+| **形ちがいの考えのタグ** | `<think>`・`<thinking>`・`<reasoning>`・`<thought>` を取りのぞく（大文字小文字・属性つき・タグの中の空白・開き閉じの名前がちがう組も）。閉じのタグだけ・閉じていない開きのタグにも効く。`<thinkpad>` などのちがう言葉は消さない | `ai-llm.test.ts`: 9 とおり＋消さない 1 とおり。直す前は 7 件が赤 |
+| **.env.example 2 つ** | `KAKAO_REPLY_MODE` の説明の 1 行を、`sed -i 's\|^<古い行>$\|# 카카오 자동 답은 faq-only 뿐 (비우거나 faq-only. llm 은 앱이 시작하지 않는다)\|'` で置きかえた。ファイルは表示していない | 確かめは `git diff --stat` だけ（`.env.example` 1+/1-、`deploy/nas/.env.example` 1+/1-）。`grep -c` の数は、新しい行が 1・1、古い行が 0・0。`nas-compose.test.ts` は 23 件 pass |
+
+### どちらにも取れる例（引きつぎの側にした）
+- `사람이 답하는 건가요?`: 「人が答えているのか」という問いとも、「人に答えてほしい」とも読める。指示どおり引きつぎの側にした（`사람이(답|대답|응답)`）。
+- そのほか、言い方の一覧には次の形がある。足すたびに、ぬけと止めすぎが入れかわるので、一覧だけで決めない。
+  - `상담원`・`상담사` が出たら、いつも引きつぎ（例: `상담원 몇 시까지 근무해요?`）
+  - `<人>…불러`（例: `이삿짐 옮기는 사람 불러야 하나요?`）
+- いちばんの手当ては 2 つ。カカオの「상담 연결」ボタン（README-ko 11 章 6 段）と、本物のモデルが当てはまらない問いで `0` を選ぶこと。
+
+### 本物のサーバーで確かめた（T2）
+- `LLM_REASONING=maybe … node server.mjs` → **終了 1**。ログは `startup failed: LLM_REASONING 은 off(기본) 또는 on 입니다`。
+- `LLM_MAX_TOKENS=99999 …` → **終了 1**。ログは `startup failed: LLM_MAX_TOKENS 는 16~8192 사이의 숫자입니다`。
+- 再検収 4 では、20 秒たっても動いたままだった。
+
+### ためし（コマンドと終了コード）
+
+| コマンド | 終了 | 結果 |
+|---|---|---|
+| 赤の確かめ: `pnpm exec vitest run tests/ai-llm.test.ts`（T1）／同（T2）／`tests/ai-policy.test.ts`（S1'）／`tests/ai-llm.test.ts`（タグ） | 1 | 2／6／15／7 件が赤 |
+| `sed -i …`（.env.example 2 つ）・`git diff --stat`・`grep -c` | 0 | 上のとおり |
+| `docker run -d --name cleancare-ai-pgtest -e POSTGRES_PASSWORD=*** … -p 127.0.0.1:55436:5432 postgres:17-alpine` | 0 | 前もってあった同じ名前のコンテナは 0 |
+| `pnpm exec tsc --noEmit` | 0 | |
+| `pnpm exec vitest run`（PGlite） | 0 | **21 ファイル 625 件 pass** |
+| `TEST_DATABASE_URL=postgres://intake:***@127.0.0.1:55436/intake_test pnpm exec vitest run` | 0 | **21 ファイル 625 件 pass**。`t_*` の schema は 0、`xact_commit`=3365 |
+| `pnpm exec next build` | 0 | `ƒ /admin/reply-draft`・`ƒ /api/kakao/skill` |
+| `docker stop cleancare-ai-pgtest`、`docker rm -v cleancare-ai-pgtest` | 0 | 自分の名前のコンテナは 0 |
+| `LLM_REASONING=maybe`／`LLM_MAX_TOKENS=99999 … timeout 60 node server.mjs` | 1／1 | 起動で止まる（上） |
+| `rm -rf -- <scratch>/fix5/data` | 0 | worktree の外 |
+
+### 作業のとちゅうで起きたこと
+- S1' の直しで、python の置きかえの終わりの目印をまちがえた。`const PERSONAL_WORDS` まで消したため、`INJECTION`・`screenInput`・`AnswerCheck`・`PROMISE_WORDS` も消えた（テストが 342 件赤になって気づいた）。
+- `git show HEAD:src/lib/ai/policy.ts` を scratchpad に出し、そこに新しい `HUMAN_PATTERNS` だけをはめなおした。checkout・restore・stash は使っていない。
+- `git diff` で、変わったのが `PERSON`〜`HUMAN_PATTERNS` だけなのを確かめてからコミットした。
+
+### 残り
+- 本物の LLM にはつないでいない（127.0.0.1:11434・8080 をふくむ）。T1 が Ollama・llama.cpp で、どんな本文の 400 を返すかは見ていない。`reasoning` という言葉がないエラーだと、やりなおさない（前と同じく `BAD_RESPONSE`）。
+- L3 は直していない。
+- `REPORT-ollama.md`・`tsconfig.tsbuildinfo`・`REVIEW-ai.md` はコミットしていない。
+- この直しのレビューはまだ。
