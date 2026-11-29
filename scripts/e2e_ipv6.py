@@ -4,6 +4,7 @@
 
 사용: BASE=http://127.0.0.1:3330 ADMIN_USER=owner ADMIN_PASS=... python3 scripts/e2e_ipv6.py
 """
+import json
 import os
 import sys
 from datetime import date, timedelta
@@ -60,19 +61,35 @@ with sync_playwright() as p:
     def try_login(ip, password):
         ctx = browser.new_context(locale="ko-KR", extra_http_headers={"X-Forwarded-For": f"6.6.6.6, {ip}"})
         pg = ctx.new_page()
+        got = {}
+
+        # server action 의 POST 를 Playwright 의 HTTP 로 대신 보내 원래 바이트를 받는다
+        # (브라우저 쪽 응답 본문은 text/x-component 에 charset 이 없어 글자가 깨진다)
+        def on_route(route):
+            if route.request.method != "POST":
+                return route.continue_()
+            r = route.fetch()
+            got["status"] = r.status
+            got["raw"] = r.body().decode("utf-8")
+            got["cookie"] = "cc_admin=" in (r.headers.get("set-cookie") or "")
+            route.fulfill(response=r)
+
+        pg.route("**/admin/login", on_route)
         pg.goto(f"{BASE}/admin/login")
         pg.fill("#username", USER)
         pg.fill("#password", password)
-        with pg.expect_response(lambda r: r.request.method == "POST" and "/admin/login" in r.url) as info:
+        with pg.expect_response(lambda r: r.request.method == "POST" and "/admin/login" in r.url):
             pg.click("button.primary")
-        resp = info.value
-        try:
-            body = resp.text()
-        except Exception:
-            body = ""
-        cookie = "cc_admin=" in (resp.all_headers().get("set-cookie") or "")
+        body = ""
+        for line in got.get("raw", "").splitlines():
+            head, _, rest = line.partition(":")
+            if head.isdigit() and rest.startswith("{"):
+                try:
+                    body = json.loads(rest).get("error") or body
+                except ValueError:
+                    pass
         ctx.close()
-        return resp.status, body, cookie
+        return got.get("status"), body, got.get("cookie", False)
 
     wrong = [try_login(f"2001:db8:ef:1::{i + 1:x}", "wrong-password-x") for i in range(5)]
     check(
