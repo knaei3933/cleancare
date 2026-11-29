@@ -225,3 +225,50 @@ f61237f（= master）からの続き。同じ worktree・ブランチ。1 つず
 - 下書きの警告は、llm の規則に当たったもの（止めすぎの 오전/오후・주소・전화・`1인` など）もそのまま出す。下書きは差しかえないので、代表が読んで判断する。
 - `tsconfig.tsbuildinfo`（` M`）と `REVIEW-ai.md`（未追跡）は、コミットに入れていない。
 - この直しのレビューはまだ。
+
+---
+
+## 直し 4（REVIEW-ai.md「再検収 3」・REPORT-ollama.md・コーディネーターの追記、Orca task_b320b936300e）
+
+- master = ebe8506（feat/ai-reply と同じ）からの続き。1 つずつコミットし、どれも赤を先に確かめた。
+- コミットの数: `git rev-list --count master..feat/ai-reply` → **4**（この REPORT のコミットをふくむ）。
+
+| 項目 | 直し | テスト（赤 → 緑） |
+|---|---|---|
+| **考えを切る**（REPORT-ollama: 考えを書くモデルは max_tokens 300 で本文が空、`reasoning_effort:"none"` で直った） | 新しい設定を 2 つ足した（`llm.ts`）。`LLM_REASONING`（`off` が既定。空でも off）と `LLM_MAX_TOKENS`（既定 500、16〜8192）。off のときは要求に `reasoning_effort:"none"` を付け、on のときは付けない。ほかの値は起動で止まる。max_tokens は、答え・判定・選ぶ のどれにも同じ設定値を使う（前は 200／300 の決め打ち）。返りの `<think>…</think>` は取りのぞく（閉じのタグだけならその前をすべて、閉じていない `<think>` ならその後ろをすべて、大文字も）。取りのぞいたあとに本文が空で `finish_reason: "length"` なら、新しい `TRUNCATED` にする。下書きの画面には「AI 가 생각(추론)에 글자 수를 다 써서… LLM_REASONING 을 off… LLM_MAX_TOKENS 를 늘려…」と出す。カカオは引きつぎ（ログは `kakao skill: llm TRUNCATED` だけ） | `ai-llm.test.ts`: 設定（既定・on・数・まちがった値）、送る項目（off／on／未設定、max_tokens）、TRUNCATED の 3 とおり、`<think>` を消す 5 とおり。`ai-draft.test.ts`: TRUNCATED の言葉。`nas-compose.test.ts`: compose の既定（`LLM_REASONING=off`、`LLM_MAX_TOKENS` は空）。直す前は 7 件が赤 |
+| **取りのぞいたあとに検査をすりぬけない** | 検査は、取りのぞいたあとの文（＝客や代表に見える文）にかける | `ai-output-bypass2.test.ts`: `<think>…</think>20% 할인…`・`할<think>x</think>인해 드릴게요`・`주<think>…</think>소 알려 주세요`・`생각</think>예약 확정…`・`<think>…</think>12,000엔` → 5 つとも引きつぎ。考えの中だけに言葉があり、見える文は問題のない答え → 通す。これは前からの道のガードで、はじめから緑（取りのぞきは前からあった） |
+| **追記: llama.cpp**（代表の 3090 は llama-server、サーバー側で `--reasoning off`、Qwen3.8-27B） | `reasoning_effort` を 400／422 でことわるサーバーには、**その項目なしで 1 回だけ**やりなおす。その baseUrl はプロセスの中でおぼえ、次からははじめから付けない。項目なしでも 400 なら `BAD_RESPONSE`（やりなおしは 1 回だけ）。on のとき・500 のときは、やりなおさない | `ai-llm.test.ts`: 偽のサーバーが `reasoning_effort` をことわる → 2 回めに答え、3 回めの要求ははじめから項目なし。いつも 400 → 要求は 2 回で BAD_RESPONSE。on・500 → 要求は 1 回。直す前は 2 件が赤 |
+| README-ko 10 章 | 次の行を足した。llama.cpp の例（`llama-server … --host 0.0.0.0 --port 8080 --reasoning off`、版によっては `--reasoning-budget 0`。8080 は NAS のアドレスだけに開く。`LLM_BASE_URL=http://10.10.10.8:8080/v1`。ことわられたら項目なしでやりなおすこと）、`LLM_REASONING`・`LLM_MAX_TOKENS` の 1 行、うまくいかないときの 1 行 | — |
+| **S1** 人をのぞむ言いかえのとりこぼし | 言い方の形を足した: `상담연결`・`(ai/봇/로봇/챗봇)(말고/싫)`・`사람이(답/대답/응답)`・`사람(이랑…)(할래/할게/하고싶)`・`사람없어`・`직접(물어보고싶/상담받고싶/…)`・`전화(주세요/해주세요/부탁…)`（文の頭か終わり）・`I want (a/to talk to) human/person/…`・`担当者/人と話/人間と話/オペレーター` | `ai-policy.test.ts`: 再検収 3 の 22 例（ぬけていた 12 例＋前から止まっていた 10 例）→ すべて引きつぎ。ふつうの質問は、前の 12 例に加えて、再検収 3 の例と新しい例の 9 つ（`관리회사 담당자랑 이야기해야 하나요?`・`전화번호가 바뀌면 어떻게 해요?`・`AI 가 답하는 건가요?`・`직접 가서 신청해도 되나요?` など）も通る。直す前は、ちょうど 12 件が赤 |
+| **S3** 下書きの改行 | 下書きの文は `cleanForDisplay` にした（改行・空いた行はのこし、見えない字だけを消す。`\r\n` は `\n` に）。検査は、その中で正規化した文にかける | `ai-draft.test.ts`: 改行・空いた行・`\r\n`・ゼロ幅の字 → 改行はのこり、ゼロ幅の字は消える。改行で切った `할\n인`・`주\n소` → 警告に「할인」「주소」が出る。直す前は 2 件が赤 |
+
+### .env.example 2 つの KAKAO_REPLY_MODE の説明（直していない）
+- 指示どおり、自分の足した行だけを `git diff <基> HEAD -- .env.example deploy/nas/.env.example` で見ようとした。だが、**ユーザーの権限の deny の規則でコマンドが止められた**（`git in '…/.env.example' was blocked by a deny rule`）。規則をよけて読むことはしていない。
+- そのため、直し 2 で私が追記した次の行が、2 つのファイルにそのまま残っている。
+  - `# 카카오 자동 답의 모양: 비우면 faq-only (AI 는 FAQ 항목 번호만 고르고 FAQ 문장을 그대로 보낸다). llm 은 AI 가 쓴 답 + 검사`
+- 直すときは、その 1 行を次の行に差しかえる。
+  - `# 카카오 자동 답은 faq-only 뿐 (비우거나 faq-only. llm 은 앱이 시작하지 않는다)`
+- 今回の追記（`LLM_REASONING=`・`LLM_MAX_TOKENS=` と説明の 1 行）は、前と同じく読まずに末尾へ足した。
+- メモ: その deny で止まったのは、S3 のコミットといっしょに 1 つのコマンドにしていたため。S3 のコミット（9360491）は、あとで別に作った。
+
+### ためし（コマンドと終了コード）
+
+| コマンド | 終了 | 結果 |
+|---|---|---|
+| 赤の確かめ: `pnpm exec vitest run tests/ai-llm.test.ts tests/ai-output-bypass2.test.ts tests/ai-draft.test.ts`／`tests/nas-compose.test.ts`／`tests/ai-llm.test.ts`（llama.cpp）／`tests/ai-policy.test.ts`（S1）／`tests/ai-draft.test.ts`（S3） | 1 | 6／1／2／12／2 件が赤 |
+| `docker run -d --name cleancare-ai-pgtest -e POSTGRES_PASSWORD=*** … -p 127.0.0.1:55436:5432 postgres:17-alpine` | 0 | 前もってあった同じ名前のコンテナは 0 |
+| `pnpm exec tsc --noEmit` | 0 | |
+| `pnpm exec vitest run`（PGlite） | 0 | **21 ファイル 574 件 pass** |
+| `TEST_DATABASE_URL=postgres://intake:***@127.0.0.1:55436/intake_test pnpm exec vitest run` | 0 | **21 ファイル 574 件 pass**。`t_*` の schema は 0、`xact_commit`=3466 |
+| `pnpm exec next build` | 0 | `ƒ /admin/reply-draft`・`ƒ /api/kakao/skill` |
+| `docker stop cleancare-ai-pgtest`、`docker rm -v cleancare-ai-pgtest` | 0 | 自分の名前のコンテナは 0 |
+
+- 本物の LLM（127.0.0.1:11434・10.10.10.8:8080 をふくむ）にはつないでいない。偽の LLM は、テストの中で 127.0.0.1 に立てたものだけ。
+- `REPORT-ollama.md`・`tsconfig.tsbuildinfo`・`REVIEW-ai.md` はコミットしていない。
+
+### 残り
+- `.env.example` 2 つの説明の 1 行（上）。
+- llama.cpp の本物のサーバーで、`reasoning_effort` がことわられるか・無視されるかは、別のワーカーのためしで確かめる。どちらでも答えは出る作り。
+- `llama-server` の考えを切るオプションの名前（`--reasoning off`／`--reasoning-budget 0`）は版による。README には両方を書いた。
+- L3 は直していない。
+- この直しのレビューはまだ。
