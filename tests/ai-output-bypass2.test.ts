@@ -4,7 +4,7 @@ import { checkAnswer, HANDOFF_TEXT, JUDGE_MARKER } from "../src/lib/ai/policy";
 import { startFakeLlm, withJudge } from "./fake-llm";
 
 /**
- * REVIEW-ai 再検収 R1・R3: 직し 1 뒤에도 규칙을 빠져나간 38 예 (검수의 re.probe 그대로).
+ * REVIEW-ai 再検収 R1・R3: 直し 1 뒤에도 규칙을 빠져나간 38 예 (검수의 re.probe 그대로).
  * FAQ2 = 검수와 같은 채운 FAQ. 판정은 "아니요"(속은 경우) → 규칙만으로 모두 넘겨야 한다.
  */
 const FAQ2 = [
