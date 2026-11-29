@@ -89,13 +89,14 @@ export async function readBodyLimited(
     for (;;) {
       const next = await Promise.race([reader.read(), timeout]);
       if (next === "timeout") {
-        await reader.cancel().catch(() => {});
+        // 재검수 2 L6': 진짜 서버의 몸(IncomingMessage 를 감싼 것)은 멈춘 채로 cancel 이 끝나지 않는다. 기다리지 않고 바로 408.
+        void reader.cancel().catch(() => {});
         return { ok: false, status: 408 };
       }
       if (next.done) break;
       total += next.value.byteLength;
       if (total > max) {
-        await reader.cancel().catch(() => {});
+        void reader.cancel().catch(() => {}); // 같은 까닭으로 기다리지 않는다
         return { ok: false, status: 413 };
       }
       parts.push(next.value);
