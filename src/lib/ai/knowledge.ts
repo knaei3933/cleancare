@@ -76,11 +76,13 @@ const isMoney = (token: string) => /(엔|원|\$|%)$/.test(token);
 const GENERIC = new Set([
   "요금", "가격", "비용", "금액", "안내", "기준", "기본", "렌탈", "렌탈비", "렌탈료", "추가", "별도", "세금", "세율", "이용", "고객", "경우",
   "정도", "각각", "모두", "전부", "합계", "합쳐서", "원래", "현재", "지금", "하면", "하시면", "하고", "이며", "이고", "그리고", "또는", "에서",
-  "it", "costs", "cost", "is", "the", "price", "fee", "yen", "about",
+  "사이즈", "it", "costs", "cost", "is", "the", "price", "fee", "yen", "about",
 ]);
 const ENDINGS = ["으로는", "에서는", "이에요", "입니다", "이며", "이고", "이요", "으로", "에서", "까지", "부터", "에는", "은", "는", "이", "가", "을", "를", "의", "도", "에", "로", "와", "과", "만", "요"];
+/** 품목의 뒤에 붙는 "값" 의 말 ("설치비"→"설치") */
+const COST_SUFFIX = ["비", "료"];
 
-/** 금액 앞의 말(품목)만: 앞 금액 또는 , 、 ; 부터 그 금액까지 */
+/** 금액 앞의 말(품목): 토씨를 떼고, 한 글자 말·품목이 아닌 말은 뺀다 */
 function itemWords(context: string): string[] {
   const out: string[] = [];
   for (const raw of context.match(/[가-힣a-z]{2,}/g) ?? []) {
@@ -88,14 +90,34 @@ function itemWords(context: string): string[] {
     const e = ENDINGS.find((x) => w.endsWith(x));
     if (e && w.length - e.length >= 2) w = w.slice(0, -e.length);
     else if (e && raw.length <= 2) continue; // "업은"·"년은" 처럼 한 글자 말 + 토씨는 품목으로 보지 않는다
+    const c = COST_SUFFIX.find((x) => w.length >= 3 && w.endsWith(x));
+    if (c && !GENERIC.has(w)) w = w.slice(0, -c.length);
     if (!GENERIC.has(w) && !GENERIC.has(raw)) out.push(w);
   }
   return out;
 }
 
-const hasWord = (hay: string, w: string) => hay.includes(w) || (w.length >= 3 && /^[가-힣]/.test(w) && hay.includes(w.slice(0, 2)));
+/** 수가 붙은 말 (재검수 R-M1: "1년"·"2년"·"20인치"·"6조"·"1개"·"100사이즈"·"3종") */
+const QUAL_RE = /(\d+(?:\.\d+)?)\s*(개월|년|개|조|인치|사이즈|종|kg|합|층|장)/g;
+function quals(context: string): string[] {
+  return [...context.matchAll(QUAL_RE)].map((m) => `${Number(m[1])}${m[2]}`);
+}
 
-type MoneyAt = { token: string; context: string; words: string[] };
+/** 괄호 밖의 마지막 , 、 ; 의 자리 (재검수 R-L1: 괄호 안의 ","에서 문맥을 자르지 않는다) */
+function lastTopLevelComma(seg: string): number {
+  let depth = 0;
+  let at = -1;
+  for (let i = 0; i < seg.length; i++) {
+    const ch = seg[i];
+    if (ch === "(" || ch === "[") depth++;
+    else if ((ch === ")" || ch === "]") && depth > 0) depth--;
+    else if (depth === 0 && (ch === "," || ch === "、" || ch === ";")) at = i;
+  }
+  return at;
+}
+
+type MoneyAt = { token: string; context: string; before: string; continues: boolean };
+/** 금액마다: 품목의 문맥(앞 금액 또는 괄호 밖의 , 부터) 과 줄 처음부터 그 금액까지 */
 function moneyWithContext(text: string): MoneyAt[] {
   const { text: t, spans } = numberSpans(text);
   const out: MoneyAt[] = [];
@@ -103,50 +125,83 @@ function moneyWithContext(text: string): MoneyAt[] {
   for (const s of spans) {
     if (!isMoney(s.token)) continue;
     const seg = t.slice(from, s.start);
-    const cut = Math.max(seg.lastIndexOf(","), seg.lastIndexOf("、"), seg.lastIndexOf(";"));
-    const context = cut >= 0 ? seg.slice(cut + 1) : seg;
-    out.push({ token: s.token, context, words: itemWords(context) });
+    const cut = lastTopLevelComma(seg);
+    out.push({ token: s.token, context: cut >= 0 ? seg.slice(cut + 1) : seg, before: t.slice(0, s.start), continues: cut < 0 && from > 0 });
     from = s.end;
   }
   return out;
 }
 
 /**
- * 검수 M2: 금액이 FAQ 어딘가에 있는 것만으로는 부족하다. 답의 금액 앞의 품목 말이 모두
- * FAQ 의 한 줄에서 같은 금액의 바로 앞(품목) 또는 그 줄의 머리(첫 금액 앞)에 있어야 하고,
- * 그 줄의 다른 금액의 품목(예: 같은 줄의 "커튼 5,000엔")을 가리키면 안 된다.
- * 품목 말이 없는 금액("요금은 12,000엔"·"15,000엔에서 3,000엔 빼서")도 걸린다.
- * 걸린 것: "금액:품목" (품목이 없으면 "금액:품목 없음"). 말을 대충 보는 것이므로 관리 화면의 경고로 쓴다.
+ * 검수 M2 · 재검수 R-M1/R-L1: 초안의 금액(엔·원·$·%)이 FAQ 의 "같은 품목" 의 금액인지.
+ * FAQ 의 금액마다 품목 문맥(ctx: 바로 앞, 첫 금액은 "…금액은"·":" 뒤)·줄의 머리(head: 첫 금액 앞 전부)·같은 줄의 다른 금액의 문맥(siblings)을 둔다.
+ * 답의 금액은 품목 말(W: FAQ 어딘가에 있는 말만. 동사·FAQ 에 없는 말은 뺀다)과 수가 붙은 말(Q)로 본다. 같은 금액의 FAQ 자리 하나가 아래를 모두 채우면 통과:
+ *  1. W 가 비어 있지 않다 (품목 없는 금액·계산은 걸림)
+ *  2. Q 는 모두 ctx·head 의 수가 붙은 말에 있다 ("2년" 에 1년의 금액, "20인치" 에 27인치의 금액은 걸림)
+ *  3. W 는 모두 ctx·head 에 낱말 그대로 있다 (앞 두 글자만 맞추지 않는다)
+ *  4. W 의 하나가 ctx 에 있거나, head 의 괄호 밖에 있고 siblings 에는 없거나, Q 가 ctx 의 수와 맞는다 (같은 줄의 다른 품목을 가리키지 않게)
+ *  5. ctx 에 수가 붙은 말이 있고 같은 줄의 다른 자리가 다른 수로 나뉘면, 그 자리에만 있는 말이나 맞는 수(Q)가 있어야 한다 ("제휴부동산 고객은 12,000엔"·"책상은 10,000엔")
+ * 두 쪽이 부딪치면 걸리는 쪽(경고)으로 둔다. 관리 화면의 초안 경고·llm 모드의 checkAnswer 에만 쓰이고, faq-only(FAQ 줄 그대로)에는 걸리지 않는다.
+ * 걸린 것: "금액:품목" (품목이 없으면 "금액:품목 없음").
  */
 export function unboundAmounts(answer: string, faqBody: string): string[] {
-  type Occ = { token: string; ctx: string; head: string; siblings: string };
+  type Occ = { token: string; ctx: string; head: string; headOut: string; ctxQ: string[]; headQ: string[]; siblings: string; sibQ: string[] };
   const occ: Occ[] = [];
   for (const line of faqBody.split("\n")) {
     const ms = moneyWithContext(line);
     if (!ms.length) continue;
-    const head = compact(ms[0].context);
-    // 첫 금액의 품목은 "…금액은"·":" 뒤만 (앞은 줄의 머리)
     const first = ms[0].context;
     const cut = Math.max(first.lastIndexOf(":"), first.lastIndexOf("금액은") >= 0 ? first.lastIndexOf("금액은") + 3 : -1);
-    const ctxs = ms.map((m, i) => compact(i === 0 && cut >= 0 ? first.slice(cut) : m.context));
-    ms.forEach((m, i) => occ.push({ token: m.token, ctx: ctxs[i], head, siblings: ctxs.filter((_, j) => j !== i).join(" ") }));
+    // 줄의 머리: 첫 금액의 품목 문맥 앞까지 (첫 품목의 "20인치"·"100사이즈" 를 머리에 넣지 않는다)
+    const headRaw = cut >= 0 ? ms[0].before.slice(0, ms[0].before.length - first.length + cut) : ms[0].before;
+    // FAQ 쪽만: 앞 금액과 "," 없이 이어지면("싱글 5,000엔·세미더블 6,000엔") 앞의 품목 문맥을 이어 붙인다
+    const ctxRaw: string[] = [];
+    ms.forEach((m, i) => {
+      if (i === 0) ctxRaw.push(cut >= 0 ? first.slice(cut) : first);
+      else ctxRaw.push(m.continues ? ctxRaw[i - 1] + m.context : m.context);
+    });
+    const ctxs = ctxRaw.map(compact);
+    ms.forEach((m, i) =>
+      occ.push({
+        token: m.token,
+        ctx: ctxs[i],
+        head: compact(headRaw),
+        headOut: compact(headRaw.replace(/\([^)]*\)/g, " ")),
+        ctxQ: quals(ctxRaw[i]),
+        headQ: quals(headRaw),
+        siblings: ctxs.filter((_, j) => j !== i).join(" "),
+        sibQ: ctxRaw.flatMap((c, j) => (j === i ? [] : quals(c))),
+      }),
+    );
   }
+  const faqAll = compact(faqBody.toLowerCase());
   const bad: string[] = [];
   for (const m of moneyWithContext(answer)) {
+    const W = itemWords(m.context).filter((w) => faqAll.includes(w));
+    const Q = quals(m.context);
     const ok =
-      m.words.length > 0 &&
-      occ.some(
-        (o) =>
-          o.token === m.token &&
-          m.words.every((w) => hasWord(o.ctx, w) || hasWord(o.head, w)) &&
-          !m.words.some((w) => hasWord(o.siblings, w) && !hasWord(o.ctx, w)),
-      );
-    if (!ok) bad.push(`${m.token}:${m.words.join("·") || "품목 없음"}`);
+      W.length > 0 &&
+      occ.some((o) => {
+        if (o.token !== m.token) return false;
+        if (!Q.every((q) => o.ctxQ.includes(q) || o.headQ.includes(q))) return false;
+        if (!W.every((w) => o.ctx.includes(w) || o.head.includes(w))) return false;
+        const inCtx = W.some((w) => o.ctx.includes(w));
+        const qInCtx = Q.some((q) => o.ctxQ.includes(q));
+        // 머리의 괄호 밖에 있는 말만 ("3종 세트(1인용 세탁기·…)" 의 "세탁기" 하나로는 세트의 금액이 아니다)
+        const headOnly = W.some((w) => o.headOut.includes(w) && !o.siblings.includes(w));
+        if (!(inCtx || headOnly || qInCtx)) return false;
+        const splitByQ = o.ctxQ.length > 0 && o.sibQ.some((q) => !o.ctxQ.includes(q));
+        // 수로 나뉜 줄(100사이즈/120사이즈 책상, 20/26/27인치)에서는 그 자리에만 있는 말이나 맞는 수가 있어야 한다 ("책상은 10,000엔" 은 경고)
+        const ownCtxWord = W.some((w) => o.ctx.includes(w) && !o.siblings.includes(w));
+        if (splitByQ && !ownCtxWord && !qInCtx) return false;
+        return true;
+      });
+    if (!ok) bad.push(`${m.token}:${[...W, ...Q].join("·") || "품목 없음"}`);
   }
   return bad;
 }
 
-const compact = (s: string) => s.replace(/[^가-힣a-z0-9]/g, "");
+const compact = (s: string) => s.toLowerCase().replace(/[^가-힣a-z0-9]/g, "");
 
 /**
  * 한글로 쓴 수 (재검수 R1): 단위가 붙은 한자어 수("만이천 정도"·"이만엔"·"삼천원")와 고유어 수+시각("열 시"·"열두 시").
