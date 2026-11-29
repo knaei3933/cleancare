@@ -113,3 +113,60 @@
 - 本物の小さいモデルで、2 段めの判定がどれだけ「아니요」と正しく答えるか（止めすぎないか）は、ためしていない。止めすぎるなら、FAQ の文をそのまま写す答え方にすると通りやすい。
 - オープンビルダーの画面で独自ヘッダを送れるか、callbackUrl の本当のホストは、つなぐ日に確かめる（L1 のログで見られる）。
 - この直しのレビューはまだ（自分では承認しない）。
+
+---
+
+## 直し 2（REVIEW-ai.md「再検収」への対応、Orca task_8bbd866772c1）
+
+f61237f（= master）からの続き。同じ worktree・ブランチ。1 つずつコミットし、どれも赤を先に確かめた。コミットの数: `git rev-list --count f61237f..feat/ai-reply` → **6**（この REPORT のコミットをふくむ）。
+
+| 指摘 | 直し | テスト（赤 → 緑） |
+|---|---|---|
+| **R1** 漢字の数・見えない字・scheme のないリンク・単位のないハングルの数 | 下の「R1 の中身」 | `tests/ai-output-bypass2.test.ts`: 再検収の 38 例（検収者の `re.probe.ts` そのまま、FAQ2 も同じ）を入れた。直す前は 61 件中 47 件が赤。判定が「아니요」（だまされた場合）でも、**規則だけで 38/38 が引きつぎ**。`checkAnswer` 単体でも、`generateReply` を通しても確かめた |
+| **L4** FAQ の例外が部分文字列で効く | 例外は「FAQ の 1 行・1 文・『名前: 値』の値」と**まるごと同じ**ときだけ | 同じファイル。`할인·환불은 해 드리`・`…해 드리지`・`예약 확정은 담당자가 전화로` → 引きつぎ。まるごと同じ文 → とおる |
+| **L5**（かるいものだけ） | 「꼭」1 語だけでは止めない（「꼭 그날」は止める） | 同じファイル。そのほかの止めすぎ（오전/오후・주소・전화・`1인`）は安全の向きなので残した |
+| **L2** 入りの検査（お客の文）の正規化 | `screenInput` も `normalizeText`・`compactKey` を通す。英語の human/agent/operator/staff と `통화` を足した。LLM に送るお客の文も正規化した文 | `tests/ai-policy.test.ts`: `상담 원 연결`・`상​담원`・`사장 님`・`직접 통화`・`talk to a human`・`human please`・`agent please`・初声フィラー・全角の HUMAN → 人へ。全角の `ｓｙｓｔｅｍ ｐｒｏｍｐｔ`・`disregard…`・ゼロ幅入りの `지시를 무시`・`규 칙 을 무 시 해`・改行入りの IGNORE → 書きかえとして引きつぎ。見えない字だけ → 空。ふつうの質問 3 例 → とおる。直す前は 14 件が赤 |
+| **R2** 2 回呼ぶと 5 分をこえる | 答え＋判定（faq-only では選ぶ 1 回）を、**1 つの締め切り `REPLY_DEADLINE_MS` = 240 秒**でくくる。こえたら引きつぎの文（reason `DEADLINE`）。`LLM_TIMEOUT_MS` の上限も 280000 → 240000。callback の POST の 10 秒を足しても 250 秒 < 5 分 | `tests/ai-deadline.test.ts`: 定数と和が 5 分未満・280000 は起動で止まる・答え 300ms＋判定 300ms で締め切り 450ms → `DEADLINE`（800ms 未満で返る）・答えの途中で締め切り → error でなく `DEADLINE`・締め切りの中ならそのまま |
+| **R3**（判断） | `KAKAO_REPLY_MODE`（下の「R3 の中身」） | `tests/kakao-faq-only.test.ts`（15 件）、`kakao-route.test.ts`（env を書かないと faq-only）、`nas-compose.test.ts`（compose の既定は `faq-only`） |
+| **L6**（かるい） | skill の本文を受けとる時間を 10 秒にした（`BODY_READ_TIMEOUT_MS`）。こえたら 408、64KiB をこえたら 413。どちらのときも読むのをやめる（`cancel`） | `tests/kakao-skill.test.ts`: 最初のかけらのあと止まる本文 → 408（1 秒未満、cancel されたこと）・大きい → 413・小さい → 本文 |
+| L3 | 直していない（この指示になかった。閉じる側に動く） | — |
+
+### R1 の中身（`normalize.ts`・`knowledge.ts`・`policy.ts`）
+- 見えない字: `\p{Default_Ignorable_Code_Point}` をすべてと、制御文字を消す。空白のたぐいは残して、あとで 1 つにまとめる。U+115F・1160・3164・FFA0・034F・FE00・FE0F・E0001・E007F・180B・2064・00AD・200B・FEFF の 14 字を、それぞれ「할?인」にはさんだテストがある。
+- 数は**「値＋単位」の組**で FAQ とくらべる。たとえば `15000엔`・`30000엔`（`3만 엔`）・`10:00`・`10시`・`23구`・`12000`（単位なし）。こうすると FAQ の数字（`10:00~19:00` の 10・19・00）を組みかえて `19일 10시`・`0엔` を作れない。
+- ハングルの数: 漢字語の数＋単位（`만이천 정도`・`이만엔`）と、固有語の数＋時（`열 시`・`열두 시`）は、いつも引きつぎ。
+- 漢字の数: `一万二千円`・`二万円` は、いつも引きつぎ。
+- ドメイン: scheme がなくても見る（`www.evil.example`・`open.kakao.com/o/…`・`hxxps://`）。FAQ にあるドメインでなければ引きつぎ。言葉と数を調べるときは、リンクとドメインを先に消す（`invalid` の中の `id` を誤って拾わないため）。
+- 言葉を足した:
+  - 約束・値引き: 무상・덤・빼드・안받・잡아두・맞춰드・확실・들를게・봬요・적용・요일・英語の曜日・no charge・on the house・come by・タダ・伺・曜日 など
+  - 個人情報: 생일・성함・몇호・위치・id・개인정보 など
+
+### R3 の中身（`src/lib/ai/faq-select.ts`・`kakao.ts`）
+- `faq-only`（**既定**。空でも、知らない値でもこれになる）: AI に FAQ の項目（`- ` で始まる行。空欄の行はのぞく）の番号を 1 つだけ選ばせる。お客にはその行の文を**そのまま**送る。返事が数字でない・0・範囲の外・空 → 引きつぎ（`NO_MATCH`）。送る前に `checkAnswer` も通す。AI が何を書いても、お客に出るのは FAQ の文か引きつぎの文だけになる。
+- `llm`: これまでの形（AI が書いた答え → 規則 → 判定）。
+- 管理画面の下書きは、これまでどおり AI が書いた下書きのまま。
+- compose の既定は `KAKAO_REPLY_MODE: ${KAKAO_REPLY_MODE:-faq-only}`。`.env.example` 2 つには、読まずに空の行を追記した。
+- README-ko 11 章 5 段の下に 1 行ずつ足した: faq-only と llm のちがい、FAQ を完成した文で書くこと、下書きは関係ないこと。FAQ のファイルの注意書きにも 1 行足した。
+
+### ためし（コマンドと終了コード）
+
+| コマンド | 終了 | 結果 |
+|---|---|---|
+| 赤の確かめ: `pnpm exec vitest run tests/ai-output-bypass2.test.ts`／`tests/ai-policy.test.ts`（L2）／`tests/ai-deadline.test.ts`／`tests/kakao-faq-only.test.ts`／`tests/nas-compose.test.ts`／`tests/kakao-skill.test.ts`（L6） | 1 | 47／14／4／モジュールなし／1／2 件が赤 |
+| `docker run -d --name cleancare-ai-pgtest -e POSTGRES_PASSWORD=*** … -p 127.0.0.1:55436:5432 postgres:17-alpine` | 0 | 前もってあった同じ名前のコンテナは 0 |
+| `pnpm exec tsc --noEmit` | 0 | |
+| `pnpm exec vitest run`（PGlite） | 0 | **20 ファイル 468 件 pass** |
+| `TEST_DATABASE_URL=postgres://intake:***@127.0.0.1:55436/intake_test pnpm exec vitest run` | 0 | **20 ファイル 468 件 pass**。`t_*` の schema は 0、`xact_commit`=2932 |
+| `pnpm exec next build` | 0 | `ƒ /admin/reply-draft`・`ƒ /api/kakao/skill` |
+| `docker stop cleancare-ai-pgtest`、`docker rm -v cleancare-ai-pgtest` | 0 | 自分の名前のコンテナは 0 |
+| `git rev-list --count f61237f..feat/ai-reply` | 0 | 6 |
+
+- `tsconfig.tsbuildinfo`（tsc・build が書きかえた ` M`）と `REVIEW-ai.md`（検収者のファイル、未追跡）は、コミットに入れていない。`git add` はファイルを名前で指定した。
+- 本物の LLM・カカオ・NAS・LAN にはつないでいない。偽の LLM は、テストの中で 127.0.0.1 に立てたものだけ。
+
+### 残り
+- L3（ON なのに秘密が 16 字未満のときのログ）は、この指示になかった。
+- 本物の小さいモデルでためしていないもの: faq-only で正しい番号を選べるか、llm で判定がどれだけまちがえるか。
+- 止めすぎ（L5 の残り: 오전/오후・주소・전화・`1인`）は、安全の向きなので残した。
+- オープンビルダーで独自ヘッダを送れるか、callbackUrl の実際のホストは、つなぐ日に確かめる（L1 のログで見られる）。
+- この直しのレビューはまだ。
