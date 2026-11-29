@@ -221,3 +221,49 @@ describe("直し 4 S1: 사람을 바라는 말투 22 예 (재검수 3) → 담�
     "직접 가서 신청해도 되나요?",
   ])("보통 질문은 그대로 (재검수 3 의 예 등): %s", (t) => expect(screenInput(t)).toEqual({ kind: "ok" }));
 });
+
+describe("直し 5 S1': 재검수 4 의 새 말투 (사람을 바라는 14 예 · 보통 질문 12 예)", () => {
+  const SEEK14 = [
+    "사람 연결 부탁해요",
+    "실제 상담사랑 대화하고 싶어요",
+    "Is there a real human?",
+    "대표님이랑 통화 원해요",
+    "담당자분 연락 바랍니다",
+    "직원이랑 직접 말하고 싶어요",
+    "인간이랑 얘기할래요",
+    "사람 답변 원해요",
+    "자동응답 말고요",
+    "책임자 바꿔 주세요",
+    "매니저랑 얘기하고 싶어요",
+    "답답해요 사람 좀",
+    "human pls",
+    "代わりの人をお願いします",
+  ];
+  it("14 예", () => expect(SEEK14).toHaveLength(14));
+  it.each(SEEK14)("→ 담당자에게: %s", (t) => expect(screenInput(t)).toEqual({ kind: "handoff", reason: "HUMAN_REQUESTED" }));
+
+  const ORDINARY11 = [
+    "집에 사람 없어도 청소 되나요?",
+    "주말에 사람 없어요, 열쇠 맡겨도 돼요?",
+    "청소기계 말고 손으로 해요?",
+    "I want someone to clean my room",
+    "管理会社の担当者に連絡が必要ですか?",
+    "전화번호가 바뀌었어요",
+    "AI 가 답하는 건가요?",
+    "봇이 몇 시까지 답해요?",
+    "담당자 이름이 뭐예요?",
+    "로봇청소기 말고 직접 청소하나요?",
+    "에어컨 청소도 되나요?",
+  ];
+  it("보통 질문 11 예 + 어느 쪽으로도 읽히는 1 예 = 12", () => expect(ORDINARY11).toHaveLength(11));
+  it.each(ORDINARY11)("보통 질문은 AI 로: %s", (t) => expect(screenInput(t)).toEqual({ kind: "ok" }));
+
+  it("어느 쪽으로도 읽히는 「사람이 답하는 건가요?」 는 담당자 쪽으로 (REPORT 에 적음)", () => {
+    expect(screenInput("사람이 답하는 건가요?")).toEqual({ kind: "handoff", reason: "HUMAN_REQUESTED" });
+  });
+
+  it.each(["관리회사 담당자랑 이야기해야 하나요?", "청소하는 사람이랑 같이 있어야 하나요?", "직원이랑 같이 와요?", "매니저 이름이 뭐예요?", "인간적인 서비스네요"])(
+    "넓히면서 막지 않게 지키는 보통 질문: %s",
+    (t) => expect(screenInput(t)).toEqual({ kind: "ok" }),
+  );
+});

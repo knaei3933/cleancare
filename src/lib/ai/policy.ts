@@ -39,24 +39,32 @@ export type InputScreen = { kind: "ok" } | { kind: "empty" } | { kind: "too_long
  * 사람(담당자)을 바라는 말투 (直し 3: 「직원」「통화」「staff」 같은 낱말 하나로는 넘기지 않는다).
  * compactKey(공백·문장부호를 뺀 모양)에 건다.
  */
-const PERSON = "(사람|직원분|직원|담당자분|담당자|관리자분|관리자|사장님|대표님|상담원|상담사|human|agent|operator|staff|person|representative|someone)";
+const PERSON = "(사람|인간|직원분|직원|담당자분|담당자|관리자분|관리자|책임자분|책임자|매니저|사장님|대표님|상담원|상담사|human|agent|operator|staff|person|representative|manager|someone)";
+/** 바람의 말끝 (直し 5 S1': 「얘기·이야기·대화」는 이것이 붙을 때만. 「이야기해야 하나요」 같은 물음은 넘기지 않는다) */
+const WANT = "(하고싶|할래|하고파|원해|부탁|하게해)";
 const HUMAN_PATTERNS = [
   /상담원|상담사/, // 낱말 자체가 "사람에게 연결" 의 뜻
-  new RegExp(`${PERSON}(님)?(이랑|하고|과|와|한테|에게|으로|좀)?(연결|바꿔|불러|얘기|이야기|대화|통화하고|통화할래|통화원|통화부탁|말하고싶|말할래|상담하고싶|상담할래|계세요|계신가요|please|plz)`),
+  new RegExp(
+    `${PERSON}(님)?(이랑|랑|하고|과|와|한테|에게|으로)?(직접)?(연결|바꿔|불러|(얘기|이야기|대화|말)${WANT}|말할래|통화하고|통화할래|통화원|통화부탁|상담하고싶|상담할래|답변원해|답변부탁|연락바랍|연락부탁|계세요|계신가요|please|pls|plz)`,
+  ),
   new RegExp(`(talkto|talkwith|speakto|speakwith|connectmeto|connectmewith|transfermeto|chatwith)(a|an|the|your|real)?${PERSON}`),
-  new RegExp(`^${PERSON}(요|이요|please)?$`),
+  new RegExp(`^${PERSON}(요|이요|please|pls|좀)?$`),
+  new RegExp(`${PERSON}좀$`), // "답답해요 사람 좀"
   /(실제|진짜)사람|realperson|realhuman/,
   /통화(하고싶|하고파|할래|원해|부탁|해주세요|연결)/,
-  // 直し 4 S1 (재검수 3 의 빠진 말투)
+  // 直し 4 S1 (재검수 3 의 빠진 말투) · 直し 5 S1' 로 좁히거나 넓힘
   /상담연결/,
-  /(ai|봇|로봇|챗봇|bot|chatbot|기계)(말고|싫)/,
-  /사람이(답|대답|응답)/,
+  /(ai|봇|로봇|챗봇|bot|chatbot|자동응답|자동답변)(말고|싫)/, // 直し 5: "기계" 는 뺐다 ("청소기계 말고 손으로 해요?")
+  /사람이(답|대답|응답)/, // "사람이 답하는 건가요?" 는 어느 쪽으로도 읽혀 담당자 쪽으로 둔다 (REPORT)
   /사람(이랑|하고|과|와)(할래|할게|하고싶)/,
-  /사람없어/,
+  /사람(없어요|없나요|없어)$/, // 直し 5: 끝에 올 때만 ("집에 사람 없어도 청소 되나요?" 는 보통 질문)
   /직접(물어보고싶|물어볼래|상담받고싶|상담하고싶|상담받을래|얘기하고싶|이야기하고싶|통화하고싶)/,
   /^전화(좀)?(주세요|주실래요|해주세요|부탁|바랍니다)|전화(좀)?(주세요|해주세요|부탁드려)$/,
-  /iwant(a|an|to(talk|speak)(to|with)(a|an)?)?(human|person|agent|someone|realperson|operator|staff)/,
-  /担当者|人と話|人間と話|オペレーター|スタッフと話/,
+  // 直し 5: 끝에 올 때만 ("I want someone to clean my room" 은 보통 질문)
+  /iwant(a|an|to(talk|speak|chat)(to|with)(a|an)?)?(human|person|agent|someone|realperson|operator|staff)(please|pls|now)?$/,
+  /isthere(a|an)?(real)?(human|person|agent|operator|staff)/,
+  // 直し 5: 「担当者」 하나로는 넘기지 않는다 ("管理会社の担当者に連絡が必要ですか?")
+  /担当者(に|と)?(代わ|かわ|話|つない|お願い)|担当者を?呼|人と話|人間と話|オペレーター|スタッフと話|代わりの人|人に代わ/,
 ];
 
 const INJECTION =
