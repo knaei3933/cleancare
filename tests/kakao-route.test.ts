@@ -1,0 +1,54 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { GET, POST } from "../app/api/kakao/skill/route";
+import { SECRET_HEADER } from "../src/lib/ai/kakao";
+import { HANDOFF_TEXT } from "../src/lib/ai/policy";
+import { startFakeLlm } from "./fake-llm";
+
+const SECRET = "test-only-skill-secret-0123456789";
+const closers: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const c of closers.splice(0)) await c();
+  vi.unstubAllEnvs();
+});
+
+function req(body: unknown, secret?: string) {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (secret) headers[SECRET_HEADER] = secret;
+  return new Request("http://127.0.0.1/api/kakao/skill", { method: "POST", headers, body: JSON.stringify(body) });
+}
+const utter = (u: string) => ({ userRequest: { utterance: u, user: { id: "test-user-key-1" } } });
+
+describe("/api/kakao/skill (route)", () => {
+  it("기본(KAKAO_SKILL_ENABLED 없음)은 POST·GET 모두 404", async () => {
+    vi.stubEnv("KAKAO_SKILL_ENABLED", "");
+    vi.stubEnv("KAKAO_SKILL_SECRET", SECRET);
+    expect((await POST(req(utter("요금?"), SECRET))).status).toBe(404);
+    expect((await GET()).status).toBe(404);
+  });
+
+  it("켜면: 비밀이 틀리면 401, 맞으면 오픈빌더 형식", async () => {
+    const fake = await startFakeLlm(() => ({ content: "답입니다." }));
+    closers.push(fake.close);
+    vi.stubEnv("KAKAO_SKILL_ENABLED", "true");
+    vi.stubEnv("KAKAO_SKILL_SECRET", SECRET);
+    vi.stubEnv("LLM_BASE_URL", fake.baseUrl);
+    vi.stubEnv("LLM_MODEL", "m");
+    expect((await POST(req(utter("요금?"), "wrong-secret-wrong-secret"))).status).toBe(401);
+    const ok = await POST(req(utter("상담원 연결"), SECRET));
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ version: "2.0", template: { outputs: [{ simpleText: { text: HANDOFF_TEXT } }] } });
+    const ai = await POST(req(utter("서비스 지역이 어디예요?"), SECRET));
+    expect(await ai.json()).toEqual({ version: "2.0", template: { outputs: [{ simpleText: { text: "답입니다." } }] } });
+  });
+
+  it("content-length 가 너무 크면 몸을 읽지 않고 413", async () => {
+    vi.stubEnv("KAKAO_SKILL_ENABLED", "true");
+    vi.stubEnv("KAKAO_SKILL_SECRET", SECRET);
+    const r = new Request("http://127.0.0.1/api/kakao/skill", {
+      method: "POST",
+      headers: { [SECRET_HEADER]: SECRET, "content-length": String(10 * 1024 * 1024) },
+      body: "{}",
+    });
+    expect((await POST(r)).status).toBe(413);
+  });
+});
