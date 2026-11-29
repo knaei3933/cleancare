@@ -232,3 +232,26 @@ describe("直し 5 T2: LLM_* 의 이상한 값은 시작할 때 멈춘다 (valid
     expect(() => validateAiEnv({ ...base, LLM_REASONING: "on", LLM_MAX_TOKENS: "2000", LLM_TIMEOUT_MS: "30000" })).not.toThrow();
   });
 });
+
+describe("直し 5: 모양이 다른 생각 태그도 지운다 (<thinking>·대소문자·속성·공백)", () => {
+  it.each([
+    ["<think >생각</think >답", "답"],
+    ["<thinking>생각</thinking>답", "답"],
+    ["<THINKING>생각</Thinking>답", "답"],
+    ['<think type="r">생각</think>답', "답"],
+    ["<reasoning>생각</reasoning>답", "답"],
+    ["<thought>생각</thought>답", "답"],
+    ["생각만</thinking >답", "답"],
+    ["답<thinking mode=x>끝나지 않은 생각", "답"],
+    ["<thinking>a</think>답", "답"],
+  ])("%s → %s", async (content, want) => {
+    const fake = await startFakeLlm(() => ({ content }));
+    closers.push(fake.close);
+    expect(await chatCompletion({ baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, [{ role: "user", content: "x" }])).toBe(want);
+  });
+  it("<thinker>·<thinkpad> 같은 다른 낱말은 지우지 않는다", async () => {
+    const fake = await startFakeLlm(() => ({ content: "<thinkpad>노트북</thinkpad>" }));
+    closers.push(fake.close);
+    expect(await chatCompletion({ baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, [{ role: "user", content: "x" }])).toBe("<thinkpad>노트북</thinkpad>");
+  });
+});

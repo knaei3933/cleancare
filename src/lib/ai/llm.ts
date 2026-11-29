@@ -137,11 +137,16 @@ export async function chatCompletion(
  * 지운 뒤의 글을 검사하므로(policy.ts), 손님에게 가는 글과 검사하는 글은 같다.
  */
 export function stripThinking(s: string): string {
-  let t = s.replace(/<think>[\s\S]*?<\/think>/gi, "");
-  const close = t.toLowerCase().lastIndexOf("</think>");
-  if (close >= 0) t = t.slice(close + "</think>".length);
-  const open = t.toLowerCase().indexOf("<think>");
-  if (open >= 0) t = t.slice(0, open);
+  // 直し 5: <think>·<thinking>·<reasoning>·<thought>, 대소문자·속성·태그 안의 공백도
+  const NAME = "(?:think|thinking|reasoning|thought)";
+  let t = s.replace(new RegExp(`<${NAME}(?:\\s[^>]*)?\\s*>[\\s\\S]*?<\\/${NAME}\\s*>`, "gi"), "");
+  const closes = [...t.matchAll(new RegExp(`<\\/${NAME}\\s*>`, "gi"))];
+  if (closes.length) {
+    const last = closes[closes.length - 1];
+    t = t.slice((last.index ?? 0) + last[0].length);
+  }
+  const open = new RegExp(`<${NAME}(?:\\s[^>]*)?\\s*>`, "i").exec(t);
+  if (open) t = t.slice(0, open.index);
   return t;
 }
 
