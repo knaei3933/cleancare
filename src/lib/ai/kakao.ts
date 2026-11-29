@@ -15,7 +15,7 @@ export const SECRET_HEADER = "x-cleancare-skill-secret";
 export const CALLBACK_WAIT_TEXT = "답변을 준비하고 있어요. 잠시만 기다려 주세요.";
 export const RATE_LIMITED_TEXT = "메시지가 많아 잠시 후 다시 보내 주세요.";
 const DEFAULT_CALLBACK_HOSTS = ["bot-api.kakao.com"];
-const MAX_BODY_BYTES = 64 * 1024;
+export const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_DEADLINE_MS = 4000;
 const CALLBACK_POST_TIMEOUT_MS = 10_000;
 
@@ -55,6 +55,28 @@ export function isAllowedCallbackUrl(raw: unknown, hosts: string[]): raw is stri
   const host = u.hostname.toLowerCase();
   if (host.startsWith("[") || /^\d+(\.\d+){3}$/.test(host)) return false;
   return hosts.includes(host);
+}
+
+/**
+ * 몸을 max 바이트까지만 읽는다 (REVIEW-ai M1). 넘으면 읽기를 멈추고(cancel) null.
+ * content-length 가 없는 chunked 몸에도 듣는다.
+ */
+export async function readBodyLimited(body: ReadableStream<Uint8Array> | null, max: number): Promise<string | null> {
+  if (!body) return "";
+  const reader = body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+  return Buffer.concat(parts).toString("utf8");
 }
 
 export function skillText(text: string) {

@@ -51,4 +51,49 @@ describe("/api/kakao/skill (route)", () => {
     });
     expect((await POST(r)).status).toBe(413);
   });
+
+  /** content-length 없는 chunked 몸 (읽힌 조각 수를 센다) */
+  function streamReq(secret: string, chunkBytes: number, chunks: number, first = "") {
+    let pulled = 0;
+    const enc = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (pulled >= chunks) return c.close();
+        pulled++;
+        c.enqueue(pulled === 1 && first ? enc.encode(first) : new Uint8Array(chunkBytes).fill(0x20));
+      },
+    });
+    const r = new Request("http://127.0.0.1/api/kakao/skill", {
+      method: "POST",
+      headers: { [SECRET_HEADER]: secret, "content-type": "application/json" },
+      body,
+      duplex: "half",
+    } as RequestInit);
+    return { r, pulled: () => pulled };
+  }
+
+  it("M1: 비밀이 틀리면 몸을 읽기 전에 401 (50MiB 를 보내도 읽지 않는다)", async () => {
+    vi.stubEnv("KAKAO_SKILL_ENABLED", "true");
+    vi.stubEnv("KAKAO_SKILL_SECRET", SECRET);
+    const { r, pulled } = streamReq("wrong-secret-wrong-secret", 1024 * 1024, 50);
+    expect((await POST(r)).status).toBe(401);
+    expect(pulled()).toBeLessThanOrEqual(2);
+  });
+
+  it("M1: 비밀이 맞아도 chunked 몸이 64KiB 를 넘으면 그 자리에서 413 (끝까지 읽지 않는다)", async () => {
+    vi.stubEnv("KAKAO_SKILL_ENABLED", "true");
+    vi.stubEnv("KAKAO_SKILL_SECRET", SECRET);
+    const { r, pulled } = streamReq(SECRET, 16 * 1024, 3200); // 50MiB
+    expect((await POST(r)).status).toBe(413);
+    expect(pulled()).toBeLessThanOrEqual(7);
+  });
+
+  it("M1: 64KiB 안의 chunked 몸은 그대로 처리", async () => {
+    vi.stubEnv("KAKAO_SKILL_ENABLED", "true");
+    vi.stubEnv("KAKAO_SKILL_SECRET", SECRET);
+    const { r } = streamReq(SECRET, 1024, 3, JSON.stringify(utter("상담원 연결")));
+    const res = await POST(r);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ version: "2.0", template: { outputs: [{ simpleText: { text: HANDOFF_TEXT } }] } });
+  });
 });
