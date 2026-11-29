@@ -66,7 +66,7 @@ export function llmConfigFromEnv(env: Record<string, string | undefined>): LlmCo
 }
 
 /**
- * reasoning_effort 를 거절한(400·422) 서버 (baseUrl). 프로세스가 도는 동안만 기억한다.
+ * reasoning_effort 를 거절한(400·422, 본문에 "reasoning") 뒤 그 항목 없이 성공한 서버 (baseUrl). 프로세스가 도는 동안만 기억한다.
  * 直し 4 追記: 대표님의 3090 은 llama.cpp 의 llama-server (서버 쪽에서 --reasoning off). 모르는 항목을 거절하는 서버에서도 한 번 더 물어 답을 얻는다.
  */
 const REJECTS_REASONING_EFFORT = new Set<string>();
@@ -103,10 +103,15 @@ export async function chatCompletion(
   const sendReasoningOff = cfg.reasoning !== "on" && !REJECTS_REASONING_EFFORT.has(cfg.baseUrl);
   let res = await post(sendReasoningOff);
   if (sendReasoningOff && (res.status === 400 || res.status === 422)) {
-    // llama.cpp 등이 reasoning_effort 를 모르는 항목으로 거절하면, 그 항목 없이 한 번만 다시 묻고 이 서버는 기억한다
-    await res.body?.cancel().catch(() => {});
-    REJECTS_REASONING_EFFORT.add(cfg.baseUrl);
-    res = await post(false);
+    // 모르는 항목으로 reasoning_effort 를 거절한 것일 때만(오류 본문에 "reasoning" 이 있을 때) 그 항목 없이 한 번만 다시 묻는다.
+    // 直し 5 T1: 기억하는 것은 다시 물은 것이 성공했을 때뿐 (관계없는 400·다시 물어도 실패면 기억하지 않는다)
+    const errText = (await res.text().catch(() => "")).slice(0, 2000);
+    if (/reasoning/i.test(errText)) {
+      res = await post(false);
+      if (res.ok) REJECTS_REASONING_EFFORT.add(cfg.baseUrl);
+    } else {
+      throw new LlmError("BAD_RESPONSE", res.status);
+    }
   }
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});

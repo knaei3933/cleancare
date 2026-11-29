@@ -179,13 +179,27 @@ describe("直し 4 追記: llama.cpp 등 reasoning_effort 를 모르는 서버",
     expect(fake.requests.map((q) => "reasoning_effort" in q.body)).toEqual([true, false, false]);
   });
 
-  it("그 항목 없이도 400 이면 BAD_RESPONSE (다시 묻는 것은 한 번뿐)", async () => {
-    const fake = await startFakeLlm(() => ({ status: 400 }));
+  it("그 항목 없이도 400 이면 BAD_RESPONSE (다시 묻는 것은 한 번뿐), 그리고 기억하지 않는다 (直し 5 T1)", async () => {
+    const fake = await startFakeLlm(() => ({ status: 400, body: '{"error":"unknown field: reasoning_effort"}' }));
     closers.push(fake.close);
-    const err = await chatCompletion({ baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, [{ role: "user", content: "x" }]).catch((e) => e);
+    const cfg = { baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 };
+    const err = await chatCompletion(cfg, [{ role: "user", content: "x" }]).catch((e) => e);
     expect(err.kind).toBe("BAD_RESPONSE");
     expect(err.status).toBe(400);
     expect(fake.requests).toHaveLength(2);
+    await chatCompletion(cfg, [{ role: "user", content: "y" }]).catch(() => {});
+    expect(fake.requests.map((q) => "reasoning_effort" in q.body)).toEqual([true, false, true, false]);
+  });
+
+  it("直し 5 T1: 관계없는 400 (본문에 reasoning 이 없음) 은 다시 묻지도, 기억하지도 않는다", async () => {
+    let n = 0;
+    const fake = await startFakeLlm(() => (n++ === 0 ? { status: 400, body: '{"error":"context too long"}' } : { content: "답" }));
+    closers.push(fake.close);
+    const cfg = { baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 };
+    const err = await chatCompletion(cfg, [{ role: "user", content: "x" }]).catch((e) => e);
+    expect(err.kind).toBe("BAD_RESPONSE");
+    expect(await chatCompletion(cfg, [{ role: "user", content: "y" }])).toBe("답");
+    expect(fake.requests.map((q) => "reasoning_effort" in q.body)).toEqual([true, true]);
   });
 
   it("on(항목을 보내지 않음)이면 다시 묻지 않는다, 400 이 아닌 오류(500)도 다시 묻지 않는다", async () => {
