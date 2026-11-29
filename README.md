@@ -93,6 +93,7 @@ npm run dev                      # 개발용 (같은 server.mjs, 핫 리로드)
 - **비밀번호를 바꾸면** (`ADMIN_PASSWORD_HASH` 를 바꾸고 다시 시작) 기존 세션은 모두 무효가 된다. 세션에 비밀번호 해시의 지문을 묶어 두기 때문.
 - **로그인 잠금은 보낸 곳별**: 같은 곳+같은 아이디 5번, 같은 곳 10번 틀리면 그 곳만 1분 잠금, 또 틀리면 2·4·8…분(최대 60분). 다른 곳에서는 바로 로그인할 수 있으므로, 남이 대표를 잠글 수 없다. 기록은 DB(`login_attempts`, 보낸 곳은 해시)에 있어 재시작해도 남고, 성공하면 지워진다. 마지막 실패에서 하루가 지나면 기록을 지운다(횟수·잠금 배수가 처음으로). 아이디 전체를 잠그는 방식은 일부러 쓰지 않았다 (누구나 대표를 잠글 수 있게 되므로). 여러 곳에서 나눠 시도하는 공격은 12자 이상 비밀번호와 scrypt 로 버틴다.
 - **보낸 곳 판별 (`TRUSTED_PROXY_HOPS`)**: server.mjs 가 소켓 주소와 믿는 프록시 단 수로 정한다. 손님이 보낸 `x-intake-client` 헤더는 지우고 다시 쓴다.
+- **공개 입구 (`PUBLIC_PORT`·`PUBLIC_HOSTNAME`·`PUBLIC_PROXY_HOPS`)**: 적으면 server.mjs 가 두 번째 포트를 연다. 그 포트는 `PUBLIC_HOSTNAME` 으로 온 손님의 길(`/apply`·`/my`·`/api/kakao/skill`·정적 파일)만 받고 나머지(관리 화면 포함)는 404. 단수는 입구마다 따로 (사내 `TRUSTED_PROXY_HOPS`, 공개 `PUBLIC_PROXY_HOPS` 기본 1). `middleware.ts` 가 한 번 더 막는다. NAS 는 `deploy/nas/README-ko.md` 4장.
   - `0` (기본): `X-Forwarded-For` 를 믿지 않고 **소켓 주소**를 쓴다. 프록시 없이 바로 열 때, 그리고 로컬.
   - `1`: 앞에 프록시(nginx/Caddy) 1단. 그 프록시가 붙인 `X-Forwarded-For` 의 **마지막** 항목을 쓴다. nginx 는 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`(덧붙이기) 또는 `$remote_addr`(덮어쓰기) 둘 다 된다. 앱은 `HOST=127.0.0.1` 로 두어 프록시만 닿게 한다.
   - `2`: CDN → nginx → 앱처럼 2단. 오른쪽에서 두 번째. (Cloudflare 등 CDN 의 주소 범위만 nginx 에 닿게 막아 둘 것)
