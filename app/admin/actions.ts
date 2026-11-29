@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { ADMIN_COOKIE, clientSource, ctx, requireAdminOrRedirect } from "@/src/lib/server";
+import { adminCookieOptions } from "@/src/lib/cookie";
 
 export async function login(_prev: { error?: string }, fd: FormData): Promise<{ error?: string }> {
   const { auth } = await ctx();
@@ -18,13 +19,7 @@ export async function login(_prev: { error?: string }, fd: FormData): Promise<{ 
     if (s.reason === "DISABLED") return { error: "관리자 계정이 설정되지 않았습니다. README 의 ADMIN_USERNAME·ADMIN_PASSWORD_HASH 설정을 확인해 주세요." };
     return { error: "아이디 또는 비밀번호가 맞지 않습니다. 같은 기기에서 여러 번 틀리면 잠시 잠깁니다." };
   }
-  (await cookies()).set(ADMIN_COOKIE, s.token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    expires: s.expiresAt,
-  });
+  (await cookies()).set(ADMIN_COOKIE, s.token, adminCookieOptions(process.env, s.expiresAt));
   redirect("/admin");
 }
 
