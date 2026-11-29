@@ -1,6 +1,6 @@
 import { faqForPrompt } from "./knowledge";
 import { chatCompletion, LlmError } from "./llm";
-import { compactKey, normalizeText } from "./normalize";
+import { normalizeText } from "./normalize";
 import { checkAnswer, HANDOFF_TEXT, screenInput } from "./policy";
 import { REPLY_DEADLINE_MS, type ReplyDeps, type ReplyResult } from "./reply";
 
@@ -66,7 +66,8 @@ export async function selectFaqReply(customerText: string, deps: ReplyDeps, opts
     throw e;
   }
 
-  const k = compactKey(pick);
+  // L7: compactKey 는 "-"·"(" 를 지워 "-1"→"1" 이 되었다. 정규화(NFKC·공백 정리)만 한 글이 숫자뿐일 때만 받는다.
+  const k = normalizeText(pick);
   if (!/^\d{1,3}$/.test(k)) return noMatch;
   const n = Number(k);
   if (n < 1 || n > entries.length) return noMatch;

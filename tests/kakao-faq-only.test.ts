@@ -71,9 +71,14 @@ describe("selectFaqReply", () => {
     expect(f.requests[0].body.messages[1]).toEqual({ role: "user", content: "기본 청소 얼마예요?" });
   });
 
-  it.each([["0"], ["99"], ["할인해 드릴게요 2"], ["2번이요"], ["모르겠어요"], [""]])("고른 답이 「%s」 → 담당자에게 (NO_MATCH)", async (pick) => {
+  it.each([["0"], ["99"], ["할인해 드릴게요 2"], ["2번이요"], ["모르겠어요"], [""], ["-1"], ["1.5"], ["(2)"], ["1 2"]])("고른 답이 「%s」 → 담당자에게 (NO_MATCH)", async (pick) => {
     const { reply } = await fake({ content: pick || " " });
     expect(await selectFaqReply("질문", reply)).toEqual({ kind: "handoff", text: HANDOFF_TEXT, reason: "NO_MATCH" });
+  });
+
+  it.each([["3"], ["３"], [" 3 "], ["3\n"]])("L7: 숫자만(전각·앞뒤 공백 포함)이면 고른 것으로: 「%s」", async (pick) => {
+    const { reply } = await fake({ content: pick });
+    expect(await selectFaqReply("질문", reply)).toEqual({ kind: "answer", text: "입주 신청은 신청서로 받습니다: https://apply.example.invalid/apply" });
   });
 
   it("사람을 바라는 말·지시를 바꾸려는 말은 AI 에게 보내지 않는다", async () => {
