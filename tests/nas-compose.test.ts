@@ -91,6 +91,26 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     expect(e.RETENTION_DAYS_CLOSED).toBe("1825");
   });
 
+  it("AI: LLM_* 는 비어 있는 것이 기본, 카카오 스킬은 기본 꺼짐, FAQ 폴더는 읽기 전용으로 연결", () => {
+    const e = c.services.app.environment ?? {};
+    expect(e.LLM_BASE_URL).toBe("");
+    expect(e.LLM_MODEL).toBe("");
+    expect(e.LLM_API_KEY).toBe("");
+    expect(e.LLM_TIMEOUT_MS).toBe("");
+    expect(e.KAKAO_SKILL_ENABLED).toBe("false");
+    expect(e.KAKAO_SKILL_SECRET).toBe("");
+    expect(e.KAKAO_CALLBACK_HOSTS).toBe("bot-api.kakao.com");
+    const vols = (c.services.app as { volumes?: { type: string; source?: string; target: string; read_only?: boolean }[] }).volumes ?? [];
+    const faq = vols.find((v) => v.target === "/app/content/ai");
+    expect(faq?.type).toBe("bind");
+    expect(faq?.read_only).toBe(true);
+    expect(path.resolve(faq?.source ?? "/")).toBe(path.join(root, "content", "ai"));
+    const on = config({ LLM_BASE_URL: "http://192.0.2.10:11434/v1", LLM_MODEL: "test-model", KAKAO_SKILL_ENABLED: "true" }).services.app.environment ?? {};
+    expect(on.LLM_BASE_URL).toBe("http://192.0.2.10:11434/v1");
+    expect(on.LLM_MODEL).toBe("test-model");
+    expect(on.KAKAO_SKILL_ENABLED).toBe("true");
+  });
+
   it("보관 기간은 환경 변수로 바꿀 수 있다", () => {
     const e = config({ RETENTION_DAYS_DONE: "730", RETENTION_DAYS_CLOSED: "90" }).services.app.environment ?? {};
     expect(e.RETENTION_DAYS_DONE).toBe("730");
@@ -148,7 +168,10 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     const text = readFileSync(composeFile, "utf8");
     const secretName = (n: string) =>
       !/_(FILE|DIR|URL)$/.test(n) && n.split("_").some((p) => ["PASSWORD", "TOKEN", "HASH", "SECRET", "KEY"].includes(p));
-    const refs = [...text.matchAll(/\$\{([A-Z0-9_]+)([^A-Z0-9_])/g)].filter((m) => secretName(m[1]));
+    // 없어도 되는 비밀 (비어 있으면 앱이 닫힌 쪽으로 동작): KAKAO_SKILL_SECRET 이 비면 /api/kakao/skill 은 404,
+    // LLM_API_KEY 는 LAN 의 Ollama·LM Studio 에는 없는 것이 보통 (tests/kakao-skill.test.ts·ai-llm.test.ts 에서 확인)
+    const OPTIONAL = new Set(["KAKAO_SKILL_SECRET", "LLM_API_KEY"]);
+    const refs = [...text.matchAll(/\$\{([A-Z0-9_]+)([^A-Z0-9_])/g)].filter((m) => secretName(m[1]) && !OPTIONAL.has(m[1]));
     expect(refs.length).toBeGreaterThan(0);
     const bad = refs
       .filter((m) => {

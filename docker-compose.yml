@@ -30,9 +30,20 @@ services:
       PRIVACY_CONTACT: ${PRIVACY_CONTACT:-}
       RETENTION_DAYS_DONE: ${RETENTION_DAYS_DONE:-}
       RETENTION_DAYS_CLOSED: ${RETENTION_DAYS_CLOSED:-}
+      # AI 답변 (README-ko "대표님 PC 의 AI 연결"). 대표님 PC 의 Ollama·LM Studio 주소 (LAN 안). 비어 있으면 AI 를 쓰지 않는다.
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-}
+      # 카카오 오픈빌더 스킬 (/api/kakao/skill). 비즈니스 인증을 받기 전에는 false 그대로.
+      KAKAO_SKILL_ENABLED: ${KAKAO_SKILL_ENABLED:-false}
+      KAKAO_SKILL_SECRET: ${KAKAO_SKILL_SECRET:-}
+      KAKAO_CALLBACK_HOSTS: ${KAKAO_CALLBACK_HOSTS:-bot-api.kakao.com}
     volumes:
       # Google 서비스 계정 키(JSON)를 둘 서버의 폴더 (저장소 밖, 권한 600). 키 경로는 /run/intake-secrets/<파일 이름>
       - ${SECRETS_DIR:-./secrets}:/run/intake-secrets:ro
+      # AI 가 보는 FAQ (대표님이 고치는 파일). 고치면 다시 시작하지 않아도 다음 질문부터 반영
+      - ./content/ai:/app/content/ai:ro
     expose:
       - "3471"
     mem_limit: 512m

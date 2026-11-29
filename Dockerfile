@@ -28,6 +28,7 @@ COPY --from=build --chown=root:root /app/.next ./.next
 COPY --chown=root:root package.json server.mjs next.config.mjs ./
 COPY --chown=root:root src ./src
 COPY --chown=root:root config ./config
+COPY --chown=root:root content ./content
 # 앱은 읽기만 한다 (데이터는 Postgres). 실행은 node 사용자로.
 USER node
 EXPOSE 3471
