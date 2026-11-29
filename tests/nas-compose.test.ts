@@ -144,6 +144,48 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     expect(c.services.app.environment?.ADMIN_PASSWORD_HASH).toBe(REQUIRED.ADMIN_PASSWORD_HASH);
   });
 
+  it("비밀 값은 반드시 ${X:?…} (빈 기본값 ${X:-}·${X-} 도 금지, 다른 변수로 넘기는 ${X:-${Y…}} 만 허용) (REVIEW-nas R4)", () => {
+    const text = readFileSync(composeFile, "utf8");
+    const secretName = (n: string) =>
+      !/_(FILE|DIR|URL)$/.test(n) && n.split("_").some((p) => ["PASSWORD", "TOKEN", "HASH", "SECRET", "KEY"].includes(p));
+    const refs = [...text.matchAll(/\$\{([A-Z0-9_]+)([^A-Z0-9_])/g)].filter((m) => secretName(m[1]));
+    expect(refs.length).toBeGreaterThan(0);
+    const bad = refs
+      .filter((m) => {
+        const rest = text.slice((m.index ?? 0) + 2 + m[1].length);
+        return !(rest.startsWith(":?") || rest.startsWith(":-${"));
+      })
+      .map((m) => text.slice(m.index, (m.index ?? 0) + 2 + m[1].length + 4));
+    expect(bad).toEqual([]);
+  });
+
+  it("컨테이너에 호스트 권한을 주지 않는다: cap_add·privileged·pid/ipc host·devices·security_opt 없음, bind 는 저장소 안만 (docker.sock·/ 금지) (REVIEW-nas R4)", () => {
+    type Risky = Svc & {
+      cap_add?: string[];
+      privileged?: boolean;
+      pid?: string;
+      ipc?: string;
+      devices?: unknown[];
+      security_opt?: string[];
+      volumes?: { type: string; source?: string }[];
+    };
+    for (const [k, raw] of Object.entries(c.services)) {
+      const s = raw as Risky;
+      expect(s.cap_add, k).toBeUndefined();
+      expect(s.privileged ?? false, k).toBe(false);
+      expect(s.pid, k).toBeUndefined();
+      expect(s.ipc, k).toBeUndefined();
+      expect(s.devices, k).toBeUndefined();
+      expect(s.security_opt, k).toBeUndefined();
+      for (const v of s.volumes ?? []) {
+        if (v.type !== "bind") continue;
+        const src = path.resolve(v.source ?? "/");
+        expect(src.startsWith(root + path.sep), `${k}: ${v.source}`).toBe(true);
+        expect(src, k).not.toMatch(/docker\.sock$/);
+      }
+    }
+  });
+
   it("호스트 네트워크·포트 공개를 쓰지 않는다 (본문에 ports·network_mode·privileged 없음)", () => {
     const text = readFileSync(composeFile, "utf8");
     expect(text).not.toMatch(/^\s*(ports|network_mode|privileged)\s*:/m);
