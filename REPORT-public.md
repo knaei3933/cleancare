@@ -71,3 +71,35 @@ Next のサーバーアクションは、ID が合えばどのパスにでも PO
 6. `docker compose -f docker-compose.yml -f compose.public.yml up -d`
 7. 外から `/apply` が開き `/admin` が 404、社内から `/admin` に入れることを確かめる。
 8. カカオのスキル URL は `https://<PUBLIC_HOSTNAME>/api/kakao/skill`。
+
+---
+
+# 追記: 検収 REVIEW-public の Low 6 つを直した
+
+master（= 415dd6d）から同じ worktree・同じブランチで続けた。テストを先に書き、赤を見てから直した。もう正しかった所（L1・L2・L6 の compose）は、テストが効くかを変異で確かめた。
+
+| | なにを | どう直したか |
+|---|---|---|
+| L1 | 許可リストが空のときを守るテストがない | `publicGate` に「空の Set では、お客の ID でもどの ID でも POST /apply・/my を通さない」テストを足した |
+| L2 | STATIC_RE の `^`、Host の一致を守るテストがない | `/admin/_next/static/x.js` などが閉じること、`evil-apply.example.jp`・`apply.example.jp.evil.com`・`a.apply.example.jp` などが 404 になることのテストを足した |
+| L3 | 起動ログが「공개할 때는 true 로 되돌리세요」 | 「관리 화면은 사내 LAN 의 http 에서만… 공개한 뒤에도 false 그대로…」に変えた（`src/lib/cookie.ts`。上のコメントも）。古い文に戻すとテストが落ちる |
+| L4 | README 4 章に、お客ごとに数えられるかの確かめがない | 7 手の下に足した: 2 台の携帯電話（LTE）で、A は 6 回目に「짧은 시간에 신청이 너무 많습니다」、B はすぐ通る。ちがえば `stop cloudflared` して作業者へ。テストあり |
+| L5 | 管理画面の JS（管理のアクション ID 入り）が外から読める | **減らせた。** 公開入口と ingress で通す app の chunk を、お客の画面のもの（`chunks/app/(apply\|my\|_not-found)/…`、`chunks/app/(layout\|page)-…`）だけにした。`chunks/app/admin/**`・`chunks/app/api/**`・`chunks/pages/**` は 404。正規表現は `STATIC_PATTERN` 1 つにして、app と `ingress.yml` が同じ文を使う（文がずれるとテストが落ちる）。YAML の `\.` のため、ingress の path は一重引用符にした |
+| L6 | Docker 28 より前は LAN から 3331 に届くおそれ | `compose.public.yml` のコメントに「3331 は ports・expose のどこにも書かない」と明示し、テストで、ファイルに `ports:`・`expose:` がなく、展開した設定にも 3331 を開く行がないことを見る。README 4 章 6 手の最初に `docker version --format '{{.Server.Version}}'` が 28 以上かを見る 1 行（低ければ止めて作業者へ） |
+
+L5 の残り: お客の画面がとる共通の chunk（Next・React・`chunks/9-…` など）と CSS は今も外から読める。管理のアクション ID は入っていない（下の確かめ）。それ以上は減らせない（お客の画面がこれで動くため）。
+L6 で `cf-connecting-ip` がない要求を 404 にする案は採らなかった。LAN から 3331 に届く人はそのヘッダーも偽れるので、守りにならないため。根本は Docker 28 以上にすること。
+
+## 確かめた結果（追記ぶん）
+- テスト: public-entry 21（+5）、admin-cookie（警告の文の確かめを足した）、nas-compose 39（+4: L4・L6×2・ingress の文 = STATIC_PATTERN）。
+- vitest 全件: 26 ファイル・958 件 すべて通った（66 秒）
+- tsc: エラーなし（exit 0）
+- next build: 成功（exit 0、Middleware 34.6 kB）
+- ビルドのファイルでの確かめ: `.next/static` 25 ファイルのうち公開で通るのは 17。その中に管理のアクション ID（8 つ）は 0。`app-build-manifest` と `build-manifest` で、お客の画面（/apply・/my・/・layout・_not-found）が要る 12 ファイルはみな通る。
+- 本物の server.mjs（127.0.0.1:3481/3482、ダミー管理者、新しい PGlite）: 公開で `chunks/app/apply`・`my`・`layout`・`webpack` は 200、`chunks/app/admin/**`（login・`[id]` と `%5Bid%5D`・calendar・reply-draft・一覧）は 404。社内では管理の JS は 200（管理画面は今までどおり）。起動ログは新しい文。
+- 本物のブラウザ（公開入口だけ）: 申し込み → 公開アドレスのリンク → `/my` が読める。4xx/5xx なし（JS がしぼられても画面がこわれていない）。
+- 変異（コミットしてからこわし、元の文を書きもどす。順に 1 つずつ）: 10 中 10 を殺した。検収で生きのこった 3 つ（`^` をとる・Host を endsWith・空の許可リストは全部通す）も、いまは殺せる。L5（app に admin を足す・ingress だけ admin を足す・app の chunk を全部通す）、L3（古い文）、L4・L6（README の行を消す、`expose: 3331` を足す）もみな殺した。最後の `git diff` は空。
+
+## 代表にたのむこと（増えた所）
+- 4 章 6 手の前に、NAS の SSH で `docker version --format '{{.Server.Version}}'` を見る（28 以上）。
+- 4 章 7 手で、携帯電話 2 台でお客ごとに数えられるかを 1 回確かめる。
