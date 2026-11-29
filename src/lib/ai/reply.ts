@@ -10,7 +10,7 @@ export const REPLY_DEADLINE_MS = 240_000;
 
 export type ReplyDeps = { llm: LlmConfig | null; faq: () => string; deadlineMs?: number };
 
-export type HandoffReason = "HUMAN_REQUESTED" | "INJECTION" | "JUDGE" | "DEADLINE" | Extract<AnswerCheck, { ok: false }>["reason"];
+export type HandoffReason = "HUMAN_REQUESTED" | "INJECTION" | "JUDGE" | "DEADLINE" | "NO_MATCH" | Extract<AnswerCheck, { ok: false }>["reason"];
 export type ReplyResult =
   | { kind: "answer"; text: string }
   | { kind: "handoff"; text: string; reason: HandoffReason }

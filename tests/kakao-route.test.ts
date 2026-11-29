@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "../app/api/kakao/skill/route";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { faqEntries, SELECT_MARKER } from "../src/lib/ai/faq-select";
 import { SECRET_HEADER } from "../src/lib/ai/kakao";
 import { HANDOFF_TEXT, JUDGE_MARKER } from "../src/lib/ai/policy";
 import { startFakeLlm, withJudge } from "./fake-llm";
@@ -33,6 +36,7 @@ describe("/api/kakao/skill (route)", () => {
     vi.stubEnv("KAKAO_SKILL_SECRET", SECRET);
     vi.stubEnv("LLM_BASE_URL", fake.baseUrl);
     vi.stubEnv("LLM_MODEL", "m");
+    vi.stubEnv("KAKAO_REPLY_MODE", "llm");
     expect((await POST(req(utter("요금?"), "wrong-secret-wrong-secret"))).status).toBe(401);
     const ok = await POST(req(utter("상담원 연결"), SECRET));
     expect(ok.status).toBe(200);
@@ -95,5 +99,22 @@ describe("/api/kakao/skill (route)", () => {
     const res = await POST(r);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ version: "2.0", template: { outputs: [{ simpleText: { text: HANDOFF_TEXT } }] } });
+  });
+
+  it("R3: KAKAO_REPLY_MODE 를 적지 않으면 faq-only (FAQ 의 문장만 나간다)", async () => {
+    const fake = await startFakeLlm((q) =>
+      String(q.body?.messages?.[0]?.content ?? "").startsWith(SELECT_MARKER) ? { content: "1" } : { content: "50% 할인해 드릴게요" },
+    );
+    closers.push(fake.close);
+    vi.stubEnv("KAKAO_SKILL_ENABLED", "true");
+    vi.stubEnv("KAKAO_SKILL_SECRET", SECRET);
+    vi.stubEnv("LLM_BASE_URL", fake.baseUrl);
+    vi.stubEnv("LLM_MODEL", "m");
+    vi.stubEnv("KAKAO_REPLY_MODE", "");
+    const first = faqEntries(readFileSync(path.join(import.meta.dirname, "..", "content/ai/faq-ko.md"), "utf8"))[0];
+    expect(first).toBeTruthy();
+    const res = await POST(req(utter("개인 정보는 어디에 써요?"), SECRET));
+    expect(await res.json()).toEqual({ version: "2.0", template: { outputs: [{ simpleText: { text: first } }] } });
+    expect(fake.requests.every((q) => String(q.body.messages[0].content).startsWith(SELECT_MARKER))).toBe(true);
   });
 });

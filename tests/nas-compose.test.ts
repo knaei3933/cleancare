@@ -100,6 +100,7 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     expect(e.KAKAO_SKILL_ENABLED).toBe("false");
     expect(e.KAKAO_SKILL_SECRET).toBe("");
     expect(e.KAKAO_CALLBACK_HOSTS).toBe("bot-api.kakao.com");
+    expect(e.KAKAO_REPLY_MODE).toBe("faq-only");
     const vols = (c.services.app as { volumes?: { type: string; source?: string; target: string; read_only?: boolean }[] }).volumes ?? [];
     const faq = vols.find((v) => v.target === "/app/content/ai");
     expect(faq?.type).toBe("bind");

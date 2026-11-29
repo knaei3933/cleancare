@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { HANDOFF_TEXT } from "./policy";
 import type { RateLimiter } from "./rate-limit";
+import { selectFaqReply } from "./faq-select";
 import { generateReply, type ReplyDeps, type ReplyResult } from "./reply";
 
 /**
@@ -19,7 +20,12 @@ export const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_DEADLINE_MS = 4000;
 export const CALLBACK_POST_TIMEOUT_MS = 10_000;
 
-export type KakaoConfig = { enabled: boolean; secret: string | null; callbackHosts: string[] };
+/**
+ * replyMode (재검수 R3): faq-only(기본) = AI 는 FAQ 항목 번호만 고르고 FAQ 의 문장 그대로 보낸다 / llm = AI 가 쓴 답 → 규칙 → 판정.
+ * 모르는 값은 faq-only (안전한 쪽).
+ */
+export type KakaoReplyMode = "faq-only" | "llm";
+export type KakaoConfig = { enabled: boolean; secret: string | null; callbackHosts: string[]; replyMode: KakaoReplyMode };
 
 export function kakaoConfigFromEnv(env: Record<string, string | undefined>): KakaoConfig {
   const secret = env.KAKAO_SKILL_SECRET?.trim() ?? "";
@@ -31,6 +37,7 @@ export function kakaoConfigFromEnv(env: Record<string, string | undefined>): Kak
     enabled: env.KAKAO_SKILL_ENABLED?.trim().toLowerCase() === "true",
     secret: secret.length >= 16 ? secret : null,
     callbackHosts: hosts.length ? hosts : DEFAULT_CALLBACK_HOSTS,
+    replyMode: env.KAKAO_REPLY_MODE?.trim().toLowerCase() === "llm" ? "llm" : "faq-only",
   };
 }
 
@@ -136,7 +143,8 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   if (!deps.limiter.take(who).ok) return { status: 200, json: skillText(RATE_LIMITED_TEXT) };
 
   const ac = new AbortController();
-  const pending = generateReply(utterance, deps.reply, { signal: ac.signal }).catch((): ReplyResult => ({ kind: "error", error: "BAD_RESPONSE" }));
+  const answer = config.replyMode === "llm" ? generateReply : selectFaqReply;
+  const pending = answer(utterance, deps.reply, { signal: ac.signal }).catch((): ReplyResult => ({ kind: "error", error: "BAD_RESPONSE" }));
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), deps.deadlineMs ?? DEFAULT_DEADLINE_MS)));
   const first = await Promise.race([pending, late]);

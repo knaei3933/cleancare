@@ -37,7 +37,8 @@ async function deps(reply: () => FakeReply, over: Partial<KakaoDeps> = {}) {
   closers.push(fake.close);
   const posted: { url: string; payload: any }[] = [];
   const d: KakaoDeps = {
-    config: { enabled: true, secret: SECRET, callbackHosts: ["bot-api.kakao.com"] },
+    // 이 파일은 llm 모드(AI 가 쓴 답)를 본다. faq-only(기본)는 kakao-faq-only.test.ts
+    config: { enabled: true, secret: SECRET, callbackHosts: ["bot-api.kakao.com"], replyMode: "llm" },
     reply: { llm: { baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 3000 }, faq: () => FAQ },
     limiter: new RateLimiter(10, 60_000),
     deadlineMs: 300,

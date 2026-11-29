@@ -11,6 +11,7 @@ const NOTES: Record<HandoffReason, string> = {
   AMOUNT: "AI 의 답에 FAQ 에 없는 숫자(금액·날짜·시간·퍼센트)가 있어 넘기는 글로 바꿨습니다. FAQ(content/ai/faq-ko.md)를 확인해 주세요.",
   LINK: "AI 의 답에 FAQ 에 없는 링크가 있어 넘기는 글로 바꿨습니다.",
   DEADLINE: "AI 가 정해진 시간(4분) 안에 답과 검사를 끝내지 못해 넘기는 글로 바꿨습니다.",
+  NO_MATCH: "FAQ 에서 맞는 답을 찾지 못해 넘기는 글을 냈습니다.",
   JUDGE: "AI 의 답을 다시 검사(2단째)해 보니 약속·확정·개인 정보 요구가 있거나 확실하지 않아, 넘기는 글로 바꿨습니다.",
   PERSONAL_INFO: "AI 의 답에 주소·전화번호 같은 개인 정보의 말이 있어 넘기는 글로 바꿨습니다.",
   PLACEHOLDER: "FAQ 에 아직 '(여기에 적어 주세요)' 인 항목이 있어 AI 가 답할 수 없었습니다. FAQ 를 채워 주세요.",
