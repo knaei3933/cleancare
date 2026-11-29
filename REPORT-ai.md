@@ -176,7 +176,7 @@ f61237f（= master）からの続き。同じ worktree・ブランチ。1 つず
 ## 直し 3（REVIEW-ai.md「再検収 2」とコーディネーターの判断、Orca task_989712c3ac61）
 
 - はじめに `git merge --ff-only master`（ea6e380 → 9cab28b、早送り）。同じ worktree・ブランチで、1 つずつコミットした。どれも赤を先に確かめた。
-- コミットの数: `git rev-list --count 9cab28b..feat/ai-reply` → **6**（この REPORT のコミットをふくむ）。
+- コミットの数: `git rev-list --count 9cab28b..feat/ai-reply` → **8**（この REPORT のコミットと、そのあとのコメントの字の直し 1 つ、この数の直し 1 つをふくむ）。
 
 | 判断・指摘 | 直し | テスト（赤 → 緑） |
 |---|---|---|
