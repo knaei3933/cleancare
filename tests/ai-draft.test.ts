@@ -18,9 +18,9 @@ async function deps(reply: () => FakeReply, limiter = new RateLimiter(10, 60_000
 }
 
 describe("draftForAdmin (관리 화면의 답변 초안)", () => {
-  it("검사를 통과한 답은 초안으로", async () => {
+  it("검사를 통과한 답은 초안으로 (재검수 2: 금액이 있으면 늘 금액 확인의 경고, FAQ 의 같은 금액의 줄과 함께)", async () => {
     const { d } = await deps(() => ({ content: "기본 청소는 15,000엔입니다." }));
-    expect(await draftForAdmin("owner", "요금 얼마예요?", d)).toEqual({ ok: true, draft: "기본 청소는 15,000엔입니다." });
+    expect(await draftForAdmin("owner", "요금 얼마예요?", d)).toEqual({ ok: true, draft: "기본 청소는 15,000엔입니다.", warnings: ["금액 「15,000엔」: FAQ 에서 같은 금액이 있는 줄은 「기본 청소: 15,000엔」 입니다. 손님이 물은 품목·기간·크기의 금액인지 확인해 주세요."] });
   });
 
   it("直し 3: 검사에 걸려도 초안은 그대로 두고, 걸린 이유(낱말)를 경고로 낸다", async () => {
@@ -48,10 +48,10 @@ describe("draftForAdmin (관리 화면의 답변 초안)", () => {
     expect(r.ok && r.warnings?.join("\n")).toMatch(/2단째/);
   });
 
-  it("검사를 통과한 답에는 경고가 없다", async () => {
-    const { d } = await deps(() => ({ content: "기본 청소는 15,000엔입니다." }));
-    const r = await draftForAdmin("owner", "요금?", d);
-    expect(r).toEqual({ ok: true, draft: "기본 청소는 15,000엔입니다." });
+  it("검사를 통과한 답에 금액이 없으면 경고가 없다", async () => {
+    const { d } = await deps(() => ({ content: "입주 전 청소를 도와드려요." }));
+    const r = await draftForAdmin("owner", "무엇을 해요?", d);
+    expect(r).toEqual({ ok: true, draft: "입주 전 청소를 도와드려요." });
   });
 
   it("손님 글이 지시를 바꾸려 하면 AI 를 부르지 않는다 (넘기는 글 + 이유)", async () => {
@@ -110,7 +110,7 @@ describe("直し 4 S3: 초안의 줄바꿈을 남긴다 (검사는 정규화한 
     const answer = "안녕하세요.\n\n기본 청소는 15,000엔입니다.\r\n신청서로 받고​ 있어요.";
     const { d } = await deps(() => ({ content: answer }));
     const r = await draftForAdmin("owner", "요금?", d);
-    expect(r).toEqual({ ok: true, draft: "안녕하세요.\n\n기본 청소는 15,000엔입니다.\n신청서로 받고 있어요." });
+    expect(r).toEqual({ ok: true, draft: "안녕하세요.\n\n기본 청소는 15,000엔입니다.\n신청서로 받고 있어요.", warnings: ["금액 「15,000엔」: FAQ 에서 같은 금액이 있는 줄은 「기본 청소: 15,000엔」 입니다. 손님이 물은 품목·기간·크기의 금액인지 확인해 주세요."] });
   });
   it("줄을 나눠도 검사는 그대로 걸린다 (경고)", async () => {
     const { d } = await deps(() => ({ content: "할\n인해 드릴게요.\n주\n소 알려 주세요." }));

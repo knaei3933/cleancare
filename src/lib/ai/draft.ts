@@ -25,6 +25,12 @@ function warningText(w: DraftWarning): string {
       return "2단째 검사(AI)가 약속·확정·개인 정보 요구가 있다고 보았거나, 확실하지 않다고 했습니다. 확인해 주세요.";
     case "DEADLINE":
       return "2단째 검사가 시간 안에 끝나지 않았습니다. 확인해 주세요.";
+    case "AMOUNT_CHECK": {
+      const [amount, ...lines] = w.found;
+      return lines.length
+        ? `금액 「${amount}」: FAQ 에서 같은 금액이 있는 줄은 ${q(lines)} 입니다. 손님이 물은 품목·기간·크기의 금액인지 확인해 주세요.`
+        : `금액 「${amount}」: FAQ 에 없는 금액입니다. 보내기 전에 확인해 주세요.`;
+    }
   }
 }
 

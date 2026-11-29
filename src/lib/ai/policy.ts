@@ -1,4 +1,4 @@
-import { allowedAmounts, faqForPrompt, findDomains, findLinks, hasHangulNumber, hasKanjiNumber, numberTokens, unboundAmounts, withoutLinks } from "./knowledge";
+import { allowedAmounts, faqForPrompt, findDomains, findLinks, hasHangulNumber, hasKanjiNumber, numberTokens, withoutLinks } from "./knowledge";
 import { compactKey, normalizeText } from "./normalize";
 
 /** 담당자(대표님)에게 넘길 때의 글 */
@@ -137,7 +137,7 @@ function faqSentenceKeys(faqBody: string): Set<string> {
  * - FAQ 의 한 줄(또는 한 문장)과 통째로 같은 문장이 아니면, 약속·확정·할인·개인 정보의 낱말이 하나라도 있으면 넘긴다
  * - 링크·도메인(scheme 이 없어도)은 FAQ 에 있는 것만
  * - 숫자는 "값+단위"(금액·시각·날짜·퍼센트)로 FAQ 에 있는 것만. 한글·한자로 쓴 수는 늘 넘긴다
- * - 금액(엔·원·$·%)은 FAQ 에서 같은 품목 옆에 있는 것만 (검수 M2, unboundAmounts)
+ * 관리 화면의 초안은 이것과 따로, 금액이 하나라도 있으면 늘 금액 확인의 경고를 낸다 (reply.ts generateDraft·knowledge.ts amountMentions)
  * 이 규칙을 지나도 reply.ts 가 같은 LLM 에 2단째 판정을 묻는다 (llm 모드만).
  */
 export function checkAnswer(answer: string, faq: string): AnswerCheck {
@@ -180,8 +180,6 @@ export function answerIssues(answer: string, faq: string): AnswerIssue[] {
     ...(hasHangulNumber(own) ? ["한글로 쓴 수"] : []),
     ...(hasKanjiNumber(own) ? ["한자로 쓴 수"] : []),
     ...numberTokens(t).filter((n) => !allowed.has(n)),
-    // 검수 M2: FAQ 에 있는 금액이라도 다른 품목의 금액이면 걸린다 (FAQ 문장 그대로인 문장은 보지 않는다)
-    ...own.split(/(?<=[.!?。])\s+/).flatMap((sentence) => unboundAmounts(sentence, faqBody)),
   ]);
   return out;
 }

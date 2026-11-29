@@ -1,5 +1,6 @@
 import { cleanForDisplay, normalizeText } from "./normalize";
 import { chatCompletion, LlmError, type LlmConfig, type LlmErrorKind } from "./llm";
+import { amountMentions } from "./knowledge";
 import { answerIssues, buildJudgePrompt, buildSystemPrompt, checkAnswer, HANDOFF_TEXT, judgeSaysNo, screenInput, type AnswerCheck, type AnswerIssue } from "./policy";
 
 /**
@@ -78,7 +79,11 @@ export async function generateReply(customerText: string, deps: ReplyDeps, opts:
   return { kind: "answer", text: checked.text };
 }
 
-export type DraftWarning = AnswerIssue | { reason: "JUDGE" | "DEADLINE"; found: string[] };
+/**
+ * AMOUNT_CHECK (재검수 2): 초안의 금액 하나마다 하나. found[0] = 초안의 금액, found[1..] = FAQ 에서 같은 금액이 있는 줄(품목 — 금액).
+ * found 가 금액 하나뿐이면 FAQ 에 없는 금액.
+ */
+export type DraftWarning = AnswerIssue | { reason: "JUDGE" | "DEADLINE" | "AMOUNT_CHECK"; found: string[] };
 export type DraftResult =
   | { kind: "draft"; text: string; warnings: DraftWarning[] }
   | Exclude<ReplyResult, { kind: "answer" }>;
@@ -116,7 +121,15 @@ export async function generateDraft(customerText: string, deps: ReplyDeps): Prom
   }
   // S3: 초안은 줄바꿈을 남긴 글, 검사(answerIssues)는 그 안에서 정규화한 글로
   const text = cleanForDisplay(answer);
-  const warnings: DraftWarning[] = answerIssues(text, faq);
+  // 재검수 2: 금액은 품목을 맞추지 않고, 하나라도 있으면 늘 확인 (금액마다 FAQ 의 같은 금액의 줄을 늘어놓는다)
+  const mentions = amountMentions(text, faq);
+  const warnings: DraftWarning[] = answerIssues(text, faq).flatMap((w): DraftWarning[] => {
+    if (w.reason !== "AMOUNT") return [w];
+    // 금액(과 글자로 쓴 수)은 아래 AMOUNT_CHECK 가 맡는다. 남는 것(날짜·시간 등 FAQ 에 없는 숫자)만 둔다
+    const rest = w.found.filter((f) => !isAmountLike(f));
+    return rest.length ? [{ ...w, found: rest }] : [];
+  });
+  for (const m of mentions) warnings.push({ reason: "AMOUNT_CHECK", found: [m.amount, ...m.lines] });
   if (normalizeText(text) === HANDOFF_TEXT) return { kind: "draft", text, warnings };
   let verdict = "";
   try {
@@ -134,4 +147,9 @@ export async function generateDraft(customerText: string, deps: ReplyDeps): Prom
   }
   if (!deadline.aborted && !judgeSaysNo(verdict)) warnings.push({ reason: "JUDGE", found: [] });
   return { kind: "draft", text, warnings };
+}
+
+/** answerIssues 의 AMOUNT 가 낸 것 중 금액(엔·원·$·%·단위 없는 100 이상)·글자로 쓴 수 */
+function isAmountLike(found: string): boolean {
+  return /(엔|원|\$|%)$/.test(found) || (/^\d+(\.\d+)?$/.test(found) && Number(found) >= 100) || /로 쓴 수$/.test(found);
 }
