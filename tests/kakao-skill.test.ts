@@ -200,6 +200,40 @@ describe("handleKakaoSkill", () => {
   });
 });
 
+describe("L1: 콜백의 호스트만 로그에 (경로·쿼리·몸은 남기지 않는다)", () => {
+  function logs() {
+    const spies = (["log", "info", "warn", "error"] as const).map((m) => vi.spyOn(console, m));
+    return () => spies.flatMap((s) => s.mock.calls.map((c) => c.map(String).join(" ")));
+  }
+
+  it.each([
+    ["https://evil.example/cb/secret-token-777?q=secret-query-888", "kakao skill: callback not allowed: https://evil.example"],
+    ["http://bot-api.kakao.com/v1/secret-token-777?q=secret-query-888", "kakao skill: callback not allowed: http://bot-api.kakao.com"],
+    ["not a url secret-token-777", "kakao skill: callback not allowed: (invalid url)"],
+    [undefined, "kakao skill: no callbackUrl (check the block's Callback setting)"],
+  ])("허용 밖 %s → 한 줄", async (cb, line) => {
+    const read = logs();
+    const { d } = await deps(() => ({ content: "기본 청소는 15,000엔입니다.", delayMs: 700 }));
+    await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?", { callbackUrl: cb }) }, d);
+    const out = read();
+    expect(out).toContain(line);
+    expect(out.join("\n")).not.toMatch(/secret-token|secret-query|요금/);
+  });
+
+  it("보낸 곳의 호스트를 남긴다 (성공·실패)", async () => {
+    const read = logs();
+    const cb = "https://bot-api.kakao.com/v1/bots/callback/secret-token-777?q=secret-query-888";
+    const { d } = await deps(() => ({ content: "기본 청소는 15,000엔입니다.", delayMs: 700 }));
+    await (await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?", { callbackUrl: cb }) }, d)).background;
+    const failing = { ...d, postCallback: async () => { throw new Error("boom secret-token-777"); } };
+    await (await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?", { callbackUrl: cb, userId: "u2" }) }, failing)).background;
+    const out = read();
+    expect(out).toContain("kakao skill: callback sent to bot-api.kakao.com");
+    expect(out).toContain("kakao skill: callback to bot-api.kakao.com failed");
+    expect(out.join("\n")).not.toMatch(/secret-token|secret-query|15,000/);
+  });
+});
+
 describe("postToCallback (기본 콜백 보내기)", () => {
   it("허용 밖 주소는 fetch 하지 않고 던진다", async () => {
     const f = vi.fn();

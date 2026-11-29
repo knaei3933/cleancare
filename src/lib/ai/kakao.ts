@@ -145,12 +145,29 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
 
   if (!isAllowedCallbackUrl(callbackUrl, config.callbackHosts)) {
     ac.abort(); // 기다릴 곳이 없으니 AI 도 멈춘다
+    // L1: 호스트만 남긴다 (경로·쿼리에는 콜백 토큰이 있으므로 남기지 않는다). KAKAO_CALLBACK_HOSTS 를 맞추는 데 쓴다.
+    console.warn(callbackUrl === undefined || callbackUrl === null ? "kakao skill: no callbackUrl (check the block's Callback setting)" : `kakao skill: callback not allowed: ${originOnly(callbackUrl)}`);
     return { status: 200, json: skillText(HANDOFF_TEXT) };
   }
   const url = callbackUrl;
+  const host = new URL(url).host;
   const send = deps.postCallback ?? ((u: string, p: unknown) => postToCallback(u, p, config.callbackHosts));
   const background = pending
     .then((r) => send(url, skillText(textOf(r))))
-    .catch(() => console.error("kakao skill: callback failed"));
+    .then(
+      () => console.log(`kakao skill: callback sent to ${host}`),
+      () => console.error(`kakao skill: callback to ${host} failed`),
+    );
   return { status: 200, json: callbackAck(), background };
+}
+
+/** 로그용: "<scheme>//<host>" 만 (경로·쿼리·아이디는 빼고). URL 이 아니면 (invalid url) */
+function originOnly(raw: unknown): string {
+  if (typeof raw !== "string") return "(invalid url)";
+  try {
+    const u = new URL(raw);
+    return `${u.protocol}//${u.host}`.slice(0, 300);
+  } catch {
+    return "(invalid url)";
+  }
 }

@@ -146,4 +146,10 @@ AI 는 `content/ai/faq-ko.md` 에 적힌 것만 답합니다. 예약 확정·할
 4. 같은 화면의 헤더 값에 이름 `x-cleancare-skill-secret`, 값 `<1의 값>` 을 넣습니다.
 5. 폴백 블록에서 이 스킬을 쓰고, 더보기 → Callback 설정을 켭니다 (기다리는 동안의 글을 적습니다).
 6. 손님이 "상담원 연결"·"사람" 이라고 하면 AI 를 부르지 않고 담당자 글을 냅니다. 상담 연결 버튼(플러그인)도 함께 달아 둡니다.
-7. 답이 4초 안에 나오면 바로, 늦으면 콜백으로 보냅니다. 콜백 주소의 호스트는 `KAKAO_CALLBACK_HOSTS`(기본 `bot-api.kakao.com`)와 같아야 합니다. 처음 연결할 때 콜백이 안 오면 로그의 `kakao skill:` 줄을 보고 호스트를 확인합니다.
+7. 답이 4초 안에 나오면 바로, 늦으면 콜백으로 보냅니다. 콜백 주소의 호스트는 `KAKAO_CALLBACK_HOSTS`(기본 `bot-api.kakao.com`)와 같아야 합니다.
+8. 처음 연결한 날, 카카오톡에서 답이 늦을 만한 질문을 하나 보내고 로그를 봅니다: `docker logs cleancare-app 2>&1 | grep "kakao skill:"`.
+   - `callback sent to <호스트>` → 잘 됩니다.
+   - `callback not allowed: https://<호스트>` → 그 `<호스트>` 를 `.env` 의 `KAKAO_CALLBACK_HOSTS` 에 적고 `docker compose up -d`. (`http://` 로 나오면 카카오 쪽 설정을 확인합니다. https 만 받습니다.)
+   - `no callbackUrl` → 오픈빌더의 블록에서 Callback 설정이 꺼져 있습니다 (5단).
+   - `callback to <호스트> failed` → 콜백 주소의 5분이 지났거나 카카오 쪽이 거절했습니다. 다시 해 봅니다.
+   - 로그에는 호스트만 남고, 콜백 주소의 나머지(토큰)·손님 글은 남지 않습니다.
