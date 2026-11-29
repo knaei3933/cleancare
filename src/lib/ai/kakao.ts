@@ -1,0 +1,134 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { HANDOFF_TEXT } from "./policy";
+import type { RateLimiter } from "./rate-limit";
+import { generateReply, type ReplyDeps, type ReplyResult } from "./reply";
+
+/**
+ * 카카오 i 오픈빌더 스킬 (POST /api/kakao/skill).
+ * - KAKAO_SKILL_ENABLED=true 일 때만 동작 (기본은 꺼짐 → 404). 비즈니스 인증을 받은 뒤에 켠다.
+ * - 오픈빌더의 스킬 설정에서 헤더 SECRET_HEADER 에 KAKAO_SKILL_SECRET 과 같은 값을 넣는다.
+ * - 스킬의 제한 시간은 5초 (고정). deadlineMs(기본 4초) 안에 답이 나오면 그대로,
+ *   늦으면 useCallback:true 를 돌려주고 뒤에서 callbackUrl 로 답을 보낸다 (블록의 Callback 설정을 켠 경우).
+ * - 손님 글·답·사용자 키는 저장하지도, 로그에 찍지도 않는다.
+ */
+export const SECRET_HEADER = "x-cleancare-skill-secret";
+export const CALLBACK_WAIT_TEXT = "답변을 준비하고 있어요. 잠시만 기다려 주세요.";
+export const RATE_LIMITED_TEXT = "메시지가 많아 잠시 후 다시 보내 주세요.";
+const DEFAULT_CALLBACK_HOSTS = ["bot-api.kakao.com"];
+const MAX_BODY_BYTES = 64 * 1024;
+const DEFAULT_DEADLINE_MS = 4000;
+const CALLBACK_POST_TIMEOUT_MS = 10_000;
+
+export type KakaoConfig = { enabled: boolean; secret: string | null; callbackHosts: string[] };
+
+export function kakaoConfigFromEnv(env: Record<string, string | undefined>): KakaoConfig {
+  const secret = env.KAKAO_SKILL_SECRET?.trim() ?? "";
+  const hosts = (env.KAKAO_CALLBACK_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  return {
+    enabled: env.KAKAO_SKILL_ENABLED?.trim().toLowerCase() === "true",
+    secret: secret.length >= 16 ? secret : null,
+    callbackHosts: hosts.length ? hosts : DEFAULT_CALLBACK_HOSTS,
+  };
+}
+
+/** 길이와 상관없이 시간이 일정한 비교 (두 값의 SHA-256 을 비교) */
+export function secretMatches(given: string | null | undefined, expected: string | null | undefined): boolean {
+  if (!given || !expected) return false;
+  const a = createHash("sha256").update(given).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+/** 콜백 주소: https, 허용한 호스트와 똑같은 이름, 기본 포트, 아이디·비밀번호 없음, IP 주소 아님 */
+export function isAllowedCallbackUrl(raw: unknown, hosts: string[]): raw is string {
+  if (typeof raw !== "string" || !raw) return false;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:" || u.port !== "" || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase();
+  if (host.startsWith("[") || /^\d+(\.\d+){3}$/.test(host)) return false;
+  return hosts.includes(host);
+}
+
+export function skillText(text: string) {
+  return { version: "2.0", template: { outputs: [{ simpleText: { text } }] } };
+}
+function callbackAck() {
+  return { version: "2.0", useCallback: true, data: { text: CALLBACK_WAIT_TEXT } };
+}
+
+/** 콜백 주소로 답을 보낸다. 주소를 다시 확인하고, 다른 곳으로 보내는 응답(3xx)은 따라가지 않는다. */
+export async function postToCallback(url: string, payload: unknown, hosts: string[], fetchImpl: typeof fetch = fetch): Promise<void> {
+  if (!isAllowedCallbackUrl(url, hosts)) throw new Error("callback url not allowed");
+  const res = await fetchImpl(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+    redirect: "manual",
+    signal: AbortSignal.timeout(CALLBACK_POST_TIMEOUT_MS),
+  });
+  await res.body?.cancel().catch(() => {});
+  if (res.status < 200 || res.status >= 300) throw new Error(`callback status ${res.status}`);
+}
+
+export type KakaoDeps = {
+  config: KakaoConfig;
+  reply: ReplyDeps;
+  limiter: RateLimiter;
+  deadlineMs?: number;
+  postCallback?: (url: string, payload: unknown) => Promise<void>;
+};
+export type KakaoResult = { status: number; json?: unknown; background?: Promise<void> };
+
+function textOf(r: ReplyResult): string {
+  if (r.kind === "answer" || r.kind === "handoff") return r.text;
+  if (r.kind === "error") console.error(`kakao skill: llm ${r.error}${r.status ? ` ${r.status}` : ""}`); // 종류만 (내용 없음)
+  return HANDOFF_TEXT;
+}
+
+export async function handleKakaoSkill(input: { secretHeader: string | null | undefined; body: string }, deps: KakaoDeps): Promise<KakaoResult> {
+  const { config } = deps;
+  if (!config.enabled || !config.secret) return { status: 404 };
+  if (!secretMatches(input.secretHeader, config.secret)) return { status: 401 };
+  if (Buffer.byteLength(input.body) > MAX_BODY_BYTES) return { status: 413 };
+
+  let utterance: unknown, callbackUrl: unknown, userId: unknown;
+  try {
+    const req = (JSON.parse(input.body) as { userRequest?: { utterance?: unknown; callbackUrl?: unknown; user?: { id?: unknown } } })?.userRequest;
+    utterance = req?.utterance;
+    callbackUrl = req?.callbackUrl;
+    userId = req?.user?.id;
+  } catch {
+    return { status: 400 };
+  }
+  if (typeof utterance !== "string") return { status: 400 };
+
+  const who = createHash("sha256").update(`kakao:${typeof userId === "string" ? userId : "anon"}`).digest("hex");
+  if (!deps.limiter.take(who).ok) return { status: 200, json: skillText(RATE_LIMITED_TEXT) };
+
+  const ac = new AbortController();
+  const pending = generateReply(utterance, deps.reply, { signal: ac.signal }).catch((): ReplyResult => ({ kind: "error", error: "BAD_RESPONSE" }));
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), deps.deadlineMs ?? DEFAULT_DEADLINE_MS)));
+  const first = await Promise.race([pending, late]);
+  clearTimeout(timer);
+  if (first !== "late") return { status: 200, json: skillText(textOf(first)) };
+
+  if (!isAllowedCallbackUrl(callbackUrl, config.callbackHosts)) {
+    ac.abort(); // 기다릴 곳이 없으니 AI 도 멈춘다
+    return { status: 200, json: skillText(HANDOFF_TEXT) };
+  }
+  const url = callbackUrl;
+  const send = deps.postCallback ?? ((u: string, p: unknown) => postToCallback(u, p, config.callbackHosts));
+  const background = pending
+    .then((r) => send(url, skillText(textOf(r))))
+    .catch(() => console.error("kakao skill: callback failed"));
+  return { status: 200, json: callbackAck(), background };
+}
