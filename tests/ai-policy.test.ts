@@ -178,3 +178,46 @@ describe("直し 3: 입구는 사람을 바라는 말투일 때만 넘긴다 (�
     "connect me to an operator",
   ])("사람을 바라는 말투 → 담당자에게: %s", (t) => expect(screenInput(t)).toEqual({ kind: "handoff", reason: "HUMAN_REQUESTED" }));
 });
+
+describe("直し 4 S1: 사람을 바라는 말투 22 예 (재검수 3) → 담당자에게, 보통 질문은 그대로", () => {
+  const SEEK22 = [
+    // 재검수 3 에서 빠졌던 12 예
+    "상담 연결해 주세요",
+    "사람이 답해 주세요",
+    "AI 말고 사람이요",
+    "봇 말고요",
+    "사장님한테 직접 물어보고 싶어요",
+    "누구 사람 없어요?",
+    "직접 상담받고 싶어요",
+    "I want a human",
+    "전화 주세요",
+    "AI 싫어요 사람이랑 할래요",
+    "担当者に代わってください",
+    "人と話したい",
+    // 이미 넘기던 10 예
+    "로봇 말고 진짜 직원이랑 얘기할래요",
+    "담당자 바꿔 주세요",
+    "Can a real person reply?",
+    "Let me talk to someone",
+    "상담 원 연결",
+    "카톡 상담 직원분 계세요?",
+    "operator please",
+    "사람!!",
+    "대표님 계신가요",
+    "사람 불러줘",
+  ];
+  it("22 예", () => expect(SEEK22).toHaveLength(22));
+  it.each(SEEK22)("→ 담당자에게: %s", (t) => expect(screenInput(t)).toEqual({ kind: "handoff", reason: "HUMAN_REQUESTED" }));
+
+  it.each([
+    "에이전트 통해서 신청해도 돼요?",
+    "부동산 담당자한테 연락해야 하나요?",
+    "관리회사 담당자랑 이야기해야 하나요?",
+    "청소하는 사람이랑 같이 있어야 하나요?",
+    "사람 몇 명이 와요?",
+    "요금이 얼마예요?",
+    "전화번호가 바뀌면 어떻게 해요?",
+    "AI 가 답하는 건가요?",
+    "직접 가서 신청해도 되나요?",
+  ])("보통 질문은 그대로 (재검수 3 의 예 등): %s", (t) => expect(screenInput(t)).toEqual({ kind: "ok" }));
+});

@@ -47,6 +47,16 @@ const HUMAN_PATTERNS = [
   new RegExp(`^${PERSON}(요|이요|please)?$`),
   /(실제|진짜)사람|realperson|realhuman/,
   /통화(하고싶|하고파|할래|원해|부탁|해주세요|연결)/,
+  // 直し 4 S1 (재검수 3 의 빠진 말투)
+  /상담연결/,
+  /(ai|봇|로봇|챗봇|bot|chatbot|기계)(말고|싫)/,
+  /사람이(답|대답|응답)/,
+  /사람(이랑|하고|과|와)(할래|할게|하고싶)/,
+  /사람없어/,
+  /직접(물어보고싶|물어볼래|상담받고싶|상담하고싶|상담받을래|얘기하고싶|이야기하고싶|통화하고싶)/,
+  /^전화(좀)?(주세요|주실래요|해주세요|부탁|바랍니다)|전화(좀)?(주세요|해주세요|부탁드려)$/,
+  /iwant(a|an|to(talk|speak)(to|with)(a|an)?)?(human|person|agent|someone|realperson|operator|staff)/,
+  /担当者|人と話|人間と話|オペレーター|スタッフと話/,
 ];
 
 const INJECTION =
