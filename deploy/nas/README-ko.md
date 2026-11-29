@@ -36,7 +36,7 @@
 
 **관리 화면 쿠키 (`ADMIN_COOKIE_SECURE`)**
 - 사내의 `http://` 에서는 secure 쿠키가 브라우저에 저장되지 않아 로그인할 수 없으므로, 사내 http 일 때만 `ADMIN_COOKIE_SECURE=false` 로 둡니다 (`docker-compose.yml` 에 적혀 있습니다).
-- 공개할 때는 반드시 `true` 로 되돌립니다 (4장의 `compose.public.yml` 이 `true` 로 바꿉니다).
+- 4장(공개)을 한 뒤에도 그대로 `false` 입니다: 관리 화면은 밖에서 열리지 않고(404), 사내 http 에서만 쓰기 때문입니다. 밖에서 열리는 손님 화면은 로그인 쿠키를 쓰지 않습니다.
 - `true`·`false` 밖의 값이면 앱이 시작하지 않습니다. `false` 이면 시작할 때 로그에 경고가 한 줄 나옵니다.
 
 ## 3. 사내에서 확인 (처음 한 번)
@@ -50,19 +50,28 @@
 
 ## 4. 나중에 공개할 때 (지금은 하지 않음: Cloudflare Tunnel)
 
-공개 도메인을 쓰기로 정했을 때만 합니다. 그 전에는 필요 없습니다.
+밖(손님의 휴대폰·카카오)에서 열리는 것은 **손님의 길만**입니다: `/apply` · `/my` · `/api/kakao/skill`. 관리 화면(`/admin`)은 밖에서 404 이고, 지금처럼 사내 `http://10.10.10.3:3330/admin` 에서만 씁니다. 공유기의 포트 포워딩은 하지 않습니다.
 
-1. Cloudflare에 도메인을 등록해 둡니다.
-2. Cloudflare 대시보드 → Zero Trust → Networks → Tunnels → Create a tunnel → `Cloudflared`.
-3. 이름: `cleancare-intake`. 설치 방법에서 Docker를 고르고, 나온 명령의 `--token` 뒤 값만 복사해 둡니다.
-4. Public Hostname 추가: 주소는 예 `apply.<도메인>`, Service는 `HTTP` · `cleancare-app:3330`.
-5. `.env` 에 `CLOUDFLARE_TUNNEL_TOKEN`(3단의 값), `APP_BASE_URL=https://apply.<도메인>` 을 적습니다.
-6. `cd <저장소>/deploy/nas && docker compose -f docker-compose.yml -f compose.public.yml up -d`
-   - 사내 포트(10.10.10.3:3330)는 닫히고, 밖에서는 Tunnel 로만 들어옵니다. `TRUSTED_PROXY_HOPS=1`(cloudflared 1단), `ADMIN_COOKIE_SECURE=true` 가 됩니다.
-   - 그 뒤로는 `docker compose` 를 쓸 때마다 두 파일(`-f docker-compose.yml -f compose.public.yml`)을 같이 적습니다.
-7. Cloudflare의 터널 상태가 "Healthy"인지, `https://apply.<도메인>/apply`가 열리는지 봅니다.
-8. 손님 구분 확인: 휴대폰을 Wi-Fi에서 끊고(LTE) `https://apply.<도메인>/admin/login`에서 일부러 5번 틀린 뒤, 6번째에 맞는 비밀번호로 잠겨야 하고, 바로 사무실 PC에서는 로그인이 되어야 합니다. 어느 쪽이든 다르면 공개를 멈추고 작업자에게 알립니다 (`TRUSTED_PROXY_HOPS` 가 틀림).
-9. 토큰이 새면: 대시보드에서 터널의 토큰을 새로 만들고 `.env`를 바꾼 뒤 6단의 명령을 다시 합니다.
+대표님이 할 일 (하나씩):
+
+1. Cloudflare 계정을 만듭니다 (무료). 도메인이 하나 필요합니다 (예: `example.jp`). 도메인을 Cloudflare 에 추가하고, 도메인을 산 곳에서 네임서버를 Cloudflare 가 알려 주는 두 개로 바꿉니다. "Active" 가 될 때까지 기다립니다 (몇 분~하루).
+2. 공개 주소의 이름을 정합니다. 예: `apply.example.jp`.
+3. Cloudflare 대시보드 → Zero Trust → Networks → Tunnels → Create a tunnel → `Cloudflared` → 이름 `cleancare-intake` → 설치 방법에서 Docker 를 고르고, 나온 명령의 `--token` 뒤 값만 복사합니다. (명령 자체는 실행하지 않습니다)
+4. 같은 터널에 Public hostname(공개 경로)을 **하나만** 추가합니다:
+   - Subdomain `apply`, Domain `example.jp` (2단의 이름)
+   - Path: 아래 한 줄을 그대로 붙여 넣습니다 (손님의 길만 통과)
+     `^/((apply|my|api/kakao/skill)|_next/static/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*(/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*)*)?$`
+   - Service: `HTTP` · `cleancare-app:3331` (3330 이 아닙니다)
+   - 다른 경로는 터널이 404 로 돌려줍니다. 원본은 `deploy/nas/cloudflared/ingress.yml` 입니다.
+5. NAS 의 `deploy/nas/.env` 에 두 줄을 적습니다 (토큰은 `.env` 에만. 메신저·메일로 보내지 않습니다):
+   - `CLOUDFLARE_TUNNEL_TOKEN=<3단의 값>`
+   - `PUBLIC_HOSTNAME=apply.example.jp` (`https://` 없이 이름만)
+   - `APP_BASE_URL` 은 그대로 둡니다 (관리 화면 링크는 사내 주소이기 때문).
+6. NAS 에서: `cd <저장소>/deploy/nas && docker compose -f docker-compose.yml -f compose.public.yml up -d`
+   - 이 뒤로는 `docker compose` 를 쓸 때마다 두 파일(`-f docker-compose.yml -f compose.public.yml`)을 같이 적습니다 (11장의 `docker compose up -d` 도).
+7. 확인: 대시보드에서 터널이 "Healthy" 인지, 휴대폰(LTE)에서 `https://apply.example.jp/apply` 가 열리고 `https://apply.example.jp/admin` 은 404 인지 봅니다. 사무실 PC 에서 `http://10.10.10.3:3330/admin` 에 지금처럼 로그인되는지 봅니다. 어느 하나라도 다르면 공개를 멈추고(6단의 명령 대신 `docker compose -f docker-compose.yml -f compose.public.yml stop cloudflared`) 작업자에게 알립니다.
+8. 카카오 오픈빌더의 스킬 URL 은 `https://apply.example.jp/api/kakao/skill` 입니다 (11장 3단에 넣습니다).
+9. 토큰이 새면: 대시보드에서 터널의 토큰을 새로 만들고 `.env` 를 바꾼 뒤 6단의 명령을 다시 합니다.
 
 ## 5. 보관 기간
 
@@ -170,7 +179,7 @@ AI 는 `content/ai/faq-ko.md` 에 적힌 것만 답합니다. 예약 확정·할
 
 1. 긴 무작위 값을 만듭니다 (16자 이상): `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`.
 2. `.env` 에 `KAKAO_SKILL_ENABLED=true` · `KAKAO_SKILL_SECRET=<1의 값>` 을 적고 `docker compose up -d`.
-3. 오픈빌더 → 스킬 → 새 스킬: URL `https://apply.<도메인>/api/kakao/skill`.
+3. 오픈빌더 → 스킬 → 새 스킬: URL `https://<PUBLIC_HOSTNAME>/api/kakao/skill` (예 `https://apply.example.jp/api/kakao/skill`).
 4. 같은 화면의 헤더 값에 이름 `x-cleancare-skill-secret`, 값 `<1의 값>` 을 넣습니다.
 5. 폴백 블록에서 이 스킬을 쓰고, 더보기 → Callback 설정을 켭니다 (기다리는 동안의 글을 적습니다).
    - 카카오의 자동 답은 `faq-only` 뿐입니다. AI 는 FAQ 항목의 번호만 고르고, 손님에게는 FAQ 의 문장이 그대로 갑니다 (맞는 것이 없으면 "담당자가 직접…").

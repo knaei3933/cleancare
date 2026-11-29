@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 
 /** 비밀 링크: 토큰은 URL 의 # 뒤에 둔다 (# 뒤는 서버 로그·Referer 로 가지 않음). */
-export function SecretLink({ token, intro = true }: { token: string; intro?: boolean }) {
-  const [origin, setOrigin] = useState("");
+/** origin: 링크의 앞부분 (관리 화면에서 공개 주소를 줄 때). 없으면 지금 화면의 주소 */
+export function SecretLink({ token, intro = true, origin: fixed }: { token: string; intro?: boolean; origin?: string | null }) {
+  const [origin, setOrigin] = useState(fixed ?? "");
   const [copied, setCopied] = useState(false);
-  useEffect(() => setOrigin(window.location.origin), []);
+  useEffect(() => setOrigin(fixed ?? window.location.origin), [fixed]);
   const url = `${origin}/my#t=${token}`;
   return (
     <div className="secret">

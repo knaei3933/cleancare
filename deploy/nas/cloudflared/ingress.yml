@@ -1,0 +1,11 @@
+# Cloudflare Tunnel 의 ingress (공개할 때. README-ko.md 4장).
+# 대시보드에서 만든 터널(토큰으로 도는 것)은 이 규칙을 대시보드에서 넣는다: 같은 hostname · path · service 를 그대로 적는다.
+# 이 파일은 그 규칙의 원본 (tests/nas-compose.test.ts 가 app 의 문지기 src/lib/public-entry.mjs 와 같은 답인지 본다).
+# - 들어오는 길은 손님의 길만: / · /apply · /my · /api/kakao/skill · /_next/static/…  → app 의 공개 입구 (3331, Docker 안)
+# - 사내 입구(3330)로는 잇지 않는다. 관리 화면(/admin…)과 그 밖은 마지막 규칙에서 404.
+# - hostname 의 apply.example.jp 는 자리. 실제는 .env 의 PUBLIC_HOSTNAME 과 같은 이름.
+ingress:
+  - hostname: apply.example.jp
+    path: "^/((apply|my|api/kakao/skill)|_next/static/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*(/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*)*)?$"
+    service: http://cleancare-app:3331
+  - service: http_status:404

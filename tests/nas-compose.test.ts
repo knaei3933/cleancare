@@ -32,7 +32,7 @@ const REQUIRED = {
   BACKUP_DIR: path.join(nasDir, "backups"),
 };
 /** 공개용 덧씌우기에서만 필요 */
-const PUBLIC_REQUIRED = { CLOUDFLARE_TUNNEL_TOKEN: "dummy-token" };
+const PUBLIC_REQUIRED = { CLOUDFLARE_TUNNEL_TOKEN: "dummy-token", PUBLIC_HOSTNAME: "apply.example.jp" };
 
 type Svc = {
   container_name?: string;
@@ -149,14 +149,26 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     expect(s.PGPASSWORD).toBe("other");
   });
 
-  it("공개용 덧씌우기 (compose.public.yml): 호스트 포트 없음, TRUSTED_PROXY_HOPS=1 (cloudflared 1단), secure 쿠키", () => {
+  it("공개용 덧씌우기 (compose.public.yml): 사내 포트 10.10.10.3:3330 은 그대로 (관리 화면은 사내에서), 사내 입구는 TRUSTED_PROXY_HOPS=0·ADMIN_COOKIE_SECURE=false 그대로", () => {
     const p = config({}, [composeFile, publicFile]);
     expect(Object.keys(p.services).sort()).toEqual(["app", "backup", "cloudflared", "postgres"]);
-    for (const [k, s] of Object.entries(p.services)) expect(s.ports ?? [], k).toEqual([]);
-    expect(p.services.app.environment?.TRUSTED_PROXY_HOPS).toBe("1");
-    expect(p.services.app.environment?.ADMIN_COOKIE_SECURE).toBe("true");
+    expect(p.services.app.ports).toEqual([expect.objectContaining({ host_ip: NAS_IP, published: "3330", target: 3330 })]);
+    for (const k of ["backup", "cloudflared", "postgres"]) expect(p.services[k].ports ?? [], k).toEqual([]);
+    expect(p.services.app.environment?.TRUSTED_PROXY_HOPS).toBe("0");
+    expect(p.services.app.environment?.ADMIN_COOKIE_SECURE).toBe("false");
     expect(p.services.cloudflared.platform).toBe("linux/amd64");
     expect(() => config({ CLOUDFLARE_TUNNEL_TOKEN: "" }, [composeFile, publicFile])).toThrow();
+  });
+
+  it("공개 입구: app 의 PUBLIC_PORT=3331 (호스트에는 열지 않음, cloudflared 1단 = PUBLIC_PROXY_HOPS=1), PUBLIC_HOSTNAME 은 꼭 적는다", () => {
+    const p = config({ PUBLIC_HOSTNAME: "apply.example.jp" }, [composeFile, publicFile]);
+    const e = p.services.app.environment ?? {};
+    expect(e.PUBLIC_PORT).toBe("3331");
+    expect(e.PUBLIC_PROXY_HOPS).toBe("1");
+    expect(e.PUBLIC_HOSTNAME).toBe("apply.example.jp");
+    expect((p.services.app.ports ?? []).some((x) => x.target === 3331)).toBe(false);
+    expect(() => config({ PUBLIC_HOSTNAME: "" }, [composeFile, publicFile])).toThrow();
+    expect(readFileSync(publicFile, "utf8")).not.toMatch(/!reset|!override/);
   });
 
   it("cloudflared: 토큰은 환경 변수 이름으로만 (파일에 값이 없다), 앱 쪽 네트워크에 있다", () => {
@@ -323,11 +335,16 @@ describe("시험용 덧씌우기 (compose.local-test.yml)", () => {
     expect(ports.length).toBeGreaterThan(0);
     for (const p of ports) expect(p.host_ip).toBe("127.0.0.1");
   });
-  it("cloudflared 는 시험에서 띄우지 않는다 (토큰 없음), 대신 가짜 edge 가 있고 app 은 공개 때와 같이 1단·secure", () => {
+  it("cloudflared 는 시험에서 띄우지 않는다 (토큰 없음), 대신 가짜 edge 가 app 의 공개 입구(3331)로. 사내 입구는 공개 때와 같이 0단·secure 없음", () => {
     expect(t.services.cloudflared).toBeUndefined();
     expect(t.services.fakeedge.container_name).toMatch(/^cleancare-/);
-    expect(t.services.app.environment?.TRUSTED_PROXY_HOPS).toBe("1");
-    expect(t.services.app.environment?.ADMIN_COOKIE_SECURE).toBe("true");
+    expect(t.services.fakeedge.environment?.UPSTREAM).toBe("http://app:3331");
+    const e = t.services.app.environment ?? {};
+    expect(e.TRUSTED_PROXY_HOPS).toBe("0");
+    expect(e.ADMIN_COOKIE_SECURE).toBe("false");
+    expect(e.PUBLIC_PORT).toBe("3331");
+    expect(e.PUBLIC_PROXY_HOPS).toBe("1");
+    expect(e.PUBLIC_HOSTNAME).toMatch(/\.invalid$/);
     expect((t.services.app.ports ?? []).some((p) => p.host_ip === NAS_IP)).toBe(false);
   });
 });
@@ -350,8 +367,47 @@ describe("NAS 의 문서 (deploy/nas/README-ko.md)", () => {
     expect(readme).toMatch(/공개 도메인/);
     expect(readme).toMatch(/열 수 없/);
   });
-  it("ADMIN_COOKIE_SECURE: 사내 http 일 때만 false, 공개할 때는 true 로", () => {
+  it("ADMIN_COOKIE_SECURE: 관리 화면은 공개한 뒤에도 사내 http 에서만 → false 그대로", () => {
     expect(readme).toContain("ADMIN_COOKIE_SECURE");
-    expect(readme).toMatch(/공개할 때는[^\n]*true/);
+    expect(readme).not.toMatch(/공개할 때는[^\n]*true/);
+  });
+
+  it("4장(공개할 때): 대표님이 할 일만 번호로 — Cloudflare 계정·도메인, 터널, 토큰은 .env, 카카오 스킬 URL", () => {
+    const sec = readme.slice(readme.indexOf("## 4."), readme.indexOf("## 5."));
+    expect(sec).toMatch(/Cloudflare 계정/);
+    expect(sec).toMatch(/도메인/);
+    expect(sec).toContain("CLOUDFLARE_TUNNEL_TOKEN");
+    expect(sec).toContain("PUBLIC_HOSTNAME");
+    expect(sec).toContain(".env");
+    expect(sec).toContain("cleancare-app:3331");
+    expect(sec).toContain("/api/kakao/skill");
+    expect(sec).toMatch(/\/admin[^\n]*404/);
+    // 대시보드에 넣는 경로 규칙은 저장소의 ingress 와 같은 글자
+    expect(sec).toContain(INGRESS_PATH);
+  });
+});
+
+// Tunnel 의 ingress (deploy/nas/cloudflared/ingress.yml): 손님의 길만 app 의 공개 입구로, 마지막은 404
+const ingressFile = path.join(nasDir, "cloudflared", "ingress.yml");
+const ingressText = readFileSync(ingressFile, "utf8");
+const INGRESS_PATH = (ingressText.match(/^\s*path:\s*"(.+)"\s*$/m) ?? [])[1] ?? "(없음)";
+
+describe("Tunnel 의 ingress (deploy/nas/cloudflared/ingress.yml)", () => {
+  const rules = [...ingressText.matchAll(/^\s*-\s+(hostname|service):/gm)].length;
+  it("규칙은 둘: 공개 호스트 + 손님의 길 → http://cleancare-app:3331, 마지막은 http_status:404", () => {
+    expect(rules).toBe(2);
+    expect(ingressText).toMatch(/hostname:\s*"?\$\{?PUBLIC_HOSTNAME|hostname:\s*apply\./);
+    expect(ingressText).toMatch(/service:\s*http:\/\/cleancare-app:3331\s*$/m);
+    const services = [...ingressText.matchAll(/service:\s*(\S+)/g)].map((m) => m[1]);
+    expect(services.at(-1)).toBe("http_status:404");
+    expect(services).not.toContain("http://cleancare-app:3330");
+  });
+  it("경로 규칙: 손님의 길은 맞고, 관리 화면·그 밖은 맞지 않는다 (app 의 isPublicPath 와 같은 답)", async () => {
+    const { isPublicPath } = await import("../src/lib/public-entry.mjs");
+    const re = new RegExp(INGRESS_PATH);
+    const open = ["/", "/apply", "/my", "/api/kakao/skill", "/_next/static/chunks/app.js", "/_next/static/css/a.css"];
+    const closed = ["/admin", "/admin/", "/admin/login", "/admin/calendar", "/admin/x/y", "/applyx", "/my/x", "/api/kakao", "/api/other", "/_next/image", "/favicon.ico", "/x/apply"];
+    for (const p of open) expect([p, re.test(p), isPublicPath(p)]).toEqual([p, true, true]);
+    for (const p of closed) expect([p, re.test(p), isPublicPath(p)]).toEqual([p, false, false]);
   });
 });

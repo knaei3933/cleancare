@@ -7,6 +7,7 @@ import { AdminShell } from "../AdminShell";
 import { CalendarBadge, StatusBadge } from "../StatusBadge";
 import { ApprovePanel } from "./ApprovePanel";
 import { ReissueLink } from "./ReissueLink";
+import { customerLinkOrigin } from "@/src/lib/public-entry.mjs";
 import { CancelRequestPanel, RejectPanel } from "./ClosePanel";
 import { retryCalendar } from "../actions";
 
@@ -234,7 +235,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             <RejectPanel id={app.id} version={app.version} hasEvent={!!app.approved} />
           )}
 
-          {app.status !== "cancelled" && app.status !== "rejected" && <ReissueLink id={app.id} />}
+          {app.status !== "cancelled" && app.status !== "rejected" && <ReissueLink id={app.id} origin={customerLinkOrigin(process.env)} />}
 
           <section className="sheet">
             <h2>기록</h2>

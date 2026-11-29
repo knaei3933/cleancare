@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest";
+import {
+  customerActionIds,
+  customerLinkOrigin,
+  isPublicPath,
+  parsePublicHostname,
+  publicGate,
+  publicPathAllowed,
+} from "../src/lib/public-entry.mjs";
+
+/**
+ * 공개 입구 (Cloudflare Tunnel → app 의 공개 포트) 의 문지기.
+ * 기대 값의 출처 = 대표의 결정 (TASK): 손님의 길 /apply · /my · /api/kakao(skill) · 그 정적 파일만, 나머지(/admin 등)는 404.
+ */
+const HOST = "apply.example.jp";
+const ALLOWED = new Set(["a-apply", "a-my"]);
+const gate = (method: string, url: string, extra: { host?: string; action?: string } = {}) =>
+  publicGate({ method, url, host: extra.host ?? HOST, nextAction: extra.action }, { hostname: HOST, actionIds: ALLOWED });
+
+describe("공개 호스트 이름", () => {
+  it("이름만 받는다 (소문자로), 비면 null", () => {
+    expect(parsePublicHostname("Apply.Example.JP")).toBe("apply.example.jp");
+    expect(parsePublicHostname("")).toBeNull();
+    expect(parsePublicHostname(undefined)).toBeNull();
+  });
+  it("https://·포트·경로가 붙은 값은 시작을 멈춘다", () => {
+    for (const bad of ["https://apply.example.jp", "apply.example.jp:443", "apply.example.jp/apply", "a b", "localhost"]) {
+      expect(() => parsePublicHostname(bad), bad).toThrow();
+    }
+  });
+});
+
+describe("손님의 길", () => {
+  it("열리는 길", () => {
+    for (const p of ["/", "/apply", "/my", "/api/kakao/skill", "/_next/static/chunks/app.js", "/_next/static/css/a.css", "/apply?_rsc=1"]) {
+      expect(isPublicPath(p), p).toBe(true);
+    }
+  });
+  it("닫히는 길 (관리 화면·그 밖)", () => {
+    for (const p of [
+      "/admin", "/admin/", "/admin/login", "/admin/calendar", "/admin/reply-draft", "/admin/0b5c",
+      "/applyx", "/my/x", "/api/kakao", "/api/kakao/skill/x", "/api/other", "/_next/image", "/_next/static",
+      "/_next/static/../../admin", "/%61dmin", "//admin", "/apply/../admin", "/favicon.ico", "/robots.txt",
+    ]) {
+      expect(isPublicPath(p), p).toBe(false);
+    }
+  });
+});
+
+describe("문지기 (publicGate)", () => {
+  it("손님의 길은 통과", () => {
+    expect(gate("GET", "/apply")).toBe(true);
+    expect(gate("HEAD", "/my")).toBe(true);
+    expect(gate("POST", "/api/kakao/skill")).toBe(true);
+    expect(gate("GET", "/_next/static/chunks/x.js")).toBe(true);
+  });
+  it("/admin · /admin/* · 관리 API 는 막는다", () => {
+    expect(gate("GET", "/admin")).toBe(false);
+    expect(gate("GET", "/admin/login")).toBe(false);
+    expect(gate("POST", "/admin/login")).toBe(false);
+    expect(gate("GET", "/admin/calendar")).toBe(false);
+  });
+  it("호스트 이름이 다르면 막는다 (대문자·끝의 점·포트 붙음은 같은 이름)", () => {
+    expect(gate("GET", "/apply", { host: "other.example.jp" })).toBe(false);
+    expect(gate("GET", "/apply", { host: "10.10.10.3:3331" })).toBe(false);
+    expect(gate("GET", "/apply", { host: "" })).toBe(false);
+    expect(gate("GET", "/apply", { host: "APPLY.example.jp" })).toBe(true);
+    expect(gate("GET", "/apply", { host: "apply.example.jp:443" })).toBe(true);
+    expect(gate("GET", "/apply", { host: "apply.example.jp." })).toBe(true);
+  });
+  it("GET·HEAD·POST 말고는 막는다", () => {
+    for (const m of ["PUT", "DELETE", "PATCH", "OPTIONS", "TRACE"]) expect(gate(m, "/apply"), m).toBe(false);
+  });
+  it("서버 액션: 손님 화면(/apply·/my)에서 손님의 액션만. 관리 액션(로그인 등)은 손님 길로 와도 막는다", () => {
+    expect(gate("POST", "/apply", { action: "a-apply" })).toBe(true);
+    expect(gate("POST", "/my", { action: "a-my" })).toBe(true);
+    expect(gate("POST", "/apply", { action: "a-admin-login" })).toBe(false);
+    expect(gate("POST", "/api/kakao/skill", { action: "a-apply" })).toBe(false);
+    expect(gate("GET", "/apply", { action: "a-admin-login" })).toBe(false);
+  });
+  it("손님 화면의 POST 는 액션 헤더가 있어야 한다 (본문의 $ACTION_ID 로 관리 액션을 부르지 못하게)", () => {
+    expect(gate("POST", "/apply")).toBe(false);
+    expect(gate("POST", "/my")).toBe(false);
+    expect(gate("POST", "/")).toBe(false);
+  });
+});
+
+describe("손님 액션 목록 (server-reference-manifest)", () => {
+  it("모든 사용처가 손님 화면인 액션만 고른다", () => {
+    const manifest = {
+      node: {
+        "a-apply": { workers: { "app/apply/page": {} } },
+        "a-my": { workers: { "app/my/page": {}, "app/apply/page": {} } },
+        "a-admin-login": { workers: { "app/admin/login/page": {} } },
+        "a-shared": { workers: { "app/my/page": {}, "app/admin/[id]/page": {} } },
+        "a-none": { workers: {} },
+      },
+      edge: { "a-edge": { workers: { "app/apply/page": {} } } },
+    };
+    expect([...customerActionIds(manifest)].sort()).toEqual(["a-apply", "a-my"]);
+  });
+});
+
+describe("앱 안의 두 번째 문 (middleware 가 쓰는 publicPathAllowed: 호스트·액션 목록 없이 길만)", () => {
+  const ok = (method: string, url: string, nextAction?: string) => publicPathAllowed({ method, url, nextAction });
+  it("관리 화면·그 밖은 막는다", () => {
+    for (const p of ["/admin", "/admin/login", "/admin/calendar", "/api/other"]) expect(ok("GET", p), p).toBe(false);
+    expect(ok("POST", "/admin/login", "any")).toBe(false);
+  });
+  it("손님의 길은 연다, 액션은 /apply·/my 의 POST 에서만", () => {
+    expect(ok("GET", "/apply")).toBe(true);
+    expect(ok("POST", "/my", "x")).toBe(true);
+    expect(ok("POST", "/api/kakao/skill")).toBe(true);
+    expect(ok("POST", "/api/kakao/skill", "x")).toBe(false);
+    expect(ok("POST", "/apply")).toBe(false);
+    expect(ok("PUT", "/apply")).toBe(false);
+  });
+});
+
+describe("middleware.ts (앱 안의 두 번째 문)", () => {
+  it("공개 입구 표시(x-intake-entry: public)가 있는 관리 화면 요청은 404, 사내는 그대로", async () => {
+    const { middleware } = await import("../middleware");
+    const { NextRequest } = await import("next/server");
+    const req = (path: string, entry?: string, method = "GET") =>
+      new NextRequest(`http://${HOST}${path}`, { method, headers: entry ? { "x-intake-entry": entry } : {} });
+    expect(middleware(req("/admin/login", "public")).status).toBe(404);
+    expect(middleware(req("/admin", "public")).status).toBe(404);
+    expect(middleware(req("/apply", "public")).headers.get("x-middleware-next")).toBe("1");
+    expect(middleware(req("/admin/login", "internal")).headers.get("x-middleware-next")).toBe("1");
+    // 표시가 없으면 (server.mjs 없이 next start) 사내로 본다: 지금까지와 같음
+    expect(middleware(req("/admin/login")).headers.get("x-middleware-next")).toBe("1");
+  });
+});
+
+describe("관리 화면에서 다시 만든 손님 링크의 앞부분 (customerLinkOrigin)", () => {
+  it("공개했으면 https://<PUBLIC_HOSTNAME> (관리 화면은 사내 주소라 window.location 을 쓰면 손님이 못 연다)", () => {
+    expect(customerLinkOrigin({ PUBLIC_HOSTNAME: "Apply.Example.JP" })).toBe("https://apply.example.jp");
+  });
+  it("공개하지 않았으면 null (지금처럼 화면의 주소)", () => {
+    expect(customerLinkOrigin({})).toBeNull();
+    expect(customerLinkOrigin({ PUBLIC_HOSTNAME: "" })).toBeNull();
+  });
+});

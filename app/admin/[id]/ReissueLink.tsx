@@ -5,7 +5,7 @@ import { SecretLink } from "../../components/SecretLink";
 import { reissueLink } from "../actions";
 
 /** 고객이 링크를 잃어버렸을 때. 새 링크를 만들면 예전 링크는 바로 못 쓰게 된다. */
-export function ReissueLink({ id }: { id: string }) {
+export function ReissueLink({ id, origin }: { id: string; origin: string | null }) {
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [asking, setAsking] = useState(false);
@@ -16,7 +16,7 @@ export function ReissueLink({ id }: { id: string }) {
       {token ? (
         <>
           <p className="muted">이 링크를 카카오톡으로 고객에게 보내 주세요. 이 화면을 벗어나면 다시 볼 수 없습니다.</p>
-          <SecretLink token={token} intro={false} />
+          <SecretLink token={token} intro={false} origin={origin} />
         </>
       ) : asking ? (
         <div className="confirm">
