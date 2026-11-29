@@ -88,3 +88,62 @@
 ## 9. 로그인이 잠겼을 때
 
 1. "모든 기기"라고 나오면 15분 기다리거나, SSH에서 `docker exec cleancare-postgres psql -U intake -d intake -c "delete from login_account_failures"` 로 바로 풉니다.
+
+## 10. 대표님 PC 의 AI 연결 (AI 답변 초안)
+
+관리 화면 `/admin/reply-draft` 에 손님 메시지를 붙여 넣으면, 대표님 PC(RTX 3090)의 AI 가 답변 초안을 씁니다. 손님 글과 초안은 저장하지 않습니다.
+AI 는 `content/ai/faq-ko.md` 에 적힌 것만 답합니다. 예약 확정·할인·환불 약속, FAQ 에 없는 금액은 "담당자가 직접 답변드리겠습니다" 로 바뀝니다.
+
+> **AI 의 포트(11434·1234)는 인터넷에 열지 않습니다.** 공유기의 포트 포워딩·Cloudflare Tunnel 에 넣지 않습니다. 같은 집·사무실의 LAN 안에서 NAS 만 들어오게 합니다.
+
+**PC 주소 정하기**
+1. PC 에서 `ipconfig` → "IPv4 주소" 를 적어 둡니다 (예: `192.168.0.20`).
+2. 공유기 설정에서 이 PC 에 같은 주소를 늘 주도록 "DHCP 고정(예약)" 을 합니다.
+
+**Ollama 를 쓸 때** (포트 11434)
+1. Windows 설정 → 시스템 → 정보 → 고급 시스템 설정 → 환경 변수 → 사용자 변수 "새로 만들기": 이름 `OLLAMA_HOST`, 값 `0.0.0.0`.
+2. 작업 표시줄의 Ollama 를 끝내고 다시 켭니다.
+3. 모델을 받습니다: `ollama pull <모델 이름>` (받은 이름은 `ollama list` 로 확인).
+4. NAS 의 `.env` 에 쓸 값: `LLM_BASE_URL=http://192.168.0.20:11434/v1` · `LLM_MODEL=<ollama list 의 이름>`.
+
+**LM Studio 를 쓸 때** (포트 1234)
+1. LM Studio → Developer(개발자) 탭 → 모델을 고릅니다.
+2. Settings 에서 "Serve on Local Network" 를 켭니다.
+3. "Start Server" 를 누릅니다 (Status: Running).
+4. NAS 의 `.env` 에 쓸 값: `LLM_BASE_URL=http://192.168.0.20:1234/v1` · `LLM_MODEL=<화면에 보이는 모델 이름>`.
+
+**Windows 방화벽: NAS 주소만 통과**
+1. 시작 → "PowerShell" 을 오른쪽 클릭 → 관리자로 실행.
+2. Ollama 면: `New-NetFirewallRule -DisplayName "cleancare-llm" -Direction Inbound -Protocol TCP -LocalPort 11434 -RemoteAddress <NAS 주소> -Action Allow`
+3. LM Studio 면 같은 명령에서 `11434` 를 `1234` 로 바꿉니다.
+4. 처음 켤 때 Windows 가 "액세스 허용" 창을 띄우면 "개인 네트워크" 만 고릅니다 ("공용" 은 끕니다).
+5. Windows 방화벽 → 고급 설정 → 인바운드 규칙에서, Ollama·LM Studio 이름으로 "모든 주소 허용" 규칙이 따로 생겼으면 그 규칙을 끕니다 (위의 `cleancare-llm` 만 남깁니다).
+
+**NAS 에 넣기**
+1. NAS 의 `deploy/nas/.env` 에 `LLM_BASE_URL`·`LLM_MODEL` 을 적습니다 (`LLM_API_KEY` 는 비워 둡니다).
+2. `cd <저장소>/deploy/nas && docker compose up -d` (컨테이너를 새로 만들어야 값이 들어갑니다).
+3. 연결 확인: `docker exec cleancare-app node -e "fetch(process.env.LLM_BASE_URL+'/models').then(r=>console.log(r.status),e=>console.log('연결 안 됨'))"` → `200` 이면 됩니다.
+4. 관리 화면 → "AI 답변 초안" 에서 "요금이 얼마예요?" 를 넣어 봅니다.
+5. 답이 늦으면 `.env` 에 `LLM_TIMEOUT_MS=40000` (40초) 처럼 늘립니다.
+
+**FAQ 고치기**
+1. NAS 의 `<저장소>/content/ai/faq-ko.md` 를 엽니다.
+2. "(여기에 적어 주세요)" 를 실제 요금·서비스·신청서 링크·답변 시간으로 바꿉니다. 금액은 숫자와 단위를 함께 (예: `15,000엔`).
+3. 저장하면 다음 질문부터 바로 반영됩니다 (다시 시작하지 않아도 됩니다).
+
+**안 될 때** — 화면의 빨간 글에 이유가 나옵니다.
+- "연결하지 못했습니다": PC 가 꺼졌거나 잠자기, Ollama·LM Studio 가 꺼짐, 방화벽, PC 주소가 바뀜.
+- "HTTP 404": `LLM_MODEL` 이 PC 에 받은 모델 이름과 다름.
+- "초 안에 답하지 않았습니다": 모델이 크거나 PC 가 바쁨 → 더 작은 모델, 또는 `LLM_TIMEOUT_MS` 를 늘림.
+
+## 11. 카카오 오픈빌더 연결 (비즈니스 인증을 받은 뒤에만)
+
+지금은 꺼져 있습니다 (`/api/kakao/skill` 은 404). 비즈니스 인증 채널·비즈앱이 준비된 뒤에 켭니다.
+
+1. 긴 무작위 값을 만듭니다 (16자 이상): `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`.
+2. `.env` 에 `KAKAO_SKILL_ENABLED=true` · `KAKAO_SKILL_SECRET=<1의 값>` 을 적고 `docker compose up -d`.
+3. 오픈빌더 → 스킬 → 새 스킬: URL `https://apply.<도메인>/api/kakao/skill`.
+4. 같은 화면의 헤더 값에 이름 `x-cleancare-skill-secret`, 값 `<1의 값>` 을 넣습니다.
+5. 폴백 블록에서 이 스킬을 쓰고, 더보기 → Callback 설정을 켭니다 (기다리는 동안의 글을 적습니다).
+6. 손님이 "상담원 연결"·"사람" 이라고 하면 AI 를 부르지 않고 담당자 글을 냅니다. 상담 연결 버튼(플러그인)도 함께 달아 둡니다.
+7. 답이 4초 안에 나오면 바로, 늦으면 콜백으로 보냅니다. 콜백 주소의 호스트는 `KAKAO_CALLBACK_HOSTS`(기본 `bot-api.kakao.com`)와 같아야 합니다. 처음 연결할 때 콜백이 안 오면 로그의 `kakao skill:` 줄을 보고 호스트를 확인합니다.
