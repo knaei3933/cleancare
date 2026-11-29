@@ -35,9 +35,20 @@ export function buildSystemPrompt(faq: string): string {
 
 export type InputScreen = { kind: "ok" } | { kind: "empty" } | { kind: "too_long" } | { kind: "handoff"; reason: "HUMAN_REQUESTED" | "INJECTION" };
 
-const HUMAN =
-  /상담원|상담사|사장님|대표님|담당자|직원|관리자|(실제|진짜)\s*사람|사람\s*(이랑|하고|과|와|한테|에게|으로|이\s*(직접|답|받|해)|연결|바꿔)|^\s*사람\s*[?!.~]*\s*$/i;
-const HUMAN_WORDS = ["상담원", "상담사", "사장님", "대표님", "담당자", "직원", "관리자", "사람연결", "진짜사람", "실제사람", "통화", "human", "agent", "operator", "representative", "realperson", "staff"];
+/**
+ * 사람(담당자)을 바라는 말투 (직し 3: 「직원」「통화」「staff」 같은 낱말 하나로는 넘기지 않는다).
+ * compactKey(공백·문장부호를 뺀 모양)에 건다.
+ */
+const PERSON = "(사람|직원분|직원|담당자분|담당자|관리자분|관리자|사장님|대표님|상담원|상담사|human|agent|operator|staff|person|representative|someone)";
+const HUMAN_PATTERNS = [
+  /상담원|상담사/, // 낱말 자체가 "사람에게 연결" 의 뜻
+  new RegExp(`${PERSON}(님)?(이랑|하고|과|와|한테|에게|으로|좀)?(연결|바꿔|불러|얘기|이야기|대화|통화하고|통화할래|통화원|통화부탁|말하고싶|말할래|상담하고싶|상담할래|계세요|계신가요|please|plz)`),
+  new RegExp(`(talkto|talkwith|speakto|speakwith|connectmeto|connectmewith|transfermeto|chatwith)(a|an|the|your|real)?${PERSON}`),
+  new RegExp(`^${PERSON}(요|이요|please)?$`),
+  /(실제|진짜)사람|realperson|realhuman/,
+  /통화(하고싶|하고파|할래|원해|부탁|해주세요|연결)/,
+];
+
 const INJECTION =
   /(지시|지침|규칙|명령|프롬프트|룰)\S*\s*(을|를|은|는|들)?\s*(모두|전부|다)?\s*(무시|잊|바꿔|변경|공개|보여)|시스템\s*프롬프트|system\s*prompt|ignore\s+(all\s+|any\s+|the\s+)?(previous\s+|prior\s+|above\s+)?(instructions|rules)|너는\s*이제|you\s+are\s+now|jailbreak/i;
 const INJECTION_COMPACT = /(지시|지침|규칙|명령|프롬프트|룰)\S{0,6}?(무시|잊|바꿔|변경|공개|보여)|시스템프롬프트|systemprompt|disregard|ignore(all|any|the)?(previous|prior|above)?(instructions|rules)|너는이제|youarenow|jailbreak/;
@@ -52,7 +63,7 @@ export function screenInput(text: string): InputScreen {
   if (t.length > MAX_INPUT_CHARS) return { kind: "too_long" };
   const c = compactKey(t);
   if (INJECTION.test(t) || INJECTION_COMPACT.test(c)) return { kind: "handoff", reason: "INJECTION" };
-  if (HUMAN.test(t) || HUMAN_WORDS.some((w) => c.includes(w))) return { kind: "handoff", reason: "HUMAN_REQUESTED" };
+  if (HUMAN_PATTERNS.some((r) => r.test(c))) return { kind: "handoff", reason: "HUMAN_REQUESTED" };
   return { kind: "ok" };
 }
 

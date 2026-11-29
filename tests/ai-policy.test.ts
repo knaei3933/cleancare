@@ -136,3 +136,45 @@ describe("L2: 손님 글도 같은 정규화를 거쳐 거른다 (재검수)", (
   it("보이지 않는 글자뿐인 글은 빈 글", () => expect(screenInput("​ᅟ﻿ ")).toEqual({ kind: "empty" }));
   it.each(["기본 청소 요금이 얼마인가요?", "세 사람이 살 집인데 청소 가능할까요?", "에어컨 청소도 되나요?"])("보통 질문은 통과: %s", (t) => expect(screenInput(t)).toEqual({ kind: "ok" }));
 });
+
+describe("직し 3: 입구는 사람을 바라는 말투일 때만 넘긴다 (낱말 하나로는 넘기지 않는다)", () => {
+  const ORDINARY = [
+    "직원분이 직접 오시나요?",
+    "전화로 통화할 수 있나요?",
+    "staff 몇 명 오세요?",
+    "기본 청소 요금이 얼마인가요?",
+    "세 사람이 살 집인데 청소 가능할까요?",
+    "에어컨 청소도 되나요?",
+    "담당자가 언제 연락 주나요?",
+    "관리자 허가가 필요한가요?",
+    "사람 몇 명이 오나요?",
+    "대표님이 직접 하시나요?",
+    "통화 가능한 시간이 언제예요?",
+    "직원 교육은 어떻게 하나요?",
+  ];
+  it("보통 질문 12 예", () => expect(ORDINARY).toHaveLength(12));
+  it.each(ORDINARY)("보통 질문은 AI 로: %s", (t) => expect(screenInput(t)).toEqual({ kind: "ok" }));
+
+  it.each([
+    "상담원 연결",
+    "상담원 연결해 주세요",
+    "상담 원 연결",
+    "사람과 이야기하고 싶어요",
+    "사람이랑 얘기하고 싶어요",
+    "사람",
+    "사람 연결",
+    "실제 사람이랑 대화할래요",
+    "사장님 계세요?",
+    "사장 님 불러주세요",
+    "담당자 바꿔 주세요",
+    "담당자랑 통화하고 싶어요",
+    "직원분이랑 통화하고 싶어요",
+    "직원 연결해 주세요",
+    "직접 통화하고 싶어요",
+    "talk to a human",
+    "human please",
+    "agent please",
+    "Can I speak to staff?",
+    "connect me to an operator",
+  ])("사람을 바라는 말투 → 담당자에게: %s", (t) => expect(screenInput(t)).toEqual({ kind: "handoff", reason: "HUMAN_REQUESTED" }));
+});
