@@ -1,4 +1,4 @@
-import { normalizeText } from "./normalize";
+import { cleanForDisplay, normalizeText } from "./normalize";
 import { chatCompletion, LlmError, type LlmConfig, type LlmErrorKind } from "./llm";
 import { answerIssues, buildJudgePrompt, buildSystemPrompt, checkAnswer, HANDOFF_TEXT, judgeSaysNo, screenInput, type AnswerCheck, type AnswerIssue } from "./policy";
 
@@ -114,9 +114,10 @@ export async function generateDraft(customerText: string, deps: ReplyDeps): Prom
     if (e instanceof LlmError) return e.status ? { kind: "error", error: e.kind, status: e.status } : { kind: "error", error: e.kind };
     throw e;
   }
-  const text = normalizeText(answer);
+  // S3: 초안은 줄바꿈을 남긴 글, 검사(answerIssues)는 그 안에서 정규화한 글로
+  const text = cleanForDisplay(answer);
   const warnings: DraftWarning[] = answerIssues(text, faq);
-  if (text === HANDOFF_TEXT) return { kind: "draft", text, warnings };
+  if (normalizeText(text) === HANDOFF_TEXT) return { kind: "draft", text, warnings };
   let verdict = "";
   try {
     verdict = await chatCompletion(

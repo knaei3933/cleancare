@@ -11,6 +11,14 @@ export function normalizeText(s: string): string {
   return s.normalize("NFKC").replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
 }
 
+/**
+ * 보여 줄 글 (直し 4 S3): 줄바꿈·빈 줄은 남기고, 보이지 않는 글자만 지운다 (\r\n → \n).
+ * 검사는 normalizeText·compactKey 로 따로 한다.
+ */
+export function cleanForDisplay(s: string): string {
+  return s.replace(/\r\n?/g, "\n").replace(INVISIBLE, "").trim();
+}
+
 /** 낱말 찾기용: 정규화 + 소문자 + 공백·문장부호를 모두 뺀 모양 ("확 정"→"확정", "주 소"→"주소") */
 export function compactKey(s: string): string {
   return normalizeText(s)

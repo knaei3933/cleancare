@@ -104,3 +104,20 @@ describe("直し 4: 생각으로 토큰이 다했을 때 알아듣는 말", () =
     expect(r).toEqual({ ok: false, message: expect.stringMatching(/LLM_REASONING.*LLM_MAX_TOKENS/) });
   });
 });
+
+describe("直し 4 S3: 초안의 줄바꿈을 남긴다 (검사는 정규화한 글로)", () => {
+  it("줄바꿈·빈 줄은 그대로, 보이지 않는 글자만 지운다", async () => {
+    const answer = "안녕하세요.\n\n기본 청소는 15,000엔입니다.\r\n신청서로 받고​ 있어요.";
+    const { d } = await deps(() => ({ content: answer }));
+    const r = await draftForAdmin("owner", "요금?", d);
+    expect(r).toEqual({ ok: true, draft: "안녕하세요.\n\n기본 청소는 15,000엔입니다.\n신청서로 받고 있어요." });
+  });
+  it("줄을 나눠도 검사는 그대로 걸린다 (경고)", async () => {
+    const { d } = await deps(() => ({ content: "할\n인해 드릴게요.\n주\n소 알려 주세요." }));
+    const r = await draftForAdmin("owner", "요금?", d);
+    expect(r).toMatchObject({ ok: true, draft: "할\n인해 드릴게요.\n주\n소 알려 주세요." });
+    const w = (r.ok && r.warnings?.join("\n")) || "";
+    expect(w).toMatch(/할인/);
+    expect(w).toMatch(/주소/);
+  });
+});
