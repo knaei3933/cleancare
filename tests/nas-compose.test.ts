@@ -28,6 +28,8 @@ const REQUIRED = {
   POSTGRES_PASSWORD: "dummy-pg",
   ADMIN_USERNAME: "dummy-owner",
   ADMIN_PASSWORD_HASH: "dummy-hash",
+  // 시험용 자리 (저장소 안). NAS 에서는 클린케어 전용 공유 폴더 CleanCareClaening 안의 경로 (REVIEW-cancel M1)
+  BACKUP_DIR: path.join(nasDir, "backups"),
 };
 /** 공개용 덧씌우기에서만 필요 */
 const PUBLIC_REQUIRED = { CLOUDFLARE_TUNNEL_TOKEN: "dummy-token" };
@@ -167,6 +169,17 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     expect(text).toContain("${CLOUDFLARE_TUNNEL_TOKEN:?");
     const appNets = Object.keys(p.services.app.networks ?? {});
     expect(Object.keys(cf.networks ?? {}).some((n) => appNets.includes(n))).toBe(true);
+  });
+
+  it("BACKUP_DIR 가 없으면 compose config 가 거절한다 (적는 것을 잊고 엉뚱한 곳에 백업하지 않게, REVIEW-cancel M1)", () => {
+    for (const files of [[composeFile], [composeFile, publicFile]]) {
+      expect(() => config({ BACKUP_DIR: "" }, files), files.join(",")).toThrow(/CleanCareClaening/);
+    }
+    const text = readFileSync(composeFile, "utf8");
+    expect(text).toContain("${BACKUP_DIR:?");
+    expect(text).not.toMatch(/\$\{BACKUP_DIR:-/);
+    const vols = (c.services.backup as { volumes?: { source?: string; target: string }[] }).volumes ?? [];
+    expect(vols.find((v) => v.target === "/backups")?.source).toBe(REQUIRED.BACKUP_DIR);
   });
 
   it("토큰·비밀번호가 없으면 compose 가 멈춘다 (빈 값으로 뜨지 않게)", () => {

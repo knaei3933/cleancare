@@ -116,8 +116,9 @@ services:
     volumes:
       - ../../ops/backup.sh:/backup.sh:ro
       # 백업을 두는 곳: 클린케어 전용 공유 폴더 \\10.10.10.3\CleanCareClaening 안의 폴더 (README-ko 6장).
-      # .env 의 BACKUP_DIR 에 NAS 안의 경로를 적는다 (SSH 에서 확인. 예: /volume1/CleanCareClaening/intake-backups)
-      - ${BACKUP_DIR:-./backups}:/backups
+      # .env 의 BACKUP_DIR 에 NAS 안의 경로를 적는다 (SSH 에서 확인. 예: /volume1/CleanCareClaening/intake-backups).
+      # 적지 않으면 시작하지 않는다 (엉뚱한 곳에 개인정보가 든 백업이 쌓이지 않게)
+      - ${BACKUP_DIR:?BACKUP_DIR 를 .env 에 (클린케어 전용 공유 폴더 CleanCareClaening 안의 경로. 예 /volume1/CleanCareClaening/intake-backups)}:/backups
     networks:
       - db
     mem_limit: 128m

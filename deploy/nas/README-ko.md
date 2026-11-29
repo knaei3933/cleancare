@@ -27,7 +27,7 @@
 1. 저장소 폴더 전체를 NAS에 복사합니다. (`.env`·키 파일은 빼고)
 2. Container Manager → 이미지 → 가져오기 → `cleancare-app.tar`.
 3. `deploy/nas/.env.example`을 같은 폴더의 `.env`로 복사합니다.
-4. `.env`에 값을 채웁니다: `POSTGRES_PASSWORD`(긴 무작위), `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`(`pnpm run hash-password`), `BACKUP_DIR`(6장 1단), `BACKUP_UID`·`BACKUP_GID`(SSH에서 `id -u`·`id -g`).
+4. `.env`에 값을 채웁니다: `POSTGRES_PASSWORD`(긴 무작위), `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`(`pnpm run hash-password`), `BACKUP_DIR`(6장 1단. **꼭 적습니다**: 비어 있으면 compose 가 시작하지 않습니다), `BACKUP_UID`·`BACKUP_GID`(SSH에서 `id -u`·`id -g`).
 5. `APP_BASE_URL` 은 비워 두면 `http://10.10.10.3:3330` 입니다. `CLOUDFLARE_TUNNEL_TOKEN` 은 지금은 비워 둡니다 (공개하지 않는 지금은 필요 없음).
 6. Container Manager → 프로젝트 → 만들기 → 경로를 `deploy/nas`로, `docker-compose.yml`을 고릅니다. (또는 SSH에서 `cd <저장소>/deploy/nas && docker compose up -d`)
 7. 시작합니다. 세 컨테이너가 모두 "실행 중"이면 됩니다 (`cleancare-app`은 "healthy").
@@ -77,6 +77,7 @@
    - Windows 탐색기에서 `\\10.10.10.3\CleanCareClaening\intake-backups` 폴더를 만듭니다.
    - NAS 안의 경로를 SSH에서 확인합니다: `ls -d /volume*/CleanCareClaening` (예: `/volume1/CleanCareClaening`. 확인하지 못함)
    - `.env` 의 `BACKUP_DIR` 에 그 경로 + `/intake-backups` 를 적습니다 (예: `BACKUP_DIR=/volume1/CleanCareClaening/intake-backups`).
+   - `BACKUP_DIR` 를 비워 두면 `docker compose up -d` 가 "BACKUP_DIR 를 .env 에 …" 라고 나오며 멈춥니다. 위의 경로를 적고 다시 합니다.
    - 이 공유 폴더에 들어갈 수 있는 사람만 백업(개인정보가 들어 있음)을 볼 수 있게, 공유 폴더의 권한을 대표님 계정만으로 해 둡니다.
 2. 매일 03:30(일본 시간) 뒤에 `BACKUP_DIR`에 `intake-날짜-시각.dump`가 생깁니다. 14일치를 남깁니다.
 3. 이 폴더를 NAS 밖(다른 디스크·클라우드)으로도 복사해 둡니다.

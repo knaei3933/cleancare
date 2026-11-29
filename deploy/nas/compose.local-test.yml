@@ -1,5 +1,6 @@
 # 시험 전용 덧씌우기 (작업 PC 에서만. NAS 에서는 쓰지 않는다):
 #   docker compose -f docker-compose.yml -f compose.local-test.yml up -d --build app postgres backup fakeedge
+#   (BACKUP_DIR 는 필수: 시험에서는 저장소 안의 폴더를 준다. 예 BACKUP_DIR=./backups)
 # - cloudflared 는 쓰지 않는다 (토큰 없음. 본체 compose 에도 없다). 대신 fakeedge(Cloudflare 흉내).
 # - app 은 공개 때(compose.public.yml)와 같이 1단·secure 쿠키로 시험한다 (e2e_spoof.py 가 fakeedge 를 거친다).
 # - app 을 127.0.0.1:3330 에 직접 (e2e.py 용, 10.10.10.3 은 열지 않는다), fakeedge 를 127.0.0.1:3331 에.

@@ -58,3 +58,10 @@
 - `deploy/nas/.env.example` は読まない決まりなので開いていない。中の説明に「`CLOUDFLARE_TUNNEL_TOKEN` は必須」とあれば古くなっている。名前の一覧はテストで合っている。
 - カカオトークからお客がフォームを開くには公開ドメイン（README 4 章）が要る。
 - 自分のコードのレビューを別の担当にはまわしていない（このタスクでは helper を使わない決まりのため）。
+
+## なおし M1（検収のあと）
+
+- `deploy/nas/docker-compose.yml`: `${BACKUP_DIR:-./backups}` → `${BACKUP_DIR:?…}`。書きわすれると compose が止まり、文で専用の共有フォルダ `CleanCareClaening` の中の道（例 `/volume1/CleanCareClaening/intake-backups`）を案内する。
+- `tests/nas-compose.test.ts`: 「BACKUP_DIR 가 없으면 compose config 가 거절한다」（本体・公開用の両方。ことわりの文に CleanCareClaening が出る、`:-` の既定が無い、backup の `/backups` に渡した道がそのまま入る）。テストの必須の値に BACKUP_DIR（リポジトリの中の仮の道）を足した。先に赤（2 件失敗）を見てから直した。
+- `README-ko.md` 2 章・6 章、`compose.local-test.yml` の説明に「BACKUP_DIR は必ず書く」をそろえた。
+- 確かめ: vitest 並列（load 4〜10）で 23 ファイル 651/651 通る。tsc 0 エラー。Low は直していない。
