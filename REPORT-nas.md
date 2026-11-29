@@ -123,3 +123,54 @@
 ## 代表に決めてもらうこと（前のものに足して）
 1. `/admin/*` に Cloudflare Access（メールでのログイン）をかけるか（コードを変えずに、総当たりをさらに止められる）。
 2. Supabase に移す前に、作業者が本物の Supabase で 1 回ためすのを許すか（そのための Supabase のプロジェクトをだれが作るか）。
+
+---
+
+# 直し 2 回め（REVIEW-nas.md「再検収」の R1〜R4・L4、a843574 → HEAD）
+
+コミット数 `git rev-list --count 611a234..feat/nas` = 22（この REPORT の追記を含む。この回は 7 コミット）。同じ worktree・`feat/nas`。master にはさわっていない。`REVIEW-nas.md` は未追跡のまま。
+
+## 指摘ごと
+
+| 指摘 | どう直したか（どこ） | どのテスト |
+|---|---|---|
+| **R1** /48・/56 で /64 をかえてしめだしをぬける | `src/lib/auth.ts`: 送り元ごとのほかに **ID ごとの全体の上限**。同じ ID で 15 分に 20 回まちがえると、その ID をしめだす（最長 15 分。いちばん古い失敗が 15 分をすぎるととける。しめだし中の試しは数えないので、15 分に最大 20 回）。記録は新しい表 `login_account_failures`（`src/lib/db.ts`、ID はハッシュだけ、15 分より古い行は消す）。ID ごとの advisory lock で数えをならべる。成功するとその ID の記録を消す。`LOCKED` に `scope: "source" \| "account"` を足し、`app/admin/actions.ts` の文を分けた（account は「모든 기기」）。README-ko 9 章「로그인이 잠겼을 때」に、とき方を 1 行（15 分待つか `delete from login_account_failures`） | 先に赤: `tests/auth.test.ts` に 7 件（/48 の攻撃者が /64 を 20 回かえる → 初めての送り元の代表もしめだし、15 分以下／19 回まではしめださない／16 分前の 10 回は数えない／しめだし中の 30 回でのびず、とけたら入れる／ほかの ID の失敗は代表を止めない／成功で記録を消す／DB にのこり ID は平文でない）と scope 2 件 → 3 件と 2 件が fail → 実装して 22/22。変異 2 つ（全体の判定を `false &&`、記録のキーを送り元＋ID に）はどちらも 3 fail、もどして `git diff` 空 |
+| **R2** `e2e_ipv6.py` が h1 を待ってまちがえて FAIL | ログインの判定を画面からはずした。`page.route` で server action の POST を `route.fetch()` に通し、**状態コード・本文の `error`（RSC の返りの行を JSON で読む）・`Set-Cookie` の `cc_admin`** で判定する。途中でわかったこと: ブラウザ側の `response.text()`/`body()` は `text/x-component` に charset が無いため韓国語が化ける（1 回めの直しはこれで 2/4 になった。`route.fetch()` なら正しい UTF-8）。「5 回のまちがいがすべて『맞지 않습니다』」の確かめも足し、4 件にした | **10 回つづけて、毎回 `down -v` から: 10/10（どれも 4/4、終了 0）**。変異（`server.mjs` を `pickClientIp` に、image を組みなおす）で 2/4・終了 1（申込 6/6 通る、しめだしの判定は status 303・cookie あり）→ まちがって PASS しない。もどして `git diff` 空 |
+| **R3** 4 章の ② でしめだされないとき | README-ko 4 章に 7 段「②에서 잠기지 않고 들어가 버려도 손님 구분이 틀린 것 → 공개를 멈추고 작업자에게」（あとの段はずらした） | 文書だけ |
+| **R4** docker.sock・cap_add・空の既定パスワードを通す | `tests/nas-compose.test.ts` に 2 件: ① 秘密の名前（`_` で区切った部分が PASSWORD・TOKEN・HASH・SECRET・KEY、`_FILE`・`_DIR`・`_URL` で終わるものはのぞく）の参照は `${X:?…}` か `${X:-${Y…}}` だけ（`${X:-}`・`${X-}` も落ちる）② 解いた config で、どのサービスにも `cap_add`・`privileged`・`pid`/`ipc`・`devices`・`security_opt` が無く、bind のもとは保存庫の中だけ（`docker.sock`・`/` は落ちる） | 足す前に変異 7 つ: 空の既定パスワード・backup に docker.sock・app に `cap_add: SYS_ADMIN`・app に `pid: host`・app に `/:/host` は **18/18 通る**（穴）。cloudflared の privileged は 1 fail、トークンの `${…-}` は 2 fail。足したあと: **7 つとも fail**（1・1・1・2・1・1・3）。毎回コミットのあとでこわし、`git diff` のパッチを `git apply -R` でもどして `git diff` 空 |
+| **L4** NAS の上でビルドすると鍵・dump が入る | `.dockerignore` に `**/secrets`・`**/backups`・`**/*.dump` | 先に赤: スクラッチの `git archive HEAD` のコピーに `deploy/nas/secrets/dummy-key.json`・`deploy/nas/backups/intake-dummy.dump`（ダミー）を置き、`FROM scratch` / `COPY . /` を `--output type=local` で出す → 2 つとも入った。直したあと → 2 つとも入らない。`nas-compose.test.ts` に `.dockerignore` の行の確かめ 1 件（先に fail → pass） |
+
+## コマンドと終了コード（この回）
+
+| コマンド | 終了 | 結果 |
+|---|---|---|
+| `npx vitest run tests/auth.test.ts`（R1 の実装前 / 後 / 変異 2 つ） | 1 / 0 / 1, 1 | 3 fail（scope は 2 fail）/ 22/22 / 3 fail, 3 fail |
+| `npx vitest run tests/nas-compose.test.ts`（R4 の前の変異 7 つ） | 0,0,0,1,0,0,1 | 穴が 5 つ |
+| 同上（R4 の後の変異 7 つ） | すべて 1 | |
+| 同上（L4 の前 / 後） | 1 / 0 | 21/21 |
+| L4 の build context の書き出し（前 / 後） | 0 / 0 | ダミー 2 つ入る / 入らない |
+| `TEST_DATABASE_URL=postgres://intake:***@127.0.0.1:55433/intake_test npx vitest run`（PG 17.11） | 0 | 10 ファイル 175 件。xact_commit 2935、`t_*` 0 |
+| `npx vitest run`（PGlite） | 0 | 10 ファイル 175 件 |
+| `npx tsc --noEmit` | 0 | |
+| `npx next build` | 0 | |
+| `compose --env-file <スクラッチ> -f docker-compose.yml -f compose.local-test.yml up -d --build app postgres backup fakeedge` | 0 | app healthy、Node v22.23.5、image の `server.mjs` に `clientKey(` |
+| `BASE=http://127.0.0.1:3330 python3 -I scripts/e2e.py` | 0 | 26/26 |
+| `BASE=http://127.0.0.1:3331 python3 -I scripts/e2e_spoof.py` | 0 | 2/2 |
+| `BASE=http://127.0.0.1:3330 python3 -I scripts/e2e_ipv6.py`（1 回め、`text()` で読んだ版） | 1 | 2/4（本文の文字化け。R2 の行） |
+| 同上（`route.fetch()` の版）× 10、毎回 `down -v` → `up -d` | すべて 0 | 10/10（4/4） |
+| 変異 `server.mjs`→`pickClientIp` で `up -d --build` → `e2e_ipv6.py` | 0 → 1 | 2/4 |
+| さいご: `down -v` → `up -d --build` → `e2e.py` / `e2e_spoof.py` / `e2e_ipv6.py` | 0 / 0 / 0 | 26/26 / 2/2 / 4/4 |
+| `docker exec cleancare-backup sh /backup.sh once` | 0 | dump ができた |
+
+片づけ（名前で）: `compose --profile tunnel down -v`（`cleancare-*` のコンテナ・`cleancare-pgdata`・`cleancare-db`・`cleancare-edge`）、`docker rm -f -v cleancare-nas-pgtest`、`docker rmi cleancare-intake-app:local`。のこりはコンテナ・ボリューム・網とも 0。スクラッチの env・パスワード・ハッシュ・バックアップ・コピーは `rm --` で消した。`tsconfig.tsbuildinfo` は `git diff` のパッチを `git apply -R` でもどした。prune は使っていない。
+
+**きまりからのずれ（1 回）**: `python3 -m py_compile` が worktree に作った `scripts/__pycache__` を、`rm -r -- scripts/__pycache__` で消した。ほかのコマンドと同じ行で走らせた（「単独の 1 行」に反する）うえ、worktree の中での削除だった。消したのはそのとき自分が作ったキャッシュだけ（追跡ファイルではない。`git status` で確かめた）。
+
+## のこったこと
+- **R1 のねだん**: ID の全体の上限は、だれでも 15 分に 20 回まちがえるだけで代表をしめだしつづけられる（とけてもすぐまたしめだせる）。総当たりは 15 分に 20 回まで（1 時間に 80 回）におさえられるかわりの、うけいれた不便。README 9 章にとき方を書いた。`/admin/*` に Cloudflare Access をかければ、外の人はそもそもログイン画面にとどかないので、両方の問題がなくなる（代表に決めてもらうこと）。
+- M5（Supabase の TLS）は未確認のまま。L3・L6 は今回も直していない（再検収のとおり、NAS に入れる前には要らない）。R5 は情報だけ（直すものなし）。
+- 別のレーンでのレビューは動かしていない（task が「サブエージェントなし」のため）。もう一度検収を通すこと。
+
+## 代表に決めてもらうこと（変わらず）
+1. `/admin/*` に Cloudflare Access をかけるか（R1 のしめだしつづけの問題もなくなる）。
+2. Supabase に移す前に、本物の Supabase で 1 回ためすか。
