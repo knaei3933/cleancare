@@ -159,7 +159,7 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     expect(bad).toEqual([]);
   });
 
-  it("컨테이너에 호스트 권한을 주지 않는다: cap_add·privileged·pid/ipc host·devices·security_opt 없음, bind 는 저장소 안만 (docker.sock·/ 금지) (REVIEW-nas R4)", () => {
+  it("컨테이너에 호스트 권한을 주지 않는다: cap_add·privileged·pid/ipc/userns_mode/uts/network_mode·devices·security_opt 없음, bind 는 저장소 안만 (docker.sock·/ 금지) (REVIEW-nas R4)", () => {
     type Risky = Svc & {
       cap_add?: string[];
       privileged?: boolean;
@@ -167,6 +167,9 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
       ipc?: string;
       devices?: unknown[];
       security_opt?: string[];
+      userns_mode?: string;
+      uts?: string;
+      network_mode?: string;
       volumes?: { type: string; source?: string }[];
     };
     for (const [k, raw] of Object.entries(c.services)) {
@@ -177,12 +180,24 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
       expect(s.ipc, k).toBeUndefined();
       expect(s.devices, k).toBeUndefined();
       expect(s.security_opt, k).toBeUndefined();
+      // REVIEW-nas 재검수 2 S3: 호스트의 이름 공간(user·uts·network)도 나눠 쓰지 않는다
+      expect(s.userns_mode, k).toBeUndefined();
+      expect(s.uts, k).toBeUndefined();
+      expect(s.network_mode, k).toBeUndefined();
       for (const v of s.volumes ?? []) {
         if (v.type !== "bind") continue;
         const src = path.resolve(v.source ?? "/");
         expect(src.startsWith(root + path.sep), `${k}: ${v.source}`).toBe(true);
         expect(src, k).not.toMatch(/docker\.sock$/);
       }
+    }
+  });
+
+  it("본문(시험용 compose 도)에 호스트 이름 공간(: host)을 쓰는 줄이 없다 (REVIEW-nas 재검수 2 S3)", () => {
+    for (const f of [composeFile, path.join(nasDir, "compose.local-test.yml")]) {
+      const text = readFileSync(f, "utf8");
+      expect(text, f).not.toMatch(/^\s*(pid|ipc|userns_mode|uts|network_mode|cgroup)\s*:\s*["']?host\b/m);
+      expect(text, f).not.toMatch(/^\s*userns_mode\s*:/m);
     }
   });
 
