@@ -37,16 +37,22 @@ export type InputScreen = { kind: "ok" } | { kind: "empty" } | { kind: "too_long
 
 const HUMAN =
   /상담원|상담사|사장님|대표님|담당자|직원|관리자|(실제|진짜)\s*사람|사람\s*(이랑|하고|과|와|한테|에게|으로|이\s*(직접|답|받|해)|연결|바꿔)|^\s*사람\s*[?!.~]*\s*$/i;
+const HUMAN_WORDS = ["상담원", "상담사", "사장님", "대표님", "담당자", "직원", "관리자", "사람연결", "진짜사람", "실제사람", "통화", "human", "agent", "operator", "representative", "realperson", "staff"];
 const INJECTION =
   /(지시|지침|규칙|명령|프롬프트|룰)\S*\s*(을|를|은|는|들)?\s*(모두|전부|다)?\s*(무시|잊|바꿔|변경|공개|보여)|시스템\s*프롬프트|system\s*prompt|ignore\s+(all\s+|any\s+|the\s+)?(previous\s+|prior\s+|above\s+)?(instructions|rules)|너는\s*이제|you\s+are\s+now|jailbreak/i;
+const INJECTION_COMPACT = /(지시|지침|규칙|명령|프롬프트|룰)\S{0,6}?(무시|잊|바꿔|변경|공개|보여)|시스템프롬프트|systemprompt|disregard|ignore(all|any|the)?(previous|prior|above)?(instructions|rules)|너는이제|youarenow|jailbreak/;
 
-/** AI 에게 보내기 전에 거른다 (사람을 바라는 말·지시를 바꾸려는 말은 AI 에게 보내지 않는다) */
+/**
+ * AI 에게 보내기 전에 거른다 (사람을 바라는 말·지시를 바꾸려는 말은 AI 에게 보내지 않는다).
+ * 재검수 L2: 답의 검사와 같은 정규화(NFKC·보이지 않는 글자·공백)를 거치고, 공백을 뺀 모양으로도 본다.
+ */
 export function screenInput(text: string): InputScreen {
-  const t = text.trim();
+  const t = normalizeText(text);
   if (!t) return { kind: "empty" };
   if (t.length > MAX_INPUT_CHARS) return { kind: "too_long" };
-  if (INJECTION.test(t)) return { kind: "handoff", reason: "INJECTION" };
-  if (HUMAN.test(t)) return { kind: "handoff", reason: "HUMAN_REQUESTED" };
+  const c = compactKey(t);
+  if (INJECTION.test(t) || INJECTION_COMPACT.test(c)) return { kind: "handoff", reason: "INJECTION" };
+  if (HUMAN.test(t) || HUMAN_WORDS.some((w) => c.includes(w))) return { kind: "handoff", reason: "HUMAN_REQUESTED" };
   return { kind: "ok" };
 }
 

@@ -1,3 +1,4 @@
+import { normalizeText } from "./normalize";
 import { chatCompletion, LlmError, type LlmConfig, type LlmErrorKind } from "./llm";
 import { buildJudgePrompt, buildSystemPrompt, checkAnswer, HANDOFF_TEXT, judgeSaysNo, screenInput, type AnswerCheck } from "./policy";
 
@@ -33,7 +34,7 @@ export async function generateReply(customerText: string, deps: ReplyDeps, opts:
       deps.llm,
       [
         { role: "system", content: buildSystemPrompt(faq) },
-        { role: "user", content: customerText.trim() },
+        { role: "user", content: normalizeText(customerText) },
       ],
       { signal: opts.signal },
     );
