@@ -2,9 +2,15 @@ import { normalizeText } from "./normalize";
 import { chatCompletion, LlmError, type LlmConfig, type LlmErrorKind } from "./llm";
 import { buildJudgePrompt, buildSystemPrompt, checkAnswer, HANDOFF_TEXT, judgeSaysNo, screenInput, type AnswerCheck } from "./policy";
 
-export type ReplyDeps = { llm: LlmConfig | null; faq: () => string };
+/**
+ * 답 + 판정을 합친 전체 마감 (재검수 R2). 카카오 callbackUrl 은 5분만 유효하므로, 콜백 보내기(10초)를 더해도 남게 4분.
+ * 넘으면 넘기는 글 (reason DEADLINE).
+ */
+export const REPLY_DEADLINE_MS = 240_000;
 
-export type HandoffReason = "HUMAN_REQUESTED" | "INJECTION" | "JUDGE" | Extract<AnswerCheck, { ok: false }>["reason"];
+export type ReplyDeps = { llm: LlmConfig | null; faq: () => string; deadlineMs?: number };
+
+export type HandoffReason = "HUMAN_REQUESTED" | "INJECTION" | "JUDGE" | "DEADLINE" | Extract<AnswerCheck, { ok: false }>["reason"];
 export type ReplyResult =
   | { kind: "answer"; text: string }
   | { kind: "handoff"; text: string; reason: HandoffReason }
@@ -28,6 +34,10 @@ export async function generateReply(customerText: string, deps: ReplyDeps, opts:
     return { kind: "error", error: "FAQ_MISSING" };
   }
 
+  const deadline = AbortSignal.timeout(deps.deadlineMs ?? REPLY_DEADLINE_MS);
+  const signal = opts.signal ? AbortSignal.any([deadline, opts.signal]) : deadline;
+  const late = (): ReplyResult => ({ kind: "handoff", text: HANDOFF_TEXT, reason: "DEADLINE" });
+
   let answer: string;
   try {
     answer = await chatCompletion(
@@ -36,9 +46,10 @@ export async function generateReply(customerText: string, deps: ReplyDeps, opts:
         { role: "system", content: buildSystemPrompt(faq) },
         { role: "user", content: normalizeText(customerText) },
       ],
-      { signal: opts.signal },
+      { signal },
     );
   } catch (e) {
+    if (deadline.aborted) return late();
     if (e instanceof LlmError) return e.status ? { kind: "error", error: e.kind, status: e.status } : { kind: "error", error: e.kind };
     throw e;
   }
@@ -57,9 +68,10 @@ export async function generateReply(customerText: string, deps: ReplyDeps, opts:
         { role: "system", content: buildJudgePrompt() },
         { role: "user", content: `<답변>\n${checked.text}\n</답변>` },
       ],
-      { signal: opts.signal, maxTokens: 200 },
+      { signal, maxTokens: 200 },
     );
   } catch (e) {
+    if (deadline.aborted) return late();
     if (!(e instanceof LlmError)) throw e;
   }
   if (!judgeSaysNo(verdict)) return { kind: "handoff", text: HANDOFF_TEXT, reason: "JUDGE" };

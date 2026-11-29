@@ -17,7 +17,7 @@ export const RATE_LIMITED_TEXT = "메시지가 많아 잠시 후 다시 보내 �
 const DEFAULT_CALLBACK_HOSTS = ["bot-api.kakao.com"];
 export const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_DEADLINE_MS = 4000;
-const CALLBACK_POST_TIMEOUT_MS = 10_000;
+export const CALLBACK_POST_TIMEOUT_MS = 10_000;
 
 export type KakaoConfig = { enabled: boolean; secret: string | null; callbackHosts: string[] };
 
