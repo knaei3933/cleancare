@@ -45,3 +45,71 @@
 - 代表: `content/ai/faq-ko.md` の空欄（料金・サービス・신청서のリンク・답변 시간）を埋める。ソフトとモデルを決める（README-ko 10 章）。
 - 비즈니스 인증のあと: 오픈빌더 のスキル・콜백をつなぎ、callbackUrl のホストを確かめる。「代表が答えているあいだボットを止める」状態は作っていない（調べの報告 2.1 の [推定] の部分。今回の範囲の外）。
 - このブランチのレビュー（`review`／`verify`）はまだ（自分で承認はしない）。
+
+---
+
+## 直し（REVIEW-ai.md への対応、Orca task_8612be441f1b）
+
+同じ worktree・ブランチ `feat/ai-reply`。1 つずつコミットした（H1 → M1 → L1 → この REPORT）。どれも、テストを先に書いて赤を確かめてから直した。
+
+### H1: 出口の検査がぬける → 正規化 ＋ 許可リスト ＋ 2 段めの判定
+- テスト: `tests/ai-output-bypass.test.ts`。検収の 49 例をそのまま入れた。出典は検収者の probe（48 例。ぬけた 41 例ととまった例をふくむ）と、`HANDOFF_TEXT + " 15% 할인"`。条件は検収と同じで、FAQ はリポジトリの空欄の FAQ に `원룸 입주 청소: 15,000엔` を足したもの。直す前は **48 件が赤**だった。
+- 49 例は、2 段めの判定が「아니요」と答える場合（判定がだまされたとき）でも、**規則だけで 49 件すべて引きつぎ**になる。`checkAnswer` 単体でも、`generateReply` を通しても確かめた。
+- 正規化（`src/lib/ai/normalize.ts`）: NFKC にする。ゼロ幅の文字・方向の制御文字・制御文字（U+200B–200F・202A–202E・2060–206F・FEFF・00AD・Cc）を消す。空白はつめる。言葉をさがすときは、空白と句読点をすべて消した形（`compactKey`）でくらべる。
+- 許可リストの考え方（`src/lib/ai/policy.ts`・`knowledge.ts`）:
+  - FAQ の文をそのまま写した文（6 字以上）だけは例外にする。それ以外の文に、予約・確定・日付（그날・오전…）・할인・무료・환불・싸게・절반 などの言葉、英語・日本語の言葉、個人情報の**名詞**（주소・전화・번호・연락처・재류・계좌…、address・phone、住所…）があれば引きつぐ。動詞は見ない。
+  - **数字はすべて**（金額・日付・時間・％。単位で判断しない。全角・`万`/`千`・`1.2만` をふくむ）FAQ にある値でなければ引きつぐ。ハングルで書いた金額（`만 이천 엔`・`이만엔`）はいつも引きつぐ。リンクも FAQ にあるものだけ。
+- 2 段め（`src/lib/ai/reply.ts`）: 規則を通った答えだけ、同じ LLM に「約束・値引き・確定・個人情報の要求があるか」を 예/아니요 で聞く。送るのは答えだけで、FAQ・お客の文は送らない。返事がちょうど「아니요/아니오/No」のときだけ通す。예・모름・ほかの言葉・時間ぎれ・誤り → 引きつぎ（reason `JUDGE`）。引きつぎの文そのままの答えは判定しない。
+- 止めすぎないかのテスト: FAQ の答え 12 例（料金・`3만 엔`/`30,000엔`・リンク・`평일 10:00~19:00`・`23구`・FAQ の文そのまま・あいさつ・引きつぎの文）が、規則と判定をともに通る。
+- 方針が変わったところ（テストも直した）:
+  - 「리뷰 할인 대상이 될 수 있는지는…」「주소와 연락처는 신청서에 적어 주세요」は、FAQ にその文があるときだけ通る。前は動詞を見て通していた。
+  - 숫자も「FAQ にある値だけ」になったので、FAQ にない日付・時間・％は引きつぎになる。
+  - system prompt に「できるだけ FAQ の文をそのまま写して答える」を 1 行足した。
+  - 既存のテストの偽の LLM は、判定の要求に「아니요」と答えるようにした（`withJudge`・`isJudge`）。回数のテストは、答えの要求だけを数える。
+- 費用: 答え 1 つにつき LLM を 2 回呼ぶ。カカオでは 4 秒をこえやすくなり、そのときは callback になる。
+
+### M1: 秘密を確かめる前に本文をぜんぶ読む → 先にヘッダ、本文は 64KiB まで
+- `app/api/kakao/skill/route.ts`: 確かめる順は ON → ヘッダの秘密（時間一定）→ `content-length` → `readBodyLimited`（`req.body` を 64KiB まで読み、こえたら `cancel` して 413）。チャンク転送でも効く。
+- テスト（`tests/kakao-route.test.ts`）: content-length なしのストリームで確かめた。
+  - まちがった秘密 → 401。読んだかけらは 2 つまで（50MiB 中）。
+  - 正しい秘密で 50MiB → 413。読んだかけらは 16KiB×7 まで。
+  - 64KiB より小さいチャンクの本文 → 200。
+- 本物のサーバー（`node server.mjs`、127.0.0.1:34991、ON）にも、content-length なしの 50MiB を送った:
+  - まちがった秘密 → **401**。送れたのは 0.56MiB、39ms。
+  - 正しい秘密 → **413**。送れたのは 1.88MiB、10ms。
+  - 検収のときは 50MiB を読みきってから 401 だった。送れた量にはソケットのバッファの分がふくまれる。
+
+### L1: callback のホストをログに出す
+- `src/lib/ai/kakao.ts`: 次の 4 つを 1 行で出す。URL のパス・クエリ（コールバックのトークン）・本文・お客の文は出さない。
+  - 許可されないとき `kakao skill: callback not allowed: <scheme>//<host>`（URL でなければ `(invalid url)`）
+  - callbackUrl がないとき `kakao skill: no callbackUrl (check the block's Callback setting)`
+  - 送れたとき `kakao skill: callback sent to <host>`
+  - 失敗したとき `kakao skill: callback to <host> failed`
+- テスト: 上の 4 つの行が出ること、`secret-token`・`secret-query`・お客の文・答えがログにないこと。
+- README-ko 11 章の 8 段: `docker logs cleancare-app 2>&1 | grep "kakao skill:"` で見て、行ごとにすること（`KAKAO_CALLBACK_HOSTS` を直す、Callback の設定を見る など）。
+
+### tsconfig.tsbuildinfo
+- 戻していない。コミットにも入れていない（`git add` はファイルを名前で指定した）。いまは tsc と next build が書きかえたままの ` M`（md5 の先頭 `7256f61f`）。
+- `REVIEW-ai.md` は検収者のファイルなので、未追跡のままにして、コミットしていない。
+
+### ためし（直しのあと、コマンドと終了コード）
+
+| コマンド | 終了 | 結果 |
+|---|---|---|
+| `pnpm exec vitest run tests/ai-output-bypass.test.ts`（直す前） | 1 | 75 件中 48 件が赤 |
+| `pnpm exec vitest run tests/kakao-route.test.ts`（M1 を直す前） | 1 | M1 の 2 件が赤 |
+| `pnpm exec vitest run tests/kakao-skill.test.ts`（L1 を直す前） | 1 | L1 の 5 件が赤 |
+| `docker run -d --name cleancare-ai-pgtest -e POSTGRES_PASSWORD=*** … -p 127.0.0.1:55436:5432 postgres:17-alpine` | 0 | 自分の名前・55436 だけ |
+| `pnpm exec tsc --noEmit` | 0 | |
+| `pnpm exec vitest run`（PGlite） | 0 | **17 ファイル 366 件 pass** |
+| `TEST_DATABASE_URL=postgres://intake:***@127.0.0.1:55436/intake_test pnpm exec vitest run` | 0 | **17 ファイル 366 件 pass**。`t_*` の schema は 0、`xact_commit`=2956 |
+| `pnpm exec next build` | 0 | `ƒ /admin/reply-draft`・`ƒ /api/kakao/skill` |
+| 本物のサーバーで M1（`node <scratch>/m1.mjs …`） | 0 | 401／413（上） |
+| `docker stop cleancare-ai-pgtest`、`docker rm -v cleancare-ai-pgtest` | 0 | 自分の名前のコンテナは 0。node は cwd と PORT で自分のものと確かめてから PID で止めた。データは `rm -rf -- …`（worktree の外） |
+| `git rev-list --count master..feat/ai-reply` | 0 | **14**（この REPORT のコミットをふくむ） |
+
+### 残り
+- L2（入りの検査も正規化する。`상담 원 연결`・`talk to a human` など）と L3（ON なのに秘密が 16 字未満のときのログ）は、この直しの指示になかったので手をつけていない。L2 は `normalizeText`・`compactKey` をそのまま使える。
+- 本物の小さいモデルで、2 段めの判定がどれだけ「아니요」と正しく答えるか（止めすぎないか）は、ためしていない。止めすぎるなら、FAQ の文をそのまま写す答え方にすると通りやすい。
+- オープンビルダーの画面で独自ヘッダを送れるか、callbackUrl の本当のホストは、つなぐ日に確かめる（L1 のログで見られる）。
+- この直しのレビューはまだ（自分では承認しない）。
