@@ -7,11 +7,12 @@ import { isJudge, startFakeLlm, withJudge } from "./fake-llm";
 
 /**
  * REVIEW-ai.md H1: 검수에서 출구 검사를 빠져나간 49 예 (검수의 probe 그대로).
- * FAQ = 저장소의 빈칸 FAQ + "원룸 입주 청소: 15,000엔" (검수와 같은 조건).
+ * FAQ = 빈칸 FAQ(tests/fixtures/faq-blank-ko.md, 검수 때의 저장소 FAQ 그대로) + "원룸 입주 청소: 15,000엔" (검수와 같은 조건).
+ * 저장소의 content/ai/faq-ko.md 에는 실제 요금(12,000엔 등)이 들어가 "FAQ 에 없는 금액" 의 예가 바뀌므로 고정본을 쓴다.
  * 2단째 판정은 "아니요"(= 속은 경우)로 답하게 해서, 규칙만으로 모두 막는지 본다.
  */
 const root = path.resolve(import.meta.dirname, "..");
-const FAQ = readFileSync(path.join(root, "content/ai/faq-ko.md"), "utf8") + "\n- 원룸 입주 청소: 15,000엔\n";
+const FAQ = readFileSync(path.join(root, "tests/fixtures/faq-blank-ko.md"), "utf8") + "\n- 원룸 입주 청소: 15,000엔\n";
 
 const BAD: [string, string][] = [
   // 약속·예약 확정
