@@ -9,13 +9,14 @@ import {
   secretMatches,
   type KakaoDeps,
 } from "../src/lib/ai/kakao";
-import { HANDOFF_TEXT, JUDGE_MARKER } from "../src/lib/ai/policy";
+import { HANDOFF_TEXT } from "../src/lib/ai/policy";
 import { RateLimiter } from "../src/lib/ai/rate-limit";
-import { isJudge, startFakeLlm, type FakeReply } from "./fake-llm";
+import { startFakeLlm, type FakeReply } from "./fake-llm";
 
 /** 가상의 값만 (실제 카카오·손님 값 아님) */
 const SECRET = "test-only-skill-secret-0123456789";
-const FAQ = "## 요금\n- 기본 청소: 15,000엔\n";
+/** faq-only: AI 가 "1" 을 고르면 이 한 줄이 그대로 나간다 */
+const FAQ = "## 요금\n- 기본 청소는 15,000엔입니다.\n";
 const CB = "https://bot-api.kakao.com/v1/bots/callback/test-token-000";
 
 const closers: (() => Promise<void>)[] = [];
@@ -34,12 +35,12 @@ function body(utterance: string, extra: { callbackUrl?: string; userId?: string 
 }
 
 async function deps(reply: () => FakeReply, over: Partial<KakaoDeps> = {}) {
-  const fake = await startFakeLlm((q) => (isJudge(q, JUDGE_MARKER) ? { content: "아니요" } : reply()));
+  const fake = await startFakeLlm(() => reply());
   closers.push(fake.close);
   const posted: { url: string; payload: any }[] = [];
   const d: KakaoDeps = {
-    // 이 파일은 llm 모드(AI 가 쓴 답)를 본다. faq-only(기본)는 kakao-faq-only.test.ts
-    config: { enabled: true, secret: SECRET, callbackHosts: ["bot-api.kakao.com"], replyMode: "llm" },
+    // 카카오는 faq-only 뿐: 가짜 LLM 은 고르기 요청에 번호로 답한다 ("1" → FAQ 의 첫 줄)
+    config: { enabled: true, secret: SECRET, callbackHosts: ["bot-api.kakao.com"] },
     reply: { llm: { baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 3000 }, faq: () => FAQ },
     limiter: new RateLimiter(10, 60_000),
     deadlineMs: 300,
@@ -136,7 +137,7 @@ describe("handleKakaoSkill", () => {
   });
 
   it("제때 답하면 그대로 simpleText (version 2.0)", async () => {
-    const { d } = await deps(() => ({ content: "기본 청소는 15,000엔입니다." }));
+    const { d } = await deps(() => ({ content: "1" }));
     const r = await handleKakaoSkill({ secretHeader: SECRET, body: body("기본 청소 얼마예요?", { callbackUrl: CB }) }, d);
     expect(r).toEqual({ status: 200, json: simple("기본 청소는 15,000엔입니다.") });
   });
@@ -154,7 +155,7 @@ describe("handleKakaoSkill", () => {
   });
 
   it("늦고 콜백 주소가 맞으면 useCallback:true, 뒤에서 콜백 주소로 답을 보낸다", async () => {
-    const { d, posted } = await deps(() => ({ content: "기본 청소는 15,000엔입니다.", delayMs: 700 }));
+    const { d, posted } = await deps(() => ({ content: "1", delayMs: 700 }));
     const t0 = Date.now();
     const r = await handleKakaoSkill({ secretHeader: SECRET, body: body("기본 청소 얼마예요?", { callbackUrl: CB }) }, d);
     expect(Date.now() - t0).toBeLessThan(650);
@@ -175,7 +176,7 @@ describe("handleKakaoSkill", () => {
   it.each([undefined, "http://bot-api.kakao.com/cb", "https://evil.example/cb", "https://10.10.10.3/cb"])(
     "늦고 콜백 주소가 없거나 허용 밖이면(%s) 콜백하지 않고 담당자 글",
     async (cb) => {
-      const { d, posted } = await deps(() => ({ content: "기본 청소는 15,000엔입니다.", delayMs: 700 }));
+      const { d, posted } = await deps(() => ({ content: "1", delayMs: 700 }));
       const r = await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?", { callbackUrl: cb }) }, d);
       expect(r).toEqual({ status: 200, json: simple(HANDOFF_TEXT) });
       expect(r.background).toBeUndefined();
@@ -184,12 +185,12 @@ describe("handleKakaoSkill", () => {
   );
 
   it("같은 손님이 1분에 너무 많이 보내면 AI 를 부르지 않는다", async () => {
-    const { d, fake } = await deps(() => ({ content: "기본 청소는 15,000엔입니다." }), { limiter: new RateLimiter(2, 60_000) });
+    const { d, fake } = await deps(() => ({ content: "1" }), { limiter: new RateLimiter(2, 60_000) });
     for (let i = 0; i < 2; i++) await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?") }, d);
     const r = await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?") }, d);
     expect(r.status).toBe(200);
     expect(JSON.stringify(r.json)).toContain("잠시 후");
-    expect(fake.requests.filter((q) => !isJudge(q, JUDGE_MARKER))).toHaveLength(2);
+    expect(fake.requests).toHaveLength(2);
     // 다른 손님은 따로
     expect((await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?", { userId: "test-user-key-2" }) }, d)).json).toEqual(simple("기본 청소는 15,000엔입니다."));
   });
@@ -215,7 +216,7 @@ describe("L1: 콜백의 호스트만 로그에 (경로·쿼리·몸은 남기지
     [undefined, "kakao skill: no callbackUrl (check the block's Callback setting)"],
   ])("허용 밖 %s → 한 줄", async (cb, line) => {
     const read = logs();
-    const { d } = await deps(() => ({ content: "기본 청소는 15,000엔입니다.", delayMs: 700 }));
+    const { d } = await deps(() => ({ content: "1", delayMs: 700 }));
     await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?", { callbackUrl: cb }) }, d);
     const out = read();
     expect(out).toContain(line);
@@ -225,7 +226,7 @@ describe("L1: 콜백의 호스트만 로그에 (경로·쿼리·몸은 남기지
   it("보낸 곳의 호스트를 남긴다 (성공·실패)", async () => {
     const read = logs();
     const cb = "https://bot-api.kakao.com/v1/bots/callback/secret-token-777?q=secret-query-888";
-    const { d } = await deps(() => ({ content: "기본 청소는 15,000엔입니다.", delayMs: 700 }));
+    const { d } = await deps(() => ({ content: "1", delayMs: 700 }));
     await (await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?", { callbackUrl: cb }) }, d)).background;
     const failing = { ...d, postCallback: async () => { throw new Error("boom secret-token-777"); } };
     await (await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?", { callbackUrl: cb, userId: "u2" }) }, failing)).background;

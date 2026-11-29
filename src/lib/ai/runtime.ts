@@ -9,6 +9,14 @@ export const DRAFT_PER_MINUTE = 10;
 /** 카카오: 손님 1명당 1분에 이만큼 */
 export const KAKAO_PER_MINUTE = 6;
 
+/**
+ * 서버가 시작할 때 부른다 (src/lib/server.ts → instrumentation.ts). 잘못된 AI 설정이면 던져서 시작을 멈춘다.
+ * 지금은 KAKAO_REPLY_MODE (faq-only 만). 값은 메시지에 넣지 않는다.
+ */
+export function validateAiEnv(env: Record<string, string | undefined> = process.env): void {
+  kakaoConfigFromEnv(env);
+}
+
 const g = globalThis as unknown as { __aiLimiters?: { draft: RateLimiter; kakao: RateLimiter } };
 
 /**

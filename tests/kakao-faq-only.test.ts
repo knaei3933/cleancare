@@ -3,11 +3,12 @@ import { faqEntries, selectFaqReply, SELECT_MARKER } from "../src/lib/ai/faq-sel
 import { handleKakaoSkill, kakaoConfigFromEnv, type KakaoDeps } from "../src/lib/ai/kakao";
 import { HANDOFF_TEXT } from "../src/lib/ai/policy";
 import { RateLimiter } from "../src/lib/ai/rate-limit";
+import { validateAiEnv } from "../src/lib/ai/runtime";
 import { startFakeLlm, type FakeReply, type FakeRequest } from "./fake-llm";
 
 /**
- * 재검수 R3 (코디네이터 판단): 카카오의 자동 답은 KAKAO_REPLY_MODE 로
- * faq-only(기본: AI 는 FAQ 항목 번호만 고르고, 답은 FAQ 의 문장 그대로) / llm(지금의 모양) 을 바꾼다.
+ * 재검수 R3·재검수 2 (코디네이터 판단): 카카오의 자동 답은 faq-only 뿐.
+ * AI 는 FAQ 항목 번호만 고르고, 답은 FAQ 의 문장 그대로. KAKAO_REPLY_MODE=llm 은 시작할 때 거절한다.
  */
 const FAQ = [
   "<!-- 메모 -->",
@@ -33,12 +34,22 @@ async function fake(select: FakeReply, other: FakeReply = { content: "50% 할인
   return { f, reply: { llm: { baseUrl: f.baseUrl, model: "m", apiKey: null, timeoutMs: 1000 }, faq: () => FAQ } };
 }
 
-describe("KAKAO_REPLY_MODE", () => {
-  it("기본·모르는 값은 faq-only, llm 일 때만 llm", () => {
-    expect(kakaoConfigFromEnv({}).replyMode).toBe("faq-only");
-    expect(kakaoConfigFromEnv({ KAKAO_REPLY_MODE: "faq-only" }).replyMode).toBe("faq-only");
-    expect(kakaoConfigFromEnv({ KAKAO_REPLY_MODE: "something" }).replyMode).toBe("faq-only");
-    expect(kakaoConfigFromEnv({ KAKAO_REPLY_MODE: " LLM " }).replyMode).toBe("llm");
+describe("KAKAO_REPLY_MODE (직し 3: 카카오는 faq-only 만)", () => {
+  it("비움·faq-only 만 받는다", () => {
+    expect(() => kakaoConfigFromEnv({})).not.toThrow();
+    expect(() => kakaoConfigFromEnv({ KAKAO_REPLY_MODE: "" })).not.toThrow();
+    expect(() => kakaoConfigFromEnv({ KAKAO_REPLY_MODE: " FAQ-ONLY " })).not.toThrow();
+  });
+  it("llm 은 알아듣는 말로 거절 (AI 가 쓴 답은 관리 화면의 초안에만)", () => {
+    expect(() => kakaoConfigFromEnv({ KAKAO_REPLY_MODE: "llm" })).toThrow(/KAKAO_REPLY_MODE=llm.*faq-only/);
+    expect(() => kakaoConfigFromEnv({ KAKAO_REPLY_MODE: " LLM " })).toThrow(/KAKAO_REPLY_MODE/);
+  });
+  it("모르는 값도 거절 (조용히 바꾸지 않는다)", () => {
+    expect(() => kakaoConfigFromEnv({ KAKAO_REPLY_MODE: "something" })).toThrow(/KAKAO_REPLY_MODE/);
+  });
+  it("서버가 시작할 때 확인한다 (validateAiEnv → instrumentation 에서 멈춤)", () => {
+    expect(() => validateAiEnv({ KAKAO_REPLY_MODE: "llm" })).toThrow(/KAKAO_REPLY_MODE=llm/);
+    expect(() => validateAiEnv({})).not.toThrow();
   });
 });
 
@@ -86,27 +97,26 @@ describe("selectFaqReply", () => {
   });
 });
 
-describe("handleKakaoSkill: 기본(faq-only)이면 FAQ 문장만 나간다", () => {
-  async function kakao(select: FakeReply, replyMode?: "faq-only" | "llm") {
+describe("handleKakaoSkill: 늘 faq-only (FAQ 문장만 나간다)", () => {
+  async function kakao(select: FakeReply) {
     const { f, reply } = await fake(select, { content: "입주 전 청소와 가전 설치를 도와드려요." });
-    const config = { ...kakaoConfigFromEnv({ KAKAO_SKILL_ENABLED: "true", KAKAO_SKILL_SECRET: SECRET }), ...(replyMode ? { replyMode } : {}) };
+    const config = kakaoConfigFromEnv({ KAKAO_SKILL_ENABLED: "true", KAKAO_SKILL_SECRET: SECRET });
     const d: KakaoDeps = { config, reply, limiter: new RateLimiter(10, 60_000), deadlineMs: 2000, postCallback: async () => {} };
     const body = JSON.stringify({ userRequest: { utterance: "기본 청소 얼마예요?", user: { id: "u1" } } });
     return { f, r: await handleKakaoSkill({ secretHeader: SECRET, body }, d) };
   }
   const simple = (text: string) => ({ version: "2.0", template: { outputs: [{ simpleText: { text } }] } });
 
-  it("기본 → 고른 FAQ 문장 그대로", async () => {
+  it("고른 FAQ 문장 그대로, AI 에게는 고르기 요청만", async () => {
     const { f, r } = await kakao({ content: "2" });
     expect(r.json).toEqual(simple("기본 청소는 15,000엔입니다."));
+    expect(f.requests.length).toBeGreaterThan(0);
     expect(f.requests.every(isSelect)).toBe(true);
   });
-  it("기본 → 맞는 것이 없으면 담당자 글", async () => {
+  it("맞는 것이 없으면 담당자 글", async () => {
     expect((await kakao({ content: "0" })).r.json).toEqual(simple(HANDOFF_TEXT));
   });
-  it("llm 으로 바꾸면 지금의 모양 (AI 가 쓴 답 → 규칙 → 판정)", async () => {
-    const { f, r } = await kakao({ content: "아니요" }, "llm");
-    expect(f.requests.some((q) => !isSelect(q))).toBe(true);
-    expect(r.json).toBeDefined();
+  it("설정에 답의 모양(replyMode)이 없다 (llm 의 길이 남아 있지 않다)", () => {
+    expect(Object.keys(kakaoConfigFromEnv({})).sort()).toEqual(["callbackHosts", "enabled", "secret"]);
   });
 });

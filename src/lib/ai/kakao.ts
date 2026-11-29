@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { HANDOFF_TEXT } from "./policy";
 import type { RateLimiter } from "./rate-limit";
 import { selectFaqReply } from "./faq-select";
-import { generateReply, type ReplyDeps, type ReplyResult } from "./reply";
+import type { ReplyDeps, ReplyResult } from "./reply";
 
 /**
  * 카카오 i 오픈빌더 스킬 (POST /api/kakao/skill).
@@ -21,13 +21,17 @@ const DEFAULT_DEADLINE_MS = 4000;
 export const CALLBACK_POST_TIMEOUT_MS = 10_000;
 
 /**
- * replyMode (재검수 R3): faq-only(기본) = AI 는 FAQ 항목 번호만 고르고 FAQ 의 문장 그대로 보낸다 / llm = AI 가 쓴 답 → 규칙 → 판정.
- * 모르는 값은 faq-only (안전한 쪽).
+ * 카카오의 자동 답은 faq-only 뿐 (재검수 2 의 코디네이터 판단): AI 는 FAQ 항목 번호만 고르고, 손님에게는 FAQ 의 문장 그대로.
+ * AI 가 직접 쓴 답은 관리 화면의 초안(대표님이 읽고 보냄)에만 남긴다.
  */
-export type KakaoReplyMode = "faq-only" | "llm";
-export type KakaoConfig = { enabled: boolean; secret: string | null; callbackHosts: string[]; replyMode: KakaoReplyMode };
+export type KakaoConfig = { enabled: boolean; secret: string | null; callbackHosts: string[] };
 
 export function kakaoConfigFromEnv(env: Record<string, string | undefined>): KakaoConfig {
+  const mode = env.KAKAO_REPLY_MODE?.trim().toLowerCase() ?? "";
+  if (mode === "llm") {
+    throw new Error("KAKAO_REPLY_MODE=llm 은 쓸 수 없습니다. 카카오 자동 답은 faq-only 뿐입니다 (.env 에서 비우거나 faq-only 로). AI 가 쓴 답은 관리 화면의 'AI 답변 초안' 에서만 씁니다.");
+  }
+  if (mode !== "" && mode !== "faq-only") throw new Error("KAKAO_REPLY_MODE 는 비우거나 faq-only 로 적습니다.");
   const secret = env.KAKAO_SKILL_SECRET?.trim() ?? "";
   const hosts = (env.KAKAO_CALLBACK_HOSTS ?? "")
     .split(",")
@@ -37,7 +41,6 @@ export function kakaoConfigFromEnv(env: Record<string, string | undefined>): Kak
     enabled: env.KAKAO_SKILL_ENABLED?.trim().toLowerCase() === "true",
     secret: secret.length >= 16 ? secret : null,
     callbackHosts: hosts.length ? hosts : DEFAULT_CALLBACK_HOSTS,
-    replyMode: env.KAKAO_REPLY_MODE?.trim().toLowerCase() === "llm" ? "llm" : "faq-only",
   };
 }
 
@@ -160,8 +163,7 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   if (!deps.limiter.take(who).ok) return { status: 200, json: skillText(RATE_LIMITED_TEXT) };
 
   const ac = new AbortController();
-  const answer = config.replyMode === "llm" ? generateReply : selectFaqReply;
-  const pending = answer(utterance, deps.reply, { signal: ac.signal }).catch((): ReplyResult => ({ kind: "error", error: "BAD_RESPONSE" }));
+  const pending = selectFaqReply(utterance, deps.reply, { signal: ac.signal }).catch((): ReplyResult => ({ kind: "error", error: "BAD_RESPONSE" }));
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), deps.deadlineMs ?? DEFAULT_DEADLINE_MS)));
   const first = await Promise.race([pending, late]);

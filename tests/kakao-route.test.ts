@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { faqEntries, SELECT_MARKER } from "../src/lib/ai/faq-select";
 import { SECRET_HEADER } from "../src/lib/ai/kakao";
-import { HANDOFF_TEXT, JUDGE_MARKER } from "../src/lib/ai/policy";
-import { startFakeLlm, withJudge } from "./fake-llm";
+import { HANDOFF_TEXT } from "../src/lib/ai/policy";
+import { startFakeLlm } from "./fake-llm";
 
 const SECRET = "test-only-skill-secret-0123456789";
 const closers: (() => Promise<void>)[] = [];
@@ -30,19 +30,20 @@ describe("/api/kakao/skill (route)", () => {
   });
 
   it("켜면: 비밀이 틀리면 401, 맞으면 오픈빌더 형식", async () => {
-    const fake = await startFakeLlm(withJudge({ content: "답입니다." }, { content: "아니요" }, JUDGE_MARKER));
+    // 카카오는 faq-only 뿐: AI 는 번호("1")만 고르고, 답은 저장소 FAQ 의 첫 항목 그대로
+    const fake = await startFakeLlm(() => ({ content: "1" }));
     closers.push(fake.close);
     vi.stubEnv("KAKAO_SKILL_ENABLED", "true");
     vi.stubEnv("KAKAO_SKILL_SECRET", SECRET);
     vi.stubEnv("LLM_BASE_URL", fake.baseUrl);
     vi.stubEnv("LLM_MODEL", "m");
-    vi.stubEnv("KAKAO_REPLY_MODE", "llm");
     expect((await POST(req(utter("요금?"), "wrong-secret-wrong-secret"))).status).toBe(401);
     const ok = await POST(req(utter("상담원 연결"), SECRET));
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ version: "2.0", template: { outputs: [{ simpleText: { text: HANDOFF_TEXT } }] } });
     const ai = await POST(req(utter("서비스 지역이 어디예요?"), SECRET));
-    expect(await ai.json()).toEqual({ version: "2.0", template: { outputs: [{ simpleText: { text: "답입니다." } }] } });
+    const first = faqEntries(readFileSync(path.join(import.meta.dirname, "..", "content/ai/faq-ko.md"), "utf8"))[0];
+    expect(await ai.json()).toEqual({ version: "2.0", template: { outputs: [{ simpleText: { text: first } }] } });
   });
 
   it("content-length 가 너무 크면 몸을 읽지 않고 413", async () => {
