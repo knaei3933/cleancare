@@ -221,6 +221,13 @@ describe("Node 판 (REVIEW-nas M4): 지원 중인 LTS(22) 의 공식 이미지, 
   });
 });
 
+describe("빌드에 NAS 의 비밀·백업이 들어가지 않는다 (REVIEW-nas L4)", () => {
+  it(".dockerignore 가 어느 깊이의 secrets·backups·*.dump·.env 도 뺀다", () => {
+    const lines = readFileSync(path.join(root, ".dockerignore"), "utf8").split("\n").map((l) => l.trim());
+    for (const want of ["**/secrets", "**/backups", "**/*.dump", "**/.env", "**/.env.*"]) expect(lines, want).toContain(want);
+  });
+});
+
 describe("시험용 덧씌우기 (compose.local-test.yml)", () => {
   const t = config({}, [composeFile, localTestFile]);
   it("여는 포트는 127.0.0.1 만", () => {
