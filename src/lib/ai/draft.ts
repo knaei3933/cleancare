@@ -1,0 +1,62 @@
+import type { RateLimiter } from "./rate-limit";
+import { generateReply, type HandoffReason, type ReplyDeps } from "./reply";
+import { MAX_INPUT_CHARS } from "./policy";
+
+export type DraftState = { ok: true; draft: string; note?: string } | { ok: false; message: string };
+
+const NOTES: Record<HandoffReason, string> = {
+  HUMAN_REQUESTED: "손님이 사람(담당자)을 찾고 있어, AI 에게 보내지 않고 넘기는 글을 냈습니다. 직접 답해 주세요.",
+  INJECTION: "손님 글에 AI 의 규칙을 바꾸려는 말(지시 무시 등)이 있어, AI 에게 보내지 않았습니다. 직접 답해 주세요.",
+  PROMISE: "AI 의 답에 예약 확정·할인·환불 같은 약속이 있어 넘기는 글로 바꿨습니다.",
+  AMOUNT: "AI 의 답에 FAQ 에 없는 금액이 있어 넘기는 글로 바꿨습니다. FAQ(content/ai/faq-ko.md)의 요금을 확인해 주세요.",
+  PERSONAL_INFO: "AI 의 답이 채팅으로 개인 정보를 달라고 해서 넘기는 글로 바꿨습니다.",
+  PLACEHOLDER: "FAQ 에 아직 '(여기에 적어 주세요)' 인 항목이 있어 AI 가 답할 수 없었습니다. FAQ 를 채워 주세요.",
+  EMPTY: "AI 의 답이 비어 있어 넘기는 글로 바꿨습니다.",
+  TOO_LONG: "AI 의 답이 너무 길어 넘기는 글로 바꿨습니다.",
+};
+
+/**
+ * 관리 화면(/admin/reply-draft)에서: 손님 글 → 답변 초안.
+ * 손님 글·초안은 저장하지도, 로그에 찍지도 않는다. 대표 1명당 1분에 limiter.max 번.
+ */
+export async function draftForAdmin(username: string, text: string, deps: { reply: ReplyDeps; limiter: RateLimiter }): Promise<DraftState> {
+  if (!text.trim()) return { ok: false, message: "손님 메시지를 붙여 넣어 주세요." };
+  const take = deps.limiter.take(`admin:${username}`);
+  if (!take.ok) {
+    return { ok: false, message: `너무 자주 눌렀습니다 (1분에 ${deps.limiter.max}번까지). 약 ${Math.ceil(take.retryAfterMs / 1000)}초 뒤에 다시 해 주세요.` };
+  }
+  const r = await generateReply(text, deps.reply);
+  switch (r.kind) {
+    case "answer":
+      return { ok: true, draft: r.text };
+    case "handoff":
+      return { ok: true, draft: r.text, note: NOTES[r.reason] };
+    case "invalid":
+      return r.reason === "empty"
+        ? { ok: false, message: "손님 메시지를 붙여 넣어 주세요." }
+        : { ok: false, message: `메시지가 너무 깁니다 (${MAX_INPUT_CHARS}자까지). 나눠서 넣어 주세요.` };
+    case "error":
+      switch (r.error) {
+        case "NOT_CONFIGURED":
+          return { ok: false, message: "AI 연결 설정(LLM_BASE_URL·LLM_MODEL)이 없거나 잘못되었습니다. README-ko 의 「대표님 PC 의 AI 연결」 장을 보세요." };
+        case "UNREACHABLE":
+          return {
+            ok: false,
+            message: "대표님 PC 의 AI 에 연결하지 못했습니다. PC 가 켜져 있는지, Ollama·LM Studio 가 실행 중인지, Windows 방화벽에서 NAS 주소를 허용했는지 확인해 주세요.",
+          };
+        case "TIMEOUT":
+          return {
+            ok: false,
+            message: `AI 가 ${Math.ceil((deps.reply.llm?.timeoutMs ?? 0) / 1000)}초 안에 답하지 않았습니다. 잠시 뒤 다시 해 보거나, PC 가 바쁜지(다른 프로그램) 확인해 주세요.`,
+          };
+        case "BAD_RESPONSE":
+          return r.status
+            ? { ok: false, message: `AI 가 오류를 돌려주었습니다 (HTTP ${r.status}). 모델 이름(LLM_MODEL)이 PC 에 받은 모델과 같은지 확인해 주세요.` }
+            : { ok: false, message: "AI 의 답을 읽지 못했습니다. 다시 해 보고, 계속되면 모델을 바꿔 보세요." };
+        case "FAQ_MISSING":
+          return { ok: false, message: "FAQ 파일(content/ai/faq-ko.md)을 읽지 못했습니다. 파일이 있는지 확인해 주세요." };
+        case "ABORTED":
+          return { ok: false, message: "중단되었습니다. 다시 해 주세요." };
+      }
+  }
+}

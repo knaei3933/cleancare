@@ -6,8 +6,8 @@ export class RateLimiter {
   private readonly hits = new Map<string, number[]>();
 
   constructor(
-    private readonly max: number,
-    private readonly windowMs: number,
+    readonly max: number,
+    readonly windowMs: number,
     private readonly now: () => number = Date.now,
     private readonly maxKeys = 10_000,
   ) {}
