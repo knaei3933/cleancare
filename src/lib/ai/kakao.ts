@@ -64,26 +64,43 @@ export function isAllowedCallbackUrl(raw: unknown, hosts: string[]): raw is stri
   return hosts.includes(host);
 }
 
+/** 몸을 다 받기까지의 시간 제한 (재검수 L6: 비밀을 아는 상대가 몸을 보내다 멈춰도 연결을 오래 잡지 않게) */
+export const BODY_READ_TIMEOUT_MS = 10_000;
+
 /**
- * 몸을 max 바이트까지만 읽는다 (REVIEW-ai M1). 넘으면 읽기를 멈추고(cancel) null.
- * content-length 가 없는 chunked 몸에도 듣는다.
+ * 몸을 max 바이트까지만, timeoutMs 안에 읽는다 (REVIEW-ai M1·재검수 L6).
+ * 넘치면 413, 늦으면 408. 어느 쪽이든 읽기를 멈춘다(cancel). content-length 가 없는 chunked 몸에도 듣는다.
  */
-export async function readBodyLimited(body: ReadableStream<Uint8Array> | null, max: number): Promise<string | null> {
-  if (!body) return "";
+export async function readBodyLimited(
+  body: ReadableStream<Uint8Array> | null,
+  max: number,
+  timeoutMs = BODY_READ_TIMEOUT_MS,
+): Promise<{ ok: true; text: string } | { ok: false; status: 408 | 413 }> {
+  if (!body) return { ok: true, text: "" };
   const reader = body.getReader();
   const parts: Uint8Array[] = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel().catch(() => {});
-      return null;
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<"timeout">((r) => (timer = setTimeout(() => r("timeout"), timeoutMs)));
+  try {
+    for (;;) {
+      const next = await Promise.race([reader.read(), timeout]);
+      if (next === "timeout") {
+        await reader.cancel().catch(() => {});
+        return { ok: false, status: 408 };
+      }
+      if (next.done) break;
+      total += next.value.byteLength;
+      if (total > max) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, status: 413 };
+      }
+      parts.push(next.value);
     }
-    parts.push(value);
+  } finally {
+    clearTimeout(timer);
   }
-  return Buffer.concat(parts).toString("utf8");
+  return { ok: true, text: Buffer.concat(parts).toString("utf8") };
 }
 
 export function skillText(text: string) {
