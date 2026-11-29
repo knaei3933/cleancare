@@ -168,6 +168,10 @@ create table if not exists retention_purges (
   count integer not null
 );
 
+-- v4: 취소 수수료의 표시. 대표가 한 번 승인한 뒤(approved_at 있음)의 취소 요청에 true.
+--     금액은 정하지 않는다 (대표가 따로 연락). 이 규칙 전에 들어온 요청은 false 그대로 둔다.
+alter table applications add column if not exists cancel_fee boolean not null default false;
+
 -- 개발용 가짜 캘린더 (실제 Google 에 연결하기 전 화면 확인용)
 create table if not exists dev_calendar_events (
   key text primary key,

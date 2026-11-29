@@ -93,12 +93,12 @@ describe("보관 기간이 지난 신청 지우기 (purgeExpired)", () => {
     const a = await t.svc.submit(sampleForm());
     if (!a.ok) throw new Error("submit");
     expect((await t.svc.reject(a.id, 1, "가상 사유")).ok).toBe(true);
-    // 2026-12-02 00:10 JST 에 취소 확정 (UTC 로는 12/1 15:10 — UTC 날짜로 세면 하루 틀린다) → 지우는 날 2027-05-31
+    // 2026-12-02 00:10 JST 에 고객이 취소 (승인 전 → 바로 확정) (UTC 로는 12/1 15:10 — UTC 날짜로 세면 하루 틀린다) → 지우는 날 2027-05-31
     t.setNow(jst("2026-12-02T00:10:00"));
     const b = await t.svc.submit(sampleForm());
     if (!b.ok) throw new Error("submit");
-    expect((await t.svc.cancelByCustomer(b.token)).ok).toBe(true);
-    expect((await t.svc.approveCancel(b.id, 2)).ok).toBe(true);
+    expect((await t.svc.cancelByCustomer(b.token)).ok).toBe(true); // 승인 전이라 바로 취소 확정
+    expect((await t.svc.getForAdmin(b.id))!.status).toBe("cancelled");
 
     t.setNow(jst("2027-05-29T23:59:59"));
     expect(await t.svc.purgeExpired()).toEqual({ done: 0, closed: 0, keptCalendarNotRemoved: 0 });

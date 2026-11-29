@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { IntakeOptions } from "@/src/lib/config";
 import type { ConsentDocs } from "@/src/lib/consent";
 import { ApplicationForm } from "../components/ApplicationForm";
-import { cancelMine, loadMine, updateMine, type MyView } from "./actions";
+import { CANCEL_FEE_NOTICE } from "@/src/lib/cancel-fee";
+import { cancelMine, loadMine, updateMine, withdrawCancelMine, type MyView } from "./actions";
 
 function tokenFromHash(): string {
   const m = /(?:^|[#&])t=([A-Za-z0-9_-]+)/.exec(window.location.hash);
@@ -39,11 +40,17 @@ export function MyClient({ options, consent, earliest }: { options: IntakeOption
   const closed = view.status === "cancelled" || view.status === "rejected";
   const status =
     view.status === "cancelled"
-      ? { cls: "st-cancelled", text: "취소됨", body: "대표가 취소를 확인했습니다. 다시 신청하려면 새 신청서를 써 주세요." }
+      ? {
+          cls: "st-cancelled",
+          text: "취소됨",
+          body: view.approvedOnce
+            ? "대표가 취소를 확인했습니다. 다시 신청하려면 새 신청서를 써 주세요."
+            : "취소했습니다 (취소 수수료 없음). 다시 신청하려면 새 신청서를 써 주세요.",
+        }
       : view.status === "rejected"
         ? { cls: "st-rejected", text: "접수 불가", body: null }
         : view.cancelRequested
-          ? { cls: "st-changed", text: "취소 요청 확인 중", body: "취소 요청을 받았습니다. 대표가 확인하면 취소가 확정됩니다. 그때까지 정해진 일정은 그대로 있습니다." }
+          ? { cls: "st-changed", text: "취소 요청 확인 중", body: "취소 요청을 받았습니다. 대표가 확인하면 취소가 확정됩니다. 그때까지 정해진 일정은 그대로 있고, 대표가 확인하기 전이면 요청을 거둘 수 있습니다." }
           : view.status === "approved"
             ? { cls: "st-approved", text: "배송일 확정", body: null }
             : view.changeRequested
@@ -68,6 +75,11 @@ export function MyClient({ options, consent, earliest }: { options: IntakeOption
         ) : (
           <p>{status.body}</p>
         )}
+        {view.cancelFee && (view.cancelRequested || view.status === "cancelled") && (
+          <p className="banner banner-warn cancel-fee" role="note">
+            {CANCEL_FEE_NOTICE.customer}
+          </p>
+        )}
         <p className="muted">
           희망 기간 {view.rangeStart} ~ {view.rangeEnd}
         </p>
@@ -86,11 +98,21 @@ export function MyClient({ options, consent, earliest }: { options: IntakeOption
           </button>
           {!confirmCancel ? (
             <button type="button" className="danger-quiet" onClick={() => setConfirmCancel(true)}>
-              취소 요청하기
+              {view.approvedOnce ? "취소 요청하기" : "취소하기"}
             </button>
           ) : (
             <div className="confirm" role="alertdialog" aria-label="취소 확인">
-              <p>취소를 요청할까요? 대표가 확인하면 취소가 확정되고, 정해진 배송 일정도 지워집니다. 요청한 뒤에는 내용을 바꿀 수 없습니다.</p>
+              {view.approvedOnce ? (
+                <>
+                  <p>
+                    대표가 이미 승인한 신청이라 바로 취소할 수 없고, 취소를 요청하게 됩니다. 대표가 확인하면 취소가 확정되고, 정해진 배송 일정도
+                    지워집니다. 요청한 뒤에는 내용을 바꿀 수 없습니다.
+                  </p>
+                  <p className="cancel-fee">{CANCEL_FEE_NOTICE.customer}</p>
+                </>
+              ) : (
+                <p>아직 대표가 승인하기 전이라 바로 취소됩니다. 취소 수수료는 없습니다. 취소한 뒤에는 되돌릴 수 없습니다.</p>
+              )}
               <div className="actions">
                 <button
                   type="button"
@@ -102,7 +124,7 @@ export function MyClient({ options, consent, earliest }: { options: IntakeOption
                     await refresh(token);
                   }}
                 >
-                  네, 취소를 요청합니다
+                  {view.approvedOnce ? "네, 취소를 요청합니다" : "네, 취소합니다"}
                 </button>
                 <button type="button" onClick={() => setConfirmCancel(false)}>
                   아니요
@@ -110,6 +132,21 @@ export function MyClient({ options, consent, earliest }: { options: IntakeOption
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {!closed && view.cancelRequested && (
+        <div className="actions">
+          <button
+            type="button"
+            onClick={async () => {
+              const r = await withdrawCancelMine(token);
+              setNotice(r.message);
+              await refresh(token);
+            }}
+          >
+            취소 요청 거두기
+          </button>
         </div>
       )}
 

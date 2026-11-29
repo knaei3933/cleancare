@@ -200,7 +200,7 @@ describe("승인 후 고객의 변경", () => {
   });
 });
 
-describe("고객의 취소 = 취소 요청, 대표가 승인해야 성립 (오너 답변 2)", () => {
+describe("승인 후 고객의 취소 = 취소 요청, 대표가 승인해야 성립 (오너 답변 2, 승인 전은 cancel-rule.test.ts)", () => {
   async function approved() {
     const ctx = await setup();
     const res = await ctx.svc.submit(sampleForm());
@@ -233,29 +233,19 @@ describe("고객의 취소 = 취소 요청, 대표가 승인해야 성립 (오�
     expect((await svc.getForCustomer(token))?.status).toBe("cancelled");
   });
 
-  it("승인 전(일정 없음) 신청도 똑같이 요청 → 대표 승인으로 취소가 성립", async () => {
-    const { svc, calendar } = await setup();
-    const res = await svc.submit(sampleForm());
-    if (!res.ok) throw new Error();
-    await svc.cancelByCustomer(res.token);
-    let app = (await svc.getForAdmin(res.id))!;
-    expect(app.status).toBe("pending");
-    expect(app.cancelRequested).toBe(true);
-    expect((await svc.approveCancel(res.id, app.version)).ok).toBe(true);
-    app = (await svc.getForAdmin(res.id))!;
-    expect(app.status).toBe("cancelled");
-    expect(calendar.upsertCalls + calendar.removeCalls).toBe(0);
-  });
-
-  it("취소 요청 중에는 고객 수정도, 대표의 배송 승인도 막는다", async () => {
-    const { svc } = await setup();
-    const res = await svc.submit(sampleForm());
-    if (!res.ok) throw new Error();
-    await svc.cancelByCustomer(res.token);
-    const v = (await svc.getForCustomer(res.token))!;
-    expect((await svc.updateByCustomer(res.token, sampleForm({ roomNumber: "9" }), v.version)).ok).toBe(false);
-    const r = await svc.approve(res.id, approveInput({ expectedVersion: v.version }));
+  it("취소 요청 중에는 고객 수정도, 대표의 배송 (재)승인도 막는다", async () => {
+    const { svc, id, token } = await approved();
+    // 승인 후 바꿔서 재승인 대기로 만든 다음 취소 요청 → 재승인도 막혀야 한다
+    expect((await svc.updateByCustomer(token, sampleForm({ roomNumber: "8" }), (await svc.getForCustomer(token))!.version)).ok).toBe(true);
+    await svc.cancelByCustomer(token);
+    const v = (await svc.getForCustomer(token))!;
+    expect(v.cancelRequested).toBe(true);
+    const u = await svc.updateByCustomer(token, sampleForm({ roomNumber: "9" }), v.version);
+    expect(u.ok).toBe(false);
+    if (!u.ok) expect(u.code).toBe("CANCEL_REQUESTED");
+    const r = await svc.approve(id, approveInput({ expectedVersion: v.version }));
     expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBe("CANCEL_REQUESTED");
   });
 
   it("취소 요청이 없는 신청에는 취소 승인을 할 수 없다", async () => {

@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { ctx, requireAdminOrRedirect } from "@/src/lib/server";
 import { labelOf, loadOptions } from "@/src/lib/config";
 import type { ApplicationData } from "@/src/lib/validation";
+import { CANCEL_FEE_NOTICE } from "@/src/lib/cancel-fee";
 import { AdminShell } from "../AdminShell";
 import { CalendarBadge, StatusBadge } from "../StatusBadge";
 import { ApprovePanel } from "./ApprovePanel";
@@ -40,7 +41,9 @@ const ACTION_LABELS: Record<string, string> = {
   created: "고객이 신청",
   changed: "고객이 변경",
   cancelled: "고객이 취소",
+  cancelled_by_customer: "고객이 승인 전에 직접 취소 (수수료 없음)",
   cancel_requested: "고객이 취소 요청",
+  cancel_withdrawn: "고객이 취소 요청을 거둠",
   cancel_approved: "대표가 취소 승인",
   rejected: "대표가 거절",
   approved: "대표가 승인",
@@ -91,7 +94,14 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
       <h1>{d.name}</h1>
 
       {app.status === "cancelled" && app.cancelledAt && (
-        <p className="banner banner-error">{fmt(app.cancelledAt)}에 취소를 승인했습니다.{app.approved ? " 캘린더 일정은 지웠습니다." : ""}</p>
+        <div className="banner banner-error">
+          <p>
+            {app.approved
+              ? `${fmt(app.cancelledAt)}에 취소를 승인했습니다. 캘린더 일정은 지웠습니다.`
+              : `${fmt(app.cancelledAt)}에 고객이 승인 전에 직접 취소했습니다 (취소 수수료 없음).`}
+          </p>
+          {app.cancelFee && <p className="cancel-fee">{CANCEL_FEE_NOTICE.admin}</p>}
+        </div>
       )}
       {app.status === "rejected" && (
         <div className="banner banner-error">
@@ -173,7 +183,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
 
         <aside className="side">
           {app.cancelRequested && app.cancelRequestedAt && (
-            <CancelRequestPanel id={app.id} version={app.version} requestedAt={fmt(app.cancelRequestedAt)} hasEvent={!!app.approved} />
+            <CancelRequestPanel id={app.id} version={app.version} requestedAt={fmt(app.cancelRequestedAt)} hasEvent={!!app.approved} fee={app.cancelFee} />
           )}
           {app.status === "pending" && !app.cancelRequested ? (
             <ApprovePanel

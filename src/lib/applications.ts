@@ -7,14 +7,20 @@ import { validateApplication, type ApplicationData, type FieldErrors, type RawFo
 import { addDays, isIsoDate, todayIn } from "./dates";
 import { buildConsentDocs, CONSENT_FIELDS, type ConsentDocs } from "./consent";
 import { RETENTION_OFF, type RetentionPolicy } from "./retention";
+import { CANCEL_FEE_NOTICE } from "./cancel-fee";
 
 /**
  * 상태
  * - pending: 승인 대기 (changeRequested=true 면 승인 후 고객이 바꿔서 재승인 대기)
  * - approved: 배송일 확정
- * - cancelled: 고객의 취소 요청을 대표가 승인해 취소가 성립
+ * - cancelled: 취소됨. 승인 전이면 고객이 바로 취소, 승인 후면 고객의 취소 요청을 대표가 승인해 성립
  * - rejected: 대표가 코멘트를 달아 거절
  * cancelRequested 는 pending/approved 위에 얹히는 표시 (대표가 승인하면 cancelled 로).
+ *
+ * 취소 규칙 (오너 결정): 대표가 한 번이라도 승인한 신청(approved_at 있음)은 고객이 혼자 취소할 수 없다.
+ * - 승인 전: 고객이 바로 취소 (수수료 없음, 캘린더에는 아무것도 없음)
+ * - 승인 후: 취소 요청 → 대표 승인 → 일정 삭제. 요청에 cancelFee=true 를 남긴다 (금액은 대표가 따로 연락)
+ * - 승인 후의 취소 요청은 대표가 처리하기 전이면 고객이 거둘 수 있다 (일정은 그대로 둔다)
  */
 export type Status = "pending" | "approved" | "cancelled" | "rejected";
 export type CalendarStatus = "none" | "synced" | "error";
@@ -25,6 +31,8 @@ export type ApplicationView = {
   changeRequested: boolean;
   cancelRequested: boolean;
   cancelRequestedAt: Date | null;
+  /** 승인 후의 취소 요청이라 취소 수수료가 붙는다는 표시 (취소가 성립한 뒤에도 기록으로 남는다) */
+  cancelFee: boolean;
   rejectComment: string | null;
   rejectedAt: Date | null;
   version: number;
@@ -71,12 +79,15 @@ export type Fail = { ok: false; code: FailCode; message: string; errors?: FieldE
 export const CHANGE_MARK = "[변경 요청·재승인 대기]";
 export const CANCEL_MARK = "[취소 요청·확인 대기]";
 
+export { CANCEL_FEE_NOTICE };
+
 type Row = {
   id: string;
   status: Status;
   change_requested: boolean;
   cancel_requested: boolean;
   cancel_requested_at: Date | null;
+  cancel_fee: boolean;
   reject_comment: string | null;
   rejected_at: Date | null;
   version: number;
@@ -102,7 +113,7 @@ type Row = {
   consent_calendar_at: Date | null;
 };
 
-const COLS = `id, status, change_requested, cancel_requested, cancel_requested_at, reject_comment, rejected_at, version, data,
+const COLS = `id, status, change_requested, cancel_requested, cancel_requested_at, cancel_fee, reject_comment, rejected_at, version, data,
   range_start::text as range_start, range_end::text as range_end,
   approved_delivery_date::text as approved_delivery_date, approved_time_slot, discount_applied, upgrade_applied, admin_note,
   approved_at, cancelled_at, admin_attention, calendar_status, calendar_error, calendar_version, created_at, updated_at,
@@ -129,6 +140,7 @@ function toView(r: Row): ApplicationView {
     changeRequested: r.change_requested,
     cancelRequested: r.cancel_requested,
     cancelRequestedAt: r.cancel_requested_at,
+    cancelFee: r.cancel_fee,
     rejectComment: r.reject_comment,
     rejectedAt: r.rejected_at,
     version: r.version,
@@ -290,21 +302,56 @@ export class ApplicationService {
     return { ok: true, view: (await this.getForCustomer(token))! };
   }
 
-  /** 고객의 취소 = "취소 요청". 대표가 approveCancel 해야 취소가 성립한다 (승인 전/후 모두 같음). */
+  /**
+   * 고객의 취소.
+   * - 한 번도 승인되지 않은 신청(approved_at 없음): 바로 cancelled (수수료 없음). 일정이 없으므로 캘린더는 건드리지 않는다.
+   * - 한 번이라도 승인된 신청: "취소 요청"만 세우고 cancel_fee 를 켠다. 대표가 approveCancel 해야 취소가 성립한다.
+   */
   async cancelByCustomer(token: string): Promise<{ ok: true } | Fail> {
+    if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+    const now = this.clock.now();
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; sync: boolean } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
+      if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+      if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
+      if (row.cancel_requested) return { ok: true, id: row.id, sync: false };
+      if (row.approved_at === null) {
+        await tx.query(
+          `update applications set status = 'cancelled', cancelled_at = $2, cancel_fee = false, version = version + 1,
+             admin_attention = true, updated_at = $2 where id = $1`,
+          [row.id, now],
+        );
+        await this.log(tx, row.id, now, "customer", "cancelled_by_customer", { status: row.status, fee: false });
+        return { ok: true, id: row.id, sync: false };
+      }
+      await tx.query(
+        `update applications set cancel_requested = true, cancel_requested_at = $2, cancel_fee = true, version = version + 1,
+           admin_attention = true, updated_at = $2 where id = $1`,
+        [row.id, now],
+      );
+      await this.log(tx, row.id, now, "customer", "cancel_requested", { status: row.status, fee: true });
+      return { ok: true, id: row.id, sync: true };
+    });
+    if (!res.ok) return res;
+    if (res.sync) await this.syncCalendar(res.id);
+    return { ok: true };
+  }
+
+  /** 승인 후의 취소 요청을 고객이 거둔다. 일정은 지우지 않고, 요청 표시(제목·설명)만 걷어 낸다. */
+  async withdrawCancelRequest(token: string): Promise<{ ok: true } | Fail> {
     if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
     const now = this.clock.now();
     const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string } | Fail> => {
       const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
-      if (row.cancel_requested) return { ok: true, id: row.id };
+      if (!row.cancel_requested) return fail("NO_CANCEL_REQUEST", "거둘 취소 요청이 없습니다.");
       await tx.query(
-        `update applications set cancel_requested = true, cancel_requested_at = $2, version = version + 1,
+        `update applications set cancel_requested = false, cancel_requested_at = null, cancel_fee = false, version = version + 1,
            admin_attention = true, updated_at = $2 where id = $1`,
         [row.id, now],
       );
-      await this.log(tx, row.id, now, "customer", "cancel_requested", { status: row.status });
+      await this.log(tx, row.id, now, "customer", "cancel_withdrawn", { status: row.status, requestedAt: row.cancel_requested_at });
       return { ok: true, id: row.id };
     });
     if (!res.ok) return res;
@@ -411,6 +458,7 @@ export class ApplicationService {
       );
       await this.log(tx, id, now, "admin", to === "cancelled" ? "cancel_approved" : "rejected", {
         previousStatus: row.status,
+        ...(to === "cancelled" ? { fee: row.cancel_fee } : {}),
         ...(comment ? { comment } : {}),
       });
       return { ok: true };
@@ -602,6 +650,7 @@ export class ApplicationService {
     const base = (process.env.APP_BASE_URL ?? "").replace(/\/+$/, "");
     const lines = [
       view.cancelRequested ? "※ 고객이 취소를 요청했습니다. 관리 화면에서 취소를 승인하면 이 일정은 지워집니다." : null,
+      view.cancelRequested && view.cancelFee ? `※ ${CANCEL_FEE_NOTICE.admin}` : null,
       !view.cancelRequested && view.changeRequested ? "※ 고객이 승인 후 내용을 바꿨습니다. 관리 화면에서 다시 승인해 주세요." : null,
       `신청 #${no} (관리 화면: ${base}/admin/${view.id})`,
       `입주일: ${d.moveInDate}`,

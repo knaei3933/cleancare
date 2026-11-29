@@ -2,9 +2,10 @@
 
 import { useActionState, useState } from "react";
 import { approveCancel, reject } from "../actions";
+import { CANCEL_FEE_NOTICE } from "@/src/lib/cancel-fee";
 
-/** 고객의 취소 요청 승인 */
-export function CancelRequestPanel({ id, version, requestedAt, hasEvent }: { id: string; version: number; requestedAt: string; hasEvent: boolean }) {
+/** 고객의 취소 요청 승인 (승인 후의 요청이면 수수료 안내를 함께 보인다) */
+export function CancelRequestPanel({ id, version, requestedAt, hasEvent, fee }: { id: string; version: number; requestedAt: string; hasEvent: boolean; fee: boolean }) {
   const [state, action, pending] = useActionState(approveCancel, { seq: 0, ok: false });
   return (
     <section className="sheet cancel-req">
@@ -12,6 +13,11 @@ export function CancelRequestPanel({ id, version, requestedAt, hasEvent }: { id:
       <p>
         고객이 {requestedAt}에 취소를 요청했습니다. 승인하면 취소가 확정되고{hasEvent ? ", 캘린더 일정이 지워집니다" : " (아직 일정은 없습니다)"}.
       </p>
+      {fee && (
+        <p className="banner banner-warn cancel-fee" role="note">
+          {CANCEL_FEE_NOTICE.admin}
+        </p>
+      )}
       {state.message && (
         <p className={`banner ${state.ok ? "banner-ok" : "banner-error"}`} role={state.ok ? "status" : "alert"}>
           {state.message}
