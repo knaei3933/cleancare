@@ -18,7 +18,7 @@ export function faqForPrompt(faq: string): string {
   return faq.replace(/<!--[\s\S]*?-->/g, "").trim();
 }
 
-const MULT: Record<string, number> = { 만: 10000, 万: 10000, 천: 1000, 千: 1000 };
+const MULT: Record<string, number> = { 만: 10000, 万: 10000, 천: 1000, 千: 1000, 백: 100, 百: 100 };
 const LINK_RE = /(?:https?|hxxps?):\/\/[^\s<>"')\]]+/gi;
 const DOMAIN_RE = /(?<![a-z0-9@._-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9](?![a-z0-9-])/gi;
 
@@ -52,19 +52,22 @@ export function numberTokens(text: string): string[] {
   return numberSpans(text).spans.map((s) => s.token);
 }
 
-export type NumberSpan = { token: string; start: number; end: number };
+/** digits: 숫자 부분의 자릿수 (쉼표·소수점 빼고, "1.2만" 은 2) */
+export type NumberSpan = { token: string; start: number; end: number; digits: number };
 
 /** numberTokens 와 같은 것 + 자리 (자리는 돌려주는 text 기준: 링크를 지우고 소문자로 한 글) */
 export function numberSpans(text: string): { text: string; spans: NumberSpan[] } {
   const t = withoutLinks(text).toLowerCase();
   const spans: NumberSpan[] = [];
   const re =
-    /([¥$₩])?\s*(\d+(?:,\d{3})+(?!\d)|\d+(?:\.\d+)?)(?:\s*([만万천千]))?(?::(\d{2}))?\s*(엔|円|yen|jpy|원|달러|dollars?|usd|%|퍼센트|프로|시간|시|일|월|분|초|명|구|살|년|개|번|층|호|평|인)?/g;
+    /([¥$₩])?\s*(\d+(?:,\d{3})+(?!\d)|\d+(?:\.\d+)?)(?:\s*([만万천千])(?:\s*(\d+)\s*([천千백百]))?)?(?::(\d{2}))?\s*(엔|円|yen|jpy|원|달러|dollars?|usd|%|퍼센트|프로|시간|시|일|월|분|초|명|구|살|년|개|번|층|호|평|인)?/g;
   for (const m of t.matchAll(re)) {
-    const value = Number(m[2].replace(/,/g, "")) * (m[3] ? MULT[m[3]] : 1);
+    // 재검수 3 R3-L1: "4만 5천엔"·"4만5천엔" 은 하나의 45000엔 (둘로 나누지 않는다)
+    const second = m[4] && m[5] && MULT[m[5]] < MULT[m[3]] ? Number(m[4]) * MULT[m[5]] : 0;
+    const value = Number(m[2].replace(/,/g, "")) * (m[3] ? MULT[m[3]] : 1) + second;
     if (!Number.isFinite(value)) continue;
-    const unit = (m[1] && UNIT_OF[m[1]]) || (m[5] ? (UNIT_OF[m[5]] ?? m[5]) : "");
-    spans.push({ token: `${value}${m[4] ? `:${m[4]}` : ""}${unit}`, start: m.index, end: m.index + m[0].length });
+    const unit = (m[1] && UNIT_OF[m[1]]) || (m[7] ? (UNIT_OF[m[7]] ?? m[7]) : "");
+    spans.push({ token: `${value}${m[6] ? `:${m[6]}` : ""}${unit}`, start: m.index, end: m.index + m[0].length, digits: m[2].replace(/\D/g, "").length });
   }
   return { text: t, spans };
 }
@@ -85,12 +88,18 @@ function lastTopLevelComma(seg: string): number {
   return at;
 }
 
-/** 금액으로 볼 수: 엔·원·$·% 가 붙은 것, 또는 단위 없는 100 이상의 수 ("에어컨 탈거 15,000"·"JPY 15,000") */
-const isAmountToken = (token: string) => isMoney(token) || (/^\d+(\.\d+)?$/.test(token) && Number(token) >= 100);
+/**
+ * 금액으로 볼 수 (재검수 3 R3-M1: 놓치지 않는 쪽으로 단순하게):
+ * 엔·원·$·% 가 붙은 것, 숫자가 3자리 이상인 것(뒤의 말 "세트"·"사이즈"·"L"·"년" 등과 상관없이), 값이 100 이상인 것("1.2만").
+ * 크기·연도에도 경고가 나는 것은 괜찮다 (초안은 대표님이 보고 보낸다).
+ */
+const isAmountSpan = (s: NumberSpan) => isMoney(s.token) || s.digits >= 3 || valueOf(s.token) >= 100;
 const valueOf = (token: string) => Number(/^(\d+(?:\.\d+)?)/.exec(token)?.[1] ?? NaN);
 
-export type AmountMention = { amount: string; lines: string[] };
-const SIZE_AFTER = /^\s*(사이즈|인치|inch|kg|키로|리터|l\b|cm|mm|m\b|조|장|평|종|세트|인용|합|"|畳)/;
+/** token: 초안의 금액의 "값+단위" (글자로 쓴 수는 WORD_NUMBER) */
+export type AmountMention = { token: string; amount: string; lines: string[] };
+export const WORD_NUMBER = "글자로 쓴 수(한글·한자·영어)";
+
 
 /** FAQ 의 "- " 줄 (빈칸 줄은 뺀다). faq-select 의 faqEntries 와 같은 모양 */
 function faqLines(faq: string): string[] {
@@ -102,27 +111,52 @@ function faqLines(faq: string): string[] {
     .filter((l) => l && !/\(여기에[^)]*\)/.test(l));
 }
 
+const EN_NUM = "zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|dozen";
+const NUM_WORD_BEFORE_UNIT = new RegExp(`(\\b(${EN_NUM})\\b|\\d\\s*k\\b|(?<![\\d.]\\s*)[만천백万千百])[^.!?。\\n]{0,12}?(yen|won|jpy|krw|円|엔|원)`, "i");
+
+/** 재검수 3 R3-M1: 금액의 단위(yen·won·円·엔·원) 가까이에 수를 나타내는 말(thousand·twenty·만·천·백 등)이 있는지. 숫자에 붙은 만·천("4만 5천엔")은 숫자로 이미 읽으므로 뺀다 */
+export function hasWordNumberNearCurrency(text: string): boolean {
+  return NUM_WORD_BEFORE_UNIT.test(normalizeText(text).toLowerCase());
+}
+
 /** FAQ 한 줄 안의 금액 하나를 "품목 — 금액" 으로 짧게 (대표님이 어느 품목의 금액인지 볼 수 있게) */
 function snippet(line: string, all: NumberSpan[], i: number): string {
   const s = all[i];
-  const firstMoney = all.find((x) => isMoney(x.token)) ?? s;
+  const money = all.filter((x) => isMoney(x.token));
+  const firstMoney = money[0] ?? s;
   const headFull = line.slice(0, firstMoney.start);
   const k = headFull.indexOf(" 안내 기준 금액");
   const head = (k >= 0 ? headFull.slice(0, k) : headFull.length > 40 ? `${headFull.slice(0, 40)}…` : headFull).trim();
-  let near = "";
-  if (s !== firstMoney) {
-    const prev = [...all.slice(0, i)].reverse().find((x) => isMoney(x.token));
-    const seg = line.slice(prev ? prev.end : 0, s.start);
-    const c = lastTopLevelComma(seg);
-    // 앞 금액의 괄호 설명·이음말("이고"·"이며"·"은")은 빼고 품목만
-    near = (c >= 0 ? seg.slice(c + 1) : seg)
-      .replace(/\([^)]*\)/g, " ")
+  const tidy = (x: string) =>
+    x
+      .replace(/\([^)]*\)/g, " ") // 닫힌 괄호의 설명
+      .replace(/[()]/g, " ") // 닫히지 않은 괄호 ("(세율 10%")
       .trim()
-      .replace(/^(이고|이며|이고요|은|는|이|,|·)\s*/, "")
+      .replace(/^(이고|이며|은|는|이|,|·)\s*/, "")
+      .replace(/(\S{2,})(은|는)$/, "$1") // "탈거는"→"탈거"
+      .replace(/\s+/g, " ")
       .trim();
-  } else if (k >= 0) {
-    near = headFull.slice(headFull.indexOf("금액은", k) + 3).trim();
-  }
+  /** 금액 바로 앞의 품목 (앞 금액 또는 괄호 밖의 , 부터) */
+  const nearOf = (idx: number): string => {
+    const cur = all[idx];
+    if (cur === firstMoney) {
+      if (k < 0) return "";
+      const at = headFull.indexOf("금액은", k);
+      return at >= 0 ? tidy(headFull.slice(at + 3)) : ""; // "금액 40,000엔은" 처럼 "금액은" 이 없으면 품목 없음 (재검수 3 R3-L1)
+    }
+    const prevIdx = all.slice(0, idx).map((x, j) => [x, j] as const).filter(([x]) => isMoney(x.token)).pop()?.[1];
+    const seg = line.slice(prevIdx !== undefined ? all[prevIdx].end : 0, cur.start);
+    const c = lastTopLevelComma(seg);
+    const raw = c >= 0 ? seg.slice(c + 1) : seg;
+    let near = tidy(raw);
+    // "전기담요 싱글 5,000엔·세미더블 6,000엔": "·" 로 이어지면 앞 품목의 이름(마지막 말 빼고)을 붙인다
+    if (c < 0 && /^\s*·/.test(raw) && prevIdx !== undefined) {
+      const words = nearOf(prevIdx).split(" ");
+      if (words.length >= 2) near = `${words.slice(0, -1).join(" ")} ${near}`;
+    }
+    return near;
+  };
+  const near = nearOf(i);
   return `${head}${near ? ` — ${near}` : ""} ${line.slice(s.start, s.end).trim()}`.replace(/\s+/g, " ").trim();
 }
 
@@ -138,9 +172,7 @@ export function amountMentions(text: string, faq: string): AmountMention[] {
   const out: AmountMention[] = [];
   const seen = new Set<string>();
   for (const s of spans) {
-    if (!isAmountToken(s.token) || seen.has(s.token)) continue;
-    // 단위 없는 수 뒤에 크기의 말이 붙으면 금액이 아니다 ("120사이즈"·"170L")
-    if (!isMoney(s.token) && SIZE_AFTER.test(t.slice(s.end))) continue;
+    if (!isAmountSpan(s) || seen.has(s.token)) continue;
     seen.add(s.token);
     const bare = !isMoney(s.token);
     const found: string[] = [];
@@ -150,9 +182,9 @@ export function amountMentions(text: string, faq: string): AmountMention[] {
         if (x.token === s.token || (bare && valueOf(x.token) === valueOf(s.token))) found.push(snippet(line, ls, i));
       });
     }
-    out.push({ amount: src.slice(s.start, s.end).trim() || s.token, lines: [...new Set(found)] });
+    out.push({ token: s.token, amount: src.slice(s.start, s.end).trim() || s.token, lines: [...new Set(found)] });
   }
-  if (hasHangulNumber(text) || hasKanjiNumber(text)) out.push({ amount: "글자로 쓴 수(한글·한자)", lines: [] });
+  if (hasHangulNumber(text) || hasKanjiNumber(text) || hasWordNumberNearCurrency(text)) out.push({ token: WORD_NUMBER, amount: WORD_NUMBER, lines: [] });
   return out;
 }
 

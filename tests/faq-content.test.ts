@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { faqEntries, selectFaqReply, SELECT_MARKER } from "../src/lib/ai/faq-select";
-import { allowedAmounts, amountMentions, faqForPrompt, findDomains, findLinks, numberTokens } from "../src/lib/ai/knowledge";
+import { allowedAmounts, amountMentions, faqForPrompt, WORD_NUMBER, findDomains, findLinks, numberTokens } from "../src/lib/ai/knowledge";
 import { draftForAdmin } from "../src/lib/ai/draft";
 import { answerIssues, checkAnswer, HANDOFF_TEXT, JUDGE_MARKER } from "../src/lib/ai/policy";
 import { RateLimiter } from "../src/lib/ai/rate-limit";
@@ -300,8 +300,8 @@ const ALL = Object.entries(EXAMPLES).flatMap(([g, xs]) => xs.map((t) => [g, t] a
 /** FAQ 에 그 금액이 있는지 (독립: allowedAmounts 의 엔·% 금액과 값으로 비교) */
 const faqMoney = [...allowedAmounts(FAQ)].filter((t) => /(엔|%)$/.test(t));
 const inFaq = (token: string) => (/(엔|원|\$|%)$/.test(token) ? faqMoney.includes(token) : faqMoney.some((m) => Number(m.replace(/\D+$/, "")) === Number(token)));
-/** 초안의 금액(엔·원·$·%·단위 없는 100 이상. "120사이즈"·"170L" 같은 크기는 빼고) */
-const draftAmounts = (t: string) => [...new Set(numberTokens(t.replace(/\d+\s*(사이즈|L|kg|인치|조)/g, " ")).filter((x) => /(엔|원|\$|%)$/.test(x) || (/^\d+(\.\d+)?$/.test(x) && Number(x) >= 100)))];
+/** 초안의 금액 (재검수 3: 엔·원·$·% 가 붙은 것과, 뒤의 말과 상관없이 100 이상의 수 — "120사이즈"·"2026년" 도) */
+const draftAmounts = (t: string) => [...new Set(numberTokens(t).filter((x) => /(엔|원|\$|%)$/.test(x) || Number(/^\d+(\.\d+)?/.exec(x)?.[0] ?? 0) >= 100))];
 const fmt = (token: string) => Number(token.replace(/\D+$/, "")).toLocaleString("en-US");
 
 describe("재검수 2: 초안에 금액이 있으면 늘 경고 (지금까지의 검수의 예 전부)", () => {
@@ -335,17 +335,18 @@ describe("재검수 2: 초안에 금액이 있으면 늘 경고 (지금까지의
     const linesOf = (t: string) => amountMentions(t, FAQ).flatMap((m) => m.lines);
     // 5,000엔: 제휴 지원·추가가전 무선공유기·커튼·토퍼·전기담요 싱글·에어컨 탈거
     const five = linesOf("에어컨 설치는 5,000엔이에요.");
-    for (const k of ["제휴부동산에서 5,000엔", "무선공유기 5,000엔", "커튼 5,000엔", "토퍼 5,000엔", "전기담요 싱글 5,000엔", "에어컨 탈거는 5,000엔"]) expect(five.some((l) => l.includes(k)), k).toBe(true);
+    for (const k of ["제휴부동산에서 5,000엔", "무선공유기 5,000엔", "커튼 5,000엔", "토퍼 5,000엔", "전기담요 싱글 5,000엔", "에어컨 탈거 5,000엔"]) expect(five.some((l) => l.includes(k)), k).toBe(true);
     expect(five.every((l) => !l.includes("15,000"))).toBe(true);
-    expect(five).toContain("에어컨 기본 설치의 — 에어컨 탈거는 5,000엔");
+    expect(five).toContain("에어컨 기본 설치의 — 에어컨 탈거 5,000엔");
     // 67,500엔: 가전렌탈 2년 한 줄
     expect(linesOf("가전렌탈 한 해는 67,500엔이에요.")).toEqual(["가전렌탈 2년의 — 비제휴부동산 이용 고객 67,500엔"]);
     // 45,000엔: 가전렌탈 1년 한 줄
     expect(linesOf("가전렌탈 두 해는 45,000엔이에요.")).toEqual(["가전렌탈 1년의 — 비제휴부동산 이용 고객 45,000엔"]);
     // 1,000엔: 부자재·방석
     const one = linesOf("120사이즈 의자는 1,000엔이에요.");
-    expect(one).toEqual(["냉장고 바닥보호시트, 세탁기 추가 급수호스(기본 1m 제공), 배수 엘보의 — 각각 1,000엔", "책상 렌탈(1년)의 — 방석은 1,000엔"]);
-    expect(amountMentions("120사이즈 의자는 1,000엔이에요.", FAQ).map((m) => m.amount)).toEqual(["1,000엔"]);
+    expect(one).toEqual(["냉장고 바닥보호시트, 세탁기 추가 급수호스(기본 1m 제공), 배수 엘보의 — 각각 1,000엔", "책상 렌탈(1년)의 — 방석 1,000엔"]);
+    // 재검수 3 R3-M1: 3자리 이상의 수는 크기라도 경고 (놓치지 않는 쪽)
+    expect(amountMentions("120사이즈 의자는 1,000엔이에요.", FAQ).map((m) => m.amount)).toEqual(["120", "1,000엔"]);
     expect(one.some((l) => l.includes("배수 엘보의"))).toBe(true);
     // 단위 없는 15,000 → FAQ 의 15,000엔 줄들 (에어컨 설치·전기카펫·자전거)
     const bare = linesOf("에어컨 탈거 15,000");
@@ -353,9 +354,9 @@ describe("재검수 2: 초안에 금액이 있으면 늘 경고 (지금까지의
   });
 
   it("FAQ 에 없는 금액은 줄 없이 (= FAQ 에 없는 금액), 글자로 쓴 수도 경고", () => {
-    expect(amountMentions("에어컨 탈거는 15.000엔이에요.", FAQ)).toEqual([{ amount: "15.000엔", lines: [] }]);
-    expect(amountMentions("스마트TV는 21,000엔이에요.", FAQ)).toEqual([{ amount: "21,000엔", lines: [] }]);
-    expect(amountMentions("요금은 만 이천 엔입니다.", FAQ)).toEqual([{ amount: "글자로 쓴 수(한글·한자)", lines: [] }]);
+    expect(amountMentions("에어컨 탈거는 15.000엔이에요.", FAQ)).toEqual([{ token: "15엔", amount: "15.000엔", lines: [] }]);
+    expect(amountMentions("스마트TV는 21,000엔이에요.", FAQ)).toEqual([{ token: "21000엔", amount: "21,000엔", lines: [] }]);
+    expect(amountMentions("요금은 만 이천 엔입니다.", FAQ)).toEqual([{ token: WORD_NUMBER, amount: WORD_NUMBER, lines: [] }]);
   });
 
   it("금액이 없는 초안에는 금액 경고가 없다", () => {
@@ -378,7 +379,7 @@ describe("재검수 2: 초안에 금액이 있으면 늘 경고 (지금까지의
     answer = "에어컨 설치는 5,000엔이에요.";
     const r = await draftForAdmin("owner", "얼마예요?", d);
     const w = ((r.ok && r.warnings) || []).find((x) => x.startsWith("금액 「5,000엔」"));
-    expect(w).toMatch(/FAQ 에서 같은 금액이 있는 줄은 .*에어컨 탈거는 5,000엔.*확인해 주세요/);
+    expect(w).toMatch(/FAQ 에서 같은 금액이 있는 줄은 .*에어컨 탈거 5,000엔.*확인해 주세요/);
     answer = "스마트TV는 21,000엔이에요.";
     const r2 = await draftForAdmin("owner", "얼마예요?", d);
     expect((r2.ok && r2.warnings) || []).toContain("금액 「21,000엔」: FAQ 에 없는 금액입니다. 보내기 전에 확인해 주세요.");
@@ -406,5 +407,72 @@ describe("재검수 2: faq-only 의 길에는 걸리지 않는다", () => {
       expect(r, String(i)).toEqual({ kind: "answer", text: ENTRIES[i - 1] });
       expect(r.kind === "answer" && r.text).not.toBe(HANDOFF_TEXT);
     }
+  });
+});
+
+/** 재검수 3 R3-M1: 경고가 하나도 나지 않던 4 예 + 수를 나타내는 말 */
+const R3_BAD = [
+  "가전렌탈 1년은 45000 세트 가격이에요.",
+  "총 25000 종 세트 가격이에요.",
+  "싱글침대는 12 thousand yen이에요.",
+  "It costs twenty six thousand yen.",
+];
+describe("재검수 3 R3-M1: 금액은 놓치지 않는다", () => {
+  it.each([
+    ...R3_BAD,
+    "45 hundred yen 이에요.",
+    "1.5 million won 입니다.",
+    "만 원 정도예요.",
+    "45k엔이에요.",
+    "세트는 4만 5천 원이에요.",
+    "１２０사이즈 책상이에요.",
+    "２５，０００ 세트예요.",
+    "170L 냉장고예요.",
+  ])("%s → 금액 경고가 하나 이상", (t) => {
+    expect(amountMentions(t, FAQ).length, t).toBeGreaterThan(0);
+  });
+
+  it("관리 화면의 초안: 4 예 모두 「금액 「」 경고", async () => {
+    let answer = "";
+    const f = await startFakeLlm((q) => (isJudge(q, JUDGE_MARKER) ? { content: "아니요" } : { content: answer }));
+    closers.push(f.close);
+    const d = { reply: { llm: { baseUrl: f.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, faq: () => FAQ }, limiter: new RateLimiter(1000, 60_000) };
+    for (const t of R3_BAD) {
+      answer = t;
+      const r = await draftForAdmin("owner", "얼마예요?", d);
+      expect(((r.ok && r.warnings) || []).some((x) => x.startsWith("금액 「")), t).toBe(true);
+    }
+  });
+
+  it("금액이 아닌 작은 수만 있는 초안은 그대로 (경고 없음)", () => {
+    expect(amountMentions("세탁기는 4.2kg 이상이고 1~4개까지 골라요.", FAQ)).toEqual([]);
+    expect(amountMentions("입주 다음날 배송해요.", FAQ)).toEqual([]);
+  });
+});
+
+/** 재검수 3 R3-L1: 경고에 늘어서는 줄의 모양 */
+describe("재검수 3 R3-L1: 경고의 줄이 깨지지 않는다", () => {
+  const linesOf = (t: string) => amountMentions(t, FAQ).flatMap((m) => m.lines);
+  it("「4만 5천엔」「4만5천엔」 은 하나의 45,000엔 (40,000엔·5,000엔 으로 나누지 않는다)", () => {
+    for (const t of ["가전렌탈 1년은 4만 5천엔이에요.", "가전렌탈 1년은 4만5천엔이에요."]) {
+      const ms = amountMentions(t, FAQ);
+      expect(ms.map((m) => m.token), t).toEqual(["45000엔"]);
+      expect(ms[0].lines).toEqual(["가전렌탈 1년의 — 비제휴부동산 이용 고객 45,000엔"]);
+    }
+  });
+  it("「금액 40,000엔은」 줄: 줄의 머리를 깎아 품목으로 내지 않는다", () => {
+    const l = linesOf("40,000엔이에요.");
+    expect(l).toContain("제휴부동산 이용 고객의 가전렌탈 1년 40,000엔");
+    expect(l.every((x) => !x.includes("— 부동산"))).toBe(true);
+  });
+  it("10% 의 줄: 닫히지 않은 괄호를 내지 않는다", () => {
+    const l = linesOf("세금은 10%예요.");
+    expect(l).toContain("중고 가전 3종 세트 판매(1인용 세탁기·냉장고·전자렌지, 20세트 한정 안내)의 — 세율 10%");
+    expect(l).toContain("에어컨 청소의 — 세율 10%");
+    for (const x of l) expect((x.match(/\(/g) ?? []).length, x).toBe((x.match(/\)/g) ?? []).length);
+  });
+  it("「전기담요 싱글 5,000엔·세미더블 6,000엔」: 6,000엔 에도 전기담요 를 붙인다, 토씨는 뗀다", () => {
+    expect(linesOf("6,000엔이에요.")).toContain("침구 렌탈의 — 전기담요 세미더블 6,000엔");
+    expect(linesOf("5,000엔이에요.")).toContain("에어컨 기본 설치의 — 에어컨 탈거 5,000엔");
   });
 });

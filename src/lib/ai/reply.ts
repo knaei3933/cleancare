@@ -1,6 +1,6 @@
 import { cleanForDisplay, normalizeText } from "./normalize";
 import { chatCompletion, LlmError, type LlmConfig, type LlmErrorKind } from "./llm";
-import { amountMentions } from "./knowledge";
+import { amountMentions, WORD_NUMBER } from "./knowledge";
 import { answerIssues, buildJudgePrompt, buildSystemPrompt, checkAnswer, HANDOFF_TEXT, judgeSaysNo, screenInput, type AnswerCheck, type AnswerIssue } from "./policy";
 
 /**
@@ -126,7 +126,10 @@ export async function generateDraft(customerText: string, deps: ReplyDeps): Prom
   const warnings: DraftWarning[] = answerIssues(text, faq).flatMap((w): DraftWarning[] => {
     if (w.reason !== "AMOUNT") return [w];
     // 금액(과 글자로 쓴 수)은 아래 AMOUNT_CHECK 가 맡는다. 남는 것(날짜·시간 등 FAQ 에 없는 숫자)만 둔다
-    const rest = w.found.filter((f) => !isAmountLike(f));
+    // 재검수 3 R3-M1: 지우는 것은 AMOUNT_CHECK 가 같은 금액을 낸 것만 (어디에도 안 나오는 일이 없게)
+    const covered = new Set(mentions.map((m) => m.token));
+    const words = mentions.some((m) => m.token === WORD_NUMBER);
+    const rest = w.found.filter((f) => !(covered.has(f) || (words && /로 쓴 수$/.test(f))));
     return rest.length ? [{ ...w, found: rest }] : [];
   });
   for (const m of mentions) warnings.push({ reason: "AMOUNT_CHECK", found: [m.amount, ...m.lines] });
@@ -149,7 +152,3 @@ export async function generateDraft(customerText: string, deps: ReplyDeps): Prom
   return { kind: "draft", text, warnings };
 }
 
-/** answerIssues 의 AMOUNT 가 낸 것 중 금액(엔·원·$·%·단위 없는 100 이상)·글자로 쓴 수 */
-function isAmountLike(found: string): boolean {
-  return /(엔|원|\$|%)$/.test(found) || (/^\d+(\.\d+)?$/.test(found) && Number(found) >= 100) || /로 쓴 수$/.test(found);
-}
