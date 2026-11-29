@@ -48,4 +48,15 @@ describe(`동시에 보낼 때 (${TEST_DB_KIND})`, () => {
     const locked = results.filter((r) => !r.ok && r.reason === "LOCKED").length;
     expect({ invalid, locked }).toEqual({ invalid: 10, locked: 2 });
   });
+
+  it("다른 곳 60군데에서 같은 아이디로 한꺼번에 틀려도, 아이디 전체 상한(20번)에서 멈춘다 (REVIEW-nas 재검수 2 S2)", async () => {
+    const db = await createTestDb();
+    const auth = new AdminAuth(db, { username: "owner", passwordHash: hashPassword("test-only-password-1234") }, { now: () => new Date("2026-12-01T01:00:00Z") });
+    const results = await Promise.all(Array.from({ length: 60 }, (_, i) => auth.login("owner", "wrong-password-x", `198.51.${100 + Math.floor(i / 50)}.${(i % 50) + 1}`)));
+    const invalid = results.filter((r) => !r.ok && r.reason === "INVALID").length;
+    const accountLocked = results.filter((r) => !r.ok && r.reason === "LOCKED" && r.scope === "account").length;
+    expect({ invalid, accountLocked }).toEqual({ invalid: 20, accountLocked: 40 });
+    const [{ n }] = await db.query<{ n: number }>("select count(*)::int as n from login_account_failures");
+    expect(n).toBe(20);
+  });
 });

@@ -227,6 +227,75 @@ describe("아이디 전체의 느슨한 상한 (REVIEW-nas R1): 15분에 20번 �
     expect((await auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
   });
 
+  // REVIEW-nas 재검수 2 S2: 경계 (19/20/21번, 창의 안과 밖)
+  const MIN = 60 * 1000;
+  const WINDOW = 15 * MIN;
+
+  it("경계: 1~20번째는 INVALID, 21번째부터 LOCKED(account), 잠긴 시도는 기록되지 않는다", async () => {
+    const { auth, db } = await makeAuth();
+    for (let i = 0; i < 20; i++) {
+      const r = await auth.login(USER, "nope", ip6(i));
+      expect(r.ok ? "ok" : r.reason, `#${i + 1}`).toBe("INVALID");
+    }
+    for (let i = 20; i < 23; i++) {
+      const r = await auth.login(USER, "nope", ip6(i));
+      if (r.ok || r.reason !== "LOCKED") throw new Error(`#${i + 1}: expected LOCKED`);
+      expect(r.scope).toBe("account");
+    }
+    const [{ n }] = await db.query<{ n: number }>("select count(*)::int as n from login_account_failures");
+    expect(n).toBe(20);
+  });
+
+  it("경계: 창은 정확히 15분 (14분 59초 뒤에는 잠김·남은 1초, 15분 1초 뒤에는 풀림)", async () => {
+    const { auth, advance } = await makeAuth();
+    for (let i = 0; i < 20; i++) await auth.login(USER, "nope", ip6(i));
+    advance(WINDOW - 1000);
+    const r = await auth.login(USER, PASS, OWNER_IP);
+    if (r.ok || r.reason !== "LOCKED") throw new Error("expected LOCKED at 14:59");
+    expect(r.scope).toBe("account");
+    expect(r.retryAfterMs).toBe(1000);
+    advance(2000);
+    expect((await auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
+  });
+
+  it("경계: 창 안의 19번 + 1번 = 잠김, 창 밖(15분 1초 전)의 1번 + 19번 = 안 잠김", async () => {
+    const inside = await makeAuth();
+    await inside.auth.login(USER, "nope", ip6(0));
+    inside.advance(WINDOW - 1000);
+    for (let i = 1; i < 20; i++) await inside.auth.login(USER, "nope", ip6(i));
+    const r = await inside.auth.login(USER, PASS, OWNER_IP);
+    expect(r.ok ? "ok" : r.reason).toBe("LOCKED");
+
+    const outside = await makeAuth();
+    await outside.auth.login(USER, "nope", ip6(0));
+    outside.advance(WINDOW + 1000);
+    for (let i = 1; i < 20; i++) await outside.auth.login(USER, "nope", ip6(i));
+    expect((await outside.auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
+  });
+
+  it("풀리는 시각은 최근 20번 중 가장 오래된 실패 + 15분 (가장 새 실패 기준이 아님)", async () => {
+    const { auth, advance } = await makeAuth();
+    for (let i = 0; i < 10; i++) await auth.login(USER, "nope", ip6(i));
+    advance(5 * MIN);
+    for (let i = 10; i < 20; i++) await auth.login(USER, "nope", ip6(i));
+    const r = await auth.login(USER, PASS, OWNER_IP);
+    if (r.ok || r.reason !== "LOCKED") throw new Error("expected LOCKED");
+    expect(r.retryAfterMs).toBe(10 * MIN);
+    advance(10 * MIN + 1000);
+    expect((await auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
+  });
+
+  it("잠긴 동안 시간이 흐르며 계속 틀려도 잠금은 늘어나지 않는다 (15분 1초 뒤 들어간다)", async () => {
+    const { auth, advance } = await makeAuth();
+    for (let i = 0; i < 20; i++) await auth.login(USER, "nope", ip6(i));
+    for (let m = 1; m <= 14; m++) {
+      advance(MIN);
+      for (let j = 0; j < 3; j++) expect((await auth.login(USER, "nope", ip6(300 + m * 3 + j))).ok).toBe(false);
+    }
+    advance(MIN + 1000); // 처음 실패에서 15분 1초
+    expect((await auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
+  });
+
   it("기록은 DB 에 있고 아이디는 해시로만 남는다", async () => {
     const { auth, db } = await makeAuth();
     for (let i = 0; i < 20; i++) await auth.login(USER, "nope", ip6(i));
