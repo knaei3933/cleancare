@@ -95,3 +95,12 @@ describe("draftForAdmin (관리 화면의 답변 초안)", () => {
     expect(fake.requests.filter((q) => !isJudge(q, JUDGE_MARKER))).toHaveLength(2);
   });
 });
+
+describe("直し 4: 생각으로 토큰이 다했을 때 알아듣는 말", () => {
+  it("TRUNCATED → LLM_REASONING·LLM_MAX_TOKENS 를 알려 준다", async () => {
+    const fake = await startFakeLlm(() => ({ content: "", finish_reason: "length" }));
+    closers.push(fake.close);
+    const r = await draftForAdmin("owner", "요금?", { reply: { llm: { baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 500 }, faq: () => FAQ }, limiter: new RateLimiter(10, 60_000) });
+    expect(r).toEqual({ ok: false, message: expect.stringMatching(/LLM_REASONING.*LLM_MAX_TOKENS/) });
+  });
+});

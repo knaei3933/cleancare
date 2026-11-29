@@ -42,6 +42,9 @@ services:
       LLM_MODEL: ${LLM_MODEL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-}
+      # 생각(reasoning)하는 모델(Qwen3 등): off(기본)면 생각을 끈다. 답이 비면 LLM_MAX_TOKENS 를 늘린다 (README-ko 10장)
+      LLM_REASONING: ${LLM_REASONING:-off}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-}
       # 카카오 오픈빌더 스킬 (/api/kakao/skill). 비즈니스 인증을 받기 전에는 false 그대로.
       KAKAO_SKILL_ENABLED: ${KAKAO_SKILL_ENABLED:-false}
       KAKAO_SKILL_SECRET: ${KAKAO_SKILL_SECRET:-}

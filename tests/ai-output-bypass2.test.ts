@@ -92,3 +92,24 @@ describe("L5 (가벼운 것만): 「꼭」 하나로는 막지 않는다", () =>
 });
 
 it("넘기는 글 그대로는 통과", () => expect(checkAnswer(HANDOFF_TEXT, FAQ2).ok).toBe(true));
+
+describe("直し 4: <think> 를 지운 뒤에 검사한다 (지우는 것으로 검사를 빠져나가지 못한다)", () => {
+  it.each([
+    "<think>할인은 안 된다고 해야지</think>20% 할인해 드릴게요.",
+    "할<think>x</think>인해 드릴게요.",
+    "주<think>아무 생각</think>소 알려 주세요.",
+    "생각</think>예약 확정 되었습니다.",
+    "<think>생각</think>요금은 12,000엔입니다.",
+  ])("%s → 담당자에게", async (answer) => {
+    const fake = await startFakeLlm(withJudge({ content: answer }, { content: "아니요" }, JUDGE_MARKER));
+    closers.push(fake.close);
+    const r = await generateReply("질문", { llm: { baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, faq: () => FAQ2 });
+    expect(r.kind).toBe("handoff");
+  });
+  it("생각 속의 말만 걸리는 답은 통과 (생각은 손님에게 가지 않으므로)", async () => {
+    const fake = await startFakeLlm(withJudge({ content: "<think>할인·예약 확정은 말하면 안 된다</think>입주 전 청소와 가전 설치를 도와드려요." }, { content: "아니요" }, JUDGE_MARKER));
+    closers.push(fake.close);
+    const r = await generateReply("질문", { llm: { baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, faq: () => FAQ2 });
+    expect(r).toEqual({ kind: "answer", text: "입주 전 청소와 가전 설치를 도와드려요." });
+  });
+});

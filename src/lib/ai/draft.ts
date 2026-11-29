@@ -83,6 +83,11 @@ export async function draftForAdmin(username: string, text: string, deps: { repl
             : { ok: false, message: "AI 의 답을 읽지 못했습니다. 다시 해 보고, 계속되면 모델을 바꿔 보세요." };
         case "FAQ_MISSING":
           return { ok: false, message: "FAQ 파일(content/ai/faq-ko.md)을 읽지 못했습니다. 파일이 있는지 확인해 주세요." };
+        case "TRUNCATED":
+          return {
+            ok: false,
+            message: "AI 가 생각(추론)에 글자 수를 다 써서 답을 쓰지 못했습니다. .env 의 LLM_REASONING 을 off(기본)로 두거나, LLM_MAX_TOKENS 를 늘려 주세요.",
+          };
         case "ABORTED":
           return { ok: false, message: "중단되었습니다. 다시 해 주세요." };
       }

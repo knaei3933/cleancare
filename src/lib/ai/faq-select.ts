@@ -57,7 +57,7 @@ export async function selectFaqReply(customerText: string, deps: ReplyDeps, opts
         },
         { role: "user", content: normalizeText(customerText) },
       ],
-      { signal, maxTokens: 300 },
+      { signal },
     );
   } catch (e) {
     if (deadline.aborted) return { kind: "handoff", text: HANDOFF_TEXT, reason: "DEADLINE" };

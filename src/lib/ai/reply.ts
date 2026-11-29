@@ -68,7 +68,7 @@ export async function generateReply(customerText: string, deps: ReplyDeps, opts:
         { role: "system", content: buildJudgePrompt() },
         { role: "user", content: `<답변>\n${checked.text}\n</답변>` },
       ],
-      { signal, maxTokens: 200 },
+      { signal },
     );
   } catch (e) {
     if (deadline.aborted) return late();
@@ -125,7 +125,7 @@ export async function generateDraft(customerText: string, deps: ReplyDeps): Prom
         { role: "system", content: buildJudgePrompt() },
         { role: "user", content: `<답변>\n${text}\n</답변>` },
       ],
-      { signal: deadline, maxTokens: 200 },
+      { signal: deadline },
     );
   } catch (e) {
     if (deadline.aborted) warnings.push({ reason: "DEADLINE", found: [] });

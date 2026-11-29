@@ -21,6 +21,8 @@ describe("llmConfigFromEnv", () => {
       model: "qwen-test",
       apiKey: null,
       timeoutMs: 20000,
+      reasoning: "off",
+      maxTokens: 500,
     });
     expect(llmConfigFromEnv({ LLM_BASE_URL: "https://llm.example.invalid/v1", LLM_MODEL: "m", LLM_API_KEY: "k-test", LLM_TIMEOUT_MS: "5000" })).toMatchObject({
       apiKey: "k-test",
@@ -111,5 +113,89 @@ describe("chatCompletion (가짜 서버)", () => {
     const err = await chatCompletion({ baseUrl: url, model: "m", apiKey: null, timeoutMs: 2000 }, [{ role: "user", content: "x" }]).catch((e) => e);
     expect(err).toBeInstanceOf(LlmError);
     expect(err.kind).toBe("UNREACHABLE");
+  });
+});
+
+describe("直し 4: 생각(reasoning)을 끄기·max_tokens (REPORT-ollama: 생각하는 모델은 300 토큰으로 본문이 비었다)", () => {
+  it("LLM_REASONING 은 off(기본)/on, LLM_MAX_TOKENS 는 16~8192 (기본 500). 이상한 값은 시작할 때 멈춘다", () => {
+    const base = { LLM_BASE_URL: "http://192.0.2.10:11434/v1", LLM_MODEL: "m" };
+    expect(llmConfigFromEnv(base)).toMatchObject({ reasoning: "off", maxTokens: 500 });
+    expect(llmConfigFromEnv({ ...base, LLM_REASONING: " ON " })).toMatchObject({ reasoning: "on" });
+    expect(llmConfigFromEnv({ ...base, LLM_REASONING: "off" })).toMatchObject({ reasoning: "off" });
+    expect(llmConfigFromEnv({ ...base, LLM_MAX_TOKENS: "2000" })).toMatchObject({ maxTokens: 2000 });
+    expect(() => llmConfigFromEnv({ ...base, LLM_REASONING: "maybe" })).toThrow(/LLM_REASONING/);
+    for (const v of ["0", "15", "8193", "abc", "1.5"]) expect(() => llmConfigFromEnv({ ...base, LLM_MAX_TOKENS: v })).toThrow(/LLM_MAX_TOKENS/);
+  });
+
+  it("off(또는 설정 없음)면 reasoning_effort:\"none\" 을 보내고, on 이면 보내지 않는다. max_tokens 는 설정값", async () => {
+    const fake = await startFakeLlm(() => ({ content: "ok" }));
+    closers.push(fake.close);
+    const cfg = { baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 };
+    await chatCompletion(cfg, [{ role: "user", content: "x" }]);
+    await chatCompletion({ ...cfg, reasoning: "off", maxTokens: 1234 }, [{ role: "user", content: "x" }]);
+    await chatCompletion({ ...cfg, reasoning: "on" }, [{ role: "user", content: "x" }]);
+    expect(fake.requests[0].body).toMatchObject({ reasoning_effort: "none", max_tokens: 500 });
+    expect(fake.requests[1].body).toMatchObject({ reasoning_effort: "none", max_tokens: 1234 });
+    expect("reasoning_effort" in fake.requests[2].body).toBe(false);
+  });
+
+  it("생각으로 토큰이 다해 본문이 비면 (finish_reason length) TRUNCATED", async () => {
+    for (const content of ["", "<think>아주 긴 생각이 끝나지 않고", "  "]) {
+      const fake = await startFakeLlm(() => ({ content, finish_reason: "length" }));
+      closers.push(fake.close);
+      const err = await chatCompletion({ baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, [{ role: "user", content: "x" }]).catch((e) => e);
+      expect(err).toBeInstanceOf(LlmError);
+      expect(err.kind).toBe("TRUNCATED");
+    }
+  });
+
+  it("<think>…</think> 는 지우고, 닫는 태그만 있거나 끝나지 않은 생각도 지운다", async () => {
+    const cases: [string, string][] = [
+      ["<think>생각</think>\n답입니다", "답입니다"],
+      ["<think>a</think>앞<think>b</think>뒤", "앞뒤"],
+      ["생각만 길게 쓰고</think>답입니다", "답입니다"],
+      ["답입니다<think>끝나지 않은 생각", "답입니다"],
+      ["<THINK>대문자</THINK>답", "답"],
+    ];
+    for (const [content, want] of cases) {
+      const fake = await startFakeLlm(() => ({ content }));
+      closers.push(fake.close);
+      expect(await chatCompletion({ baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, [{ role: "user", content: "x" }])).toBe(want);
+    }
+  });
+});
+
+describe("直し 4 追記: llama.cpp 등 reasoning_effort 를 모르는 서버", () => {
+  const rejectsField = () =>
+    startFakeLlm((q) => ("reasoning_effort" in (q.body ?? {}) ? { status: 400, body: '{"error":{"message":"Unrecognized request argument: reasoning_effort"}}' } : { content: "답" }));
+
+  it("400 으로 거절되면 그 항목 없이 한 번만 다시 묻는다. 같은 서버는 그 뒤로 처음부터 빼고 보낸다", async () => {
+    const fake = await rejectsField();
+    closers.push(fake.close);
+    const cfg = { baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 };
+    expect(await chatCompletion(cfg, [{ role: "user", content: "x" }])).toBe("답");
+    expect(fake.requests.map((q) => "reasoning_effort" in q.body)).toEqual([true, false]);
+    expect(await chatCompletion(cfg, [{ role: "user", content: "y" }])).toBe("답");
+    expect(fake.requests.map((q) => "reasoning_effort" in q.body)).toEqual([true, false, false]);
+  });
+
+  it("그 항목 없이도 400 이면 BAD_RESPONSE (다시 묻는 것은 한 번뿐)", async () => {
+    const fake = await startFakeLlm(() => ({ status: 400 }));
+    closers.push(fake.close);
+    const err = await chatCompletion({ baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, [{ role: "user", content: "x" }]).catch((e) => e);
+    expect(err.kind).toBe("BAD_RESPONSE");
+    expect(err.status).toBe(400);
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  it("on(항목을 보내지 않음)이면 다시 묻지 않는다, 400 이 아닌 오류(500)도 다시 묻지 않는다", async () => {
+    const a = await startFakeLlm(() => ({ status: 400 }));
+    closers.push(a.close);
+    await chatCompletion({ baseUrl: a.baseUrl, model: "m", apiKey: null, timeoutMs: 2000, reasoning: "on" }, [{ role: "user", content: "x" }]).catch(() => {});
+    expect(a.requests).toHaveLength(1);
+    const b = await startFakeLlm(() => ({ status: 500 }));
+    closers.push(b.close);
+    await chatCompletion({ baseUrl: b.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, [{ role: "user", content: "x" }]).catch(() => {});
+    expect(b.requests).toHaveLength(1);
   });
 });

@@ -112,6 +112,10 @@ AI 는 `content/ai/faq-ko.md` 에 적힌 것만 답합니다. 예약 확정·할
 3. "Start Server" 를 누릅니다 (Status: Running).
 4. NAS 의 `.env` 에 쓸 값: `LLM_BASE_URL=http://192.168.0.20:1234/v1` · `LLM_MODEL=<화면에 보이는 모델 이름>`.
 
+**llama.cpp (llama-server) 를 쓸 때** (포트 8080)
+1. 서버를 `llama-server -m <모델 파일> --host 0.0.0.0 --port 8080 --reasoning off` 처럼 띄웁니다 (생각 끄기는 서버 쪽. 판에 따라 `--reasoning-budget 0`). 8080 은 NAS 주소만 받게 막습니다 (Linux 면 예: `sudo ufw allow from <NAS 주소> to any port 8080 proto tcp`).
+2. NAS 의 `.env`: `LLM_BASE_URL=http://10.10.10.8:8080/v1` · `LLM_MODEL=<모델 이름>`. 앱이 보내는 `reasoning_effort` 를 서버가 거절하면, 앱이 그 항목을 빼고 한 번 더 묻습니다.
+
 **Windows 방화벽: NAS 주소만 통과**
 1. 시작 → "PowerShell" 을 오른쪽 클릭 → 관리자로 실행.
 2. Ollama 면: `New-NetFirewallRule -DisplayName "cleancare-llm" -Direction Inbound -Protocol TCP -LocalPort 11434 -RemoteAddress <NAS 주소> -Action Allow`
@@ -125,6 +129,7 @@ AI 는 `content/ai/faq-ko.md` 에 적힌 것만 답합니다. 예약 확정·할
 3. 연결 확인: `docker exec cleancare-app node -e "fetch(process.env.LLM_BASE_URL+'/models').then(r=>console.log(r.status),e=>console.log('연결 안 됨'))"` → `200` 이면 됩니다.
 4. 관리 화면 → "AI 답변 초안" 에서 "요금이 얼마예요?" 를 넣어 봅니다.
 5. 답이 늦으면 `.env` 에 `LLM_TIMEOUT_MS=40000` (40초) 처럼 늘립니다.
+6. Qwen3 처럼 "생각"하는 모델은 `LLM_REASONING=off`(기본, 비워 두면 off)로 생각을 끕니다. "생각에 글자 수를 다 써서…" 가 나오면 `LLM_MAX_TOKENS=2000` 처럼 늘립니다.
 
 **FAQ 고치기**
 1. NAS 의 `<저장소>/content/ai/faq-ko.md` 를 엽니다.
@@ -135,6 +140,7 @@ AI 는 `content/ai/faq-ko.md` 에 적힌 것만 답합니다. 예약 확정·할
 - "연결하지 못했습니다": PC 가 꺼졌거나 잠자기, Ollama·LM Studio 가 꺼짐, 방화벽, PC 주소가 바뀜.
 - "HTTP 404": `LLM_MODEL` 이 PC 에 받은 모델 이름과 다름.
 - "초 안에 답하지 않았습니다": 모델이 크거나 PC 가 바쁨 → 더 작은 모델, 또는 `LLM_TIMEOUT_MS` 를 늘림.
+- "생각(추론)에 글자 수를 다 써서": `LLM_REASONING` 이 `on` 이면 `off` 로, 그래도 나오면 `LLM_MAX_TOKENS` 를 늘림.
 
 ## 11. 카카오 오픈빌더 연결 (비즈니스 인증을 받은 뒤에만)
 

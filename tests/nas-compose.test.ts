@@ -97,6 +97,8 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     expect(e.LLM_MODEL).toBe("");
     expect(e.LLM_API_KEY).toBe("");
     expect(e.LLM_TIMEOUT_MS).toBe("");
+    expect(e.LLM_REASONING).toBe("off");
+    expect(e.LLM_MAX_TOKENS).toBe("");
     expect(e.KAKAO_SKILL_ENABLED).toBe("false");
     expect(e.KAKAO_SKILL_SECRET).toBe("");
     expect(e.KAKAO_CALLBACK_HOSTS).toBe("bot-api.kakao.com");

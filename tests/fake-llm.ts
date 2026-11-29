@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
  */
 export type FakeRequest = { method: string; url: string; headers: http.IncomingHttpHeaders; body: any };
 export type FakeReply =
-  | { content: string; delayMs?: number }
+  | { content: string; delayMs?: number; finish_reason?: string }
   | { status: number; body?: string; delayMs?: number }
   | { hang: true };
 
@@ -35,7 +35,7 @@ export async function startFakeLlm(reply: (req: FakeRequest) => FakeReply) {
           return;
         }
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ id: "fake", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: out.content }, finish_reason: "stop" }] }));
+        res.end(JSON.stringify({ id: "fake", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: out.content }, finish_reason: out.finish_reason ?? "stop" }] }));
       };
       if (out.delayMs) setTimeout(send, out.delayMs);
       else send();
