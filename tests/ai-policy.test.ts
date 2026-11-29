@@ -78,7 +78,9 @@ describe("checkAnswer (AI 의 답을 내보내기 전)", () => {
     ok("기본 청소는 15,000엔입니다. 신청은 https://apply.example.invalid/apply 에서 해 주세요.");
     ok("에어컨 추가는 3만 엔이에요.");
     ok("에어컨 추가는 30,000엔입니다.");
-    ok("리뷰 할인 대상이 될 수 있는지는 담당자가 확인해 드립니다.");
+    // REVIEW-ai H1 뒤: "할인" 같은 말은 FAQ 의 문장을 그대로 옮긴 경우만 통과 (아래 FAQ_REVIEW)
+    expect(checkAnswer("리뷰 할인 대상이 될 수 있는지는 담당자가 확인해 드립니다.", FAQ).ok).toBe(false);
+    expect(checkAnswer("리뷰 할인 대상이 될 수 있는지는 담당자가 확인해 드립니다.", FAQ + "- 리뷰 할인 대상이 될 수 있는지는 담당자가 확인해 드립니다.\n").ok).toBe(true);
     ok(HANDOFF_TEXT);
   });
 
@@ -107,8 +109,9 @@ describe("checkAnswer (AI 의 답을 내보내기 전)", () => {
     (t) => bad(t, "PERSONAL_INFO"),
   );
 
-  it("신청서에 적어 달라는 안내는 괜찮다", () => {
-    ok("주소와 연락처는 신청서에 적어 주세요.");
+  it("개인 정보의 말은 FAQ 의 문장 그대로일 때만 괜찮다 (REVIEW-ai H1: 동사가 아니라 낱말로 본다)", () => {
+    expect(checkAnswer("주소와 연락처는 신청서에 적어 주세요.", FAQ).ok).toBe(false);
+    expect(checkAnswer("주소와 연락처는 신청서에 적어 주세요.", FAQ + "- 주소와 연락처는 신청서에 적어 주세요.\n").ok).toBe(true);
   });
 
   it("FAQ 의 빈칸 표시를 그대로 내보내지 않는다", () => {

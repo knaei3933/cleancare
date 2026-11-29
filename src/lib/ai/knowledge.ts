@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { normalizeText } from "./normalize";
 
 /** 대표님이 고치는 FAQ 파일. AI_FAQ_FILE 로 바꿀 수 있다 (기본: <앱 폴더>/content/ai/faq-ko.md) */
 export function faqPathFromEnv(env: Record<string, string | undefined>, cwd: string): string {
@@ -17,30 +18,41 @@ export function faqForPrompt(faq: string): string {
   return faq.replace(/<!--[\s\S]*?-->/g, "").trim();
 }
 
-const UNIT: Record<string, number> = { 만: 10000, 천: 1000 };
+const MULT: Record<string, number> = { 만: 10000, 万: 10000, 천: 1000, 千: 1000 };
+
+/** 글 속의 링크 (FAQ 에 있는 링크만 말할 수 있다) */
+export function findLinks(text: string): string[] {
+  return [...normalizeText(text).matchAll(/https?:\/\/[^\s<>"')\]]+/gi)].map((m) => m[0].replace(/[.,!?。]+$/, ""));
+}
 
 /**
- * 글 속의 금액을 숫자로 (예: "15,000엔"→15000, "3만 엔"→30000, "1만 5천엔"→15000, "¥8000"→8000).
- * 단위(엔·円·원·¥)가 붙은 것만 금액으로 본다.
+ * 글 속의 모든 숫자 (REVIEW-ai H1: 단위로 판단하지 않는다. 날짜·시간·퍼센트·금액 모두).
+ * 정규화(전각→반각, 폭 없는 글자 지움) 뒤에 읽는다. 링크 안의 숫자는 빼고 (링크는 따로 검사).
+ * "15,000"→15000, "3만"→30000, "1万2千"→10000·2000, "10:00"→10·0, "1.2만"→12000
  */
-export function findAmounts(text: string): number[] {
+export function findNumbers(text: string): number[] {
+  const t = normalizeText(text).replace(/https?:\/\/[^\s<>"')\]]+/gi, " ");
   const out: number[] = [];
-  const suffix = /((?:\d[\d,]*(?:\.\d+)?\s*[만천]?\s*)+)(엔|円|원|yen\b)/gi;
-  for (const m of text.matchAll(suffix)) out.push(parseKoreanNumber(m[1]));
-  const prefix = /[¥￥]\s*(\d[\d,]*(?:\.\d+)?)/g;
-  for (const m of text.matchAll(prefix)) out.push(Number(m[1].replace(/,/g, "")));
-  return out.filter((n) => Number.isFinite(n) && n > 0);
-}
-
-function parseKoreanNumber(s: string): number {
-  let total = 0;
-  for (const m of s.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*([만천]?)/g)) {
-    total += Number(m[1].replace(/,/g, "")) * (UNIT[m[2]] ?? 1);
+  for (const m of t.matchAll(/(\d+(?:,\d{3})+(?!\d)|\d+(?:\.\d+)?)\s*([만万천千])?/g)) {
+    const n = Number(m[1].replace(/,/g, "")) * (m[2] ? MULT[m[2]] : 1);
+    if (Number.isFinite(n)) out.push(n);
   }
-  return total;
+  return out;
 }
 
-/** FAQ 에 적힌 금액 (AI 는 이 금액만 말할 수 있다) */
+/** 한글로 쓴 금액 ("만 이천 엔"·"이만엔"·"삼천원"). FAQ 의 금액은 숫자로 적으므로, 이런 금액은 늘 FAQ 밖으로 본다 */
+export function hasHangulAmount(text: string): boolean {
+  const c = normalizeText(text).replace(/\s+/g, "");
+  return /(?<![\d.])[일이삼사오육칠팔구십백천만]*[십백천만][일이삼사오육칠팔구십백천만]*(엔|원|円)/.test(c);
+}
+
+/** FAQ 에 적힌 숫자 (AI 는 이 숫자만 말할 수 있다). "1만 5천엔" 처럼 나눠 적은 값의 합도 넣는다 */
 export function allowedAmounts(faq: string): Set<number> {
-  return new Set(findAmounts(faqForPrompt(faq)));
+  const body = faqForPrompt(faq);
+  const set = new Set(findNumbers(body));
+  for (const m of normalizeText(body).matchAll(/(?:\d+(?:\.\d+)?\s*[만万천千]\s*)+\d*/g)) {
+    const parts = findNumbers(m[0]);
+    if (parts.length > 1) set.add(parts.reduce((a, b) => a + b, 0));
+  }
+  return set;
 }

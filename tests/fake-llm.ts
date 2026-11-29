@@ -65,3 +65,15 @@ export async function closedLocalUrl(): Promise<string> {
   await new Promise<void>((r) => s.close(() => r()));
   return `http://127.0.0.1:${port}/v1`;
 }
+
+/**
+ * 답을 만드는 요청에는 answer, 2단째 판정 요청(system 이 JUDGE_MARKER 로 시작)에는 judge 로 답한다.
+ * judge 의 기본 "아니요" = 판정이 속은 가장 나쁜 경우 (규칙만으로 막는지 보려고).
+ */
+export function withJudge(answer: FakeReply, judge: FakeReply = { content: "아니요" }, marker = "[판정]") {
+  return (req: FakeRequest): FakeReply => (isJudge(req, marker) ? judge : answer);
+}
+export function isJudge(req: FakeRequest, marker = "[판정]"): boolean {
+  const sys = req.body?.messages?.[0]?.content;
+  return typeof sys === "string" && sys.startsWith(marker);
+}

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "../app/api/kakao/skill/route";
 import { SECRET_HEADER } from "../src/lib/ai/kakao";
-import { HANDOFF_TEXT } from "../src/lib/ai/policy";
-import { startFakeLlm } from "./fake-llm";
+import { HANDOFF_TEXT, JUDGE_MARKER } from "../src/lib/ai/policy";
+import { startFakeLlm, withJudge } from "./fake-llm";
 
 const SECRET = "test-only-skill-secret-0123456789";
 const closers: (() => Promise<void>)[] = [];
@@ -27,7 +27,7 @@ describe("/api/kakao/skill (route)", () => {
   });
 
   it("켜면: 비밀이 틀리면 401, 맞으면 오픈빌더 형식", async () => {
-    const fake = await startFakeLlm(() => ({ content: "답입니다." }));
+    const fake = await startFakeLlm(withJudge({ content: "답입니다." }, { content: "아니요" }, JUDGE_MARKER));
     closers.push(fake.close);
     vi.stubEnv("KAKAO_SKILL_ENABLED", "true");
     vi.stubEnv("KAKAO_SKILL_SECRET", SECRET);

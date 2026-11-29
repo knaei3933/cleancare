@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { generateReply } from "../src/lib/ai/reply";
 import { HANDOFF_TEXT } from "../src/lib/ai/policy";
 import { RateLimiter } from "../src/lib/ai/rate-limit";
-import { closedLocalUrl, startFakeLlm } from "./fake-llm";
+import { closedLocalUrl, startFakeLlm, withJudge } from "./fake-llm";
+import { JUDGE_MARKER } from "../src/lib/ai/policy";
 
 /** 가상의 FAQ (실제 요금 아님) */
 const FAQ = "## 요금\n- 기본 청소: 15,000엔\n## 신청\n- 신청서: https://apply.example.invalid/apply\n";
@@ -13,7 +14,7 @@ afterEach(async () => {
 });
 
 async function withFake(content: string) {
-  const fake = await startFakeLlm(() => ({ content }));
+  const fake = await startFakeLlm(withJudge({ content }, { content: "아니요" }, JUDGE_MARKER));
   closers.push(fake.close);
   return { fake, deps: { llm: { baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, faq: () => FAQ } };
 }

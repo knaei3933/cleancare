@@ -8,9 +8,9 @@ import {
   secretMatches,
   type KakaoDeps,
 } from "../src/lib/ai/kakao";
-import { HANDOFF_TEXT } from "../src/lib/ai/policy";
+import { HANDOFF_TEXT, JUDGE_MARKER } from "../src/lib/ai/policy";
 import { RateLimiter } from "../src/lib/ai/rate-limit";
-import { startFakeLlm, type FakeReply } from "./fake-llm";
+import { isJudge, startFakeLlm, type FakeReply } from "./fake-llm";
 
 /** 가상의 값만 (실제 카카오·손님 값 아님) */
 const SECRET = "test-only-skill-secret-0123456789";
@@ -33,7 +33,7 @@ function body(utterance: string, extra: { callbackUrl?: string; userId?: string 
 }
 
 async function deps(reply: () => FakeReply, over: Partial<KakaoDeps> = {}) {
-  const fake = await startFakeLlm(reply);
+  const fake = await startFakeLlm((q) => (isJudge(q, JUDGE_MARKER) ? { content: "아니요" } : reply()));
   closers.push(fake.close);
   const posted: { url: string; payload: any }[] = [];
   const d: KakaoDeps = {
@@ -187,7 +187,7 @@ describe("handleKakaoSkill", () => {
     const r = await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?") }, d);
     expect(r.status).toBe(200);
     expect(JSON.stringify(r.json)).toContain("잠시 후");
-    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests.filter((q) => !isJudge(q, JUDGE_MARKER))).toHaveLength(2);
     // 다른 손님은 따로
     expect((await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?", { userId: "test-user-key-2" }) }, d)).json).toEqual(simple("기본 청소는 15,000엔입니다."));
   });
