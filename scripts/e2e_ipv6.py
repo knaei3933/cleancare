@@ -55,31 +55,39 @@ with sync_playwright() as p:
         oks.append(c.locator(".done").count() > 0)
     check("신청: 같은 /64 에서 IPv6 를 바꿔도 5건까지만 (6건째 거절)", oks == [True] * 5 + [False], str(oks))
 
-    msgs = []
-    for i in range(5):
-        a = page(f"2001:db8:ef:1::{i + 1:x}")
-        a.goto(f"{BASE}/admin/login")
-        a.fill("#username", USER)
-        a.fill("#password", "wrong-password-x")
-        a.click("button.primary")
-        a.wait_for_selector(".banner-error")
-    a = page("2001:db8:ef:1:9999::1")
-    a.goto(f"{BASE}/admin/login")
-    a.fill("#username", USER)
-    a.fill("#password", PASS)
-    a.click("button.primary")
-    a.wait_for_selector(".banner-error, a[href='/admin/calendar'], h1")
-    err = a.locator(".banner-error")
-    msg = err.text_content() if err.count() else ""
-    check("로그인: 같은 /64 에서 IPv6 를 바꿔도 5번 틀린 뒤엔 맞는 비밀번호도 잠김", "잠시" in (msg or ""), msg or "(잠기지 않음)")
+    # 로그인은 화면이 아니라 server action 의 응답(상태 코드·본문)과 세션 쿠키로 판단한다 (REVIEW-nas R2:
+    # 로그인 화면에는 원래 h1 이 있어, 화면을 기다리면 결과가 나오기 전에 판정하는 일이 있었다)
+    def try_login(ip, password):
+        ctx = browser.new_context(locale="ko-KR", extra_http_headers={"X-Forwarded-For": f"6.6.6.6, {ip}"})
+        pg = ctx.new_page()
+        pg.goto(f"{BASE}/admin/login")
+        pg.fill("#username", USER)
+        pg.fill("#password", password)
+        with pg.expect_response(lambda r: r.request.method == "POST" and "/admin/login" in r.url) as info:
+            pg.click("button.primary")
+        resp = info.value
+        try:
+            body = resp.text()
+        except Exception:
+            body = ""
+        cookie = "cc_admin=" in (resp.all_headers().get("set-cookie") or "")
+        ctx.close()
+        return resp.status, body, cookie
 
-    b = page("2001:db8:ef:2::1")
-    b.goto(f"{BASE}/admin/login")
-    b.fill("#username", USER)
-    b.fill("#password", PASS)
-    b.click("button.primary")
-    b.wait_for_load_state("networkidle")
-    check("로그인: 다른 /64 의 대표는 바로 들어간다", "/admin/login" not in b.url and b.locator(".banner-error").count() == 0, b.url)
+    wrong = [try_login(f"2001:db8:ef:1::{i + 1:x}", "wrong-password-x") for i in range(5)]
+    check(
+        "로그인: 5번 틀림은 모두 '맞지 않습니다' (쿠키 없음)",
+        all(st == 200 and "맞지 않습니다" in b and not ck for st, b, ck in wrong),
+        str([(st, ck) for st, b, ck in wrong]),
+    )
+    st, body, cookie = try_login("2001:db8:ef:1:9999::1", PASS)
+    check(
+        "로그인: 같은 /64 에서 IPv6 를 바꿔도 5번 틀린 뒤엔 맞는 비밀번호도 잠김",
+        st == 200 and "잠시 로그인할 수 없습니다" in body and not cookie,
+        f"status={st} cookie={cookie}",
+    )
+    st, body, cookie = try_login("2001:db8:ef:2::1", PASS)
+    check("로그인: 다른 /64 의 대표는 바로 들어간다 (세션 쿠키)", cookie and "잠시" not in body, f"status={st} cookie={cookie}")
     browser.close()
 
 print(f"\n{sum(results)}/{len(results)} passed")
