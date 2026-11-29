@@ -171,6 +171,16 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     expect(readFileSync(publicFile, "utf8")).not.toMatch(/!reset|!override/);
   });
 
+  it("REVIEW-public L6: 3331 은 어디에도 내지 않는다 (compose.public.yml 에 ports·expose 가 없고, 풀어 쓴 설정에도 3331 을 여는 줄이 없다)", () => {
+    const text = readFileSync(publicFile, "utf8");
+    expect(text).not.toMatch(/^\s*(ports|expose)\s*:/m);
+    const p = config({}, [composeFile, publicFile]);
+    for (const [k, s] of Object.entries(p.services)) {
+      expect((s.ports ?? []).map((x) => x.target), k).not.toContain(3331);
+      expect(((s as { expose?: string[] }).expose ?? []).map(String), k).not.toContain("3331");
+    }
+  });
+
   it("cloudflared: 토큰은 환경 변수 이름으로만 (파일에 값이 없다), 앱 쪽 네트워크에 있다", () => {
     const p = config({}, [composeFile, publicFile]);
     const cf = p.services.cloudflared;
@@ -385,12 +395,26 @@ describe("NAS 의 문서 (deploy/nas/README-ko.md)", () => {
     // 대시보드에 넣는 경로 규칙은 저장소의 ingress 와 같은 글자
     expect(sec).toContain(INGRESS_PATH);
   });
+
+  it("REVIEW-public L4: 4장에 손님마다 따로 세는지 진짜로 확인하는 단계 (휴대폰 두 대, 6번째에 막히고 다른 휴대폰은 됨)", () => {
+    const sec = readme.slice(readme.indexOf("## 4."), readme.indexOf("## 5."));
+    expect(sec).toMatch(/휴대폰 두 대/);
+    expect(sec).toMatch(/6번째/);
+    expect(sec).toMatch(/짧은 시간에 신청이 너무 많습니다/);
+    expect(sec).toContain("PUBLIC_PROXY_HOPS");
+  });
+
+  it("REVIEW-public L6: 4장에 NAS 의 Docker 판(28 이상)을 확인하는 한 줄", () => {
+    const sec = readme.slice(readme.indexOf("## 4."), readme.indexOf("## 5."));
+    expect(sec).toMatch(/docker version/);
+    expect(sec).toMatch(/28/);
+  });
 });
 
 // Tunnel 의 ingress (deploy/nas/cloudflared/ingress.yml): 손님의 길만 app 의 공개 입구로, 마지막은 404
 const ingressFile = path.join(nasDir, "cloudflared", "ingress.yml");
 const ingressText = readFileSync(ingressFile, "utf8");
-const INGRESS_PATH = (ingressText.match(/^\s*path:\s*"(.+)"\s*$/m) ?? [])[1] ?? "(없음)";
+const INGRESS_PATH = (ingressText.match(/^\s*path:\s*'([^']+)'\s*$/m) ?? [])[1] ?? "(없음)";
 
 describe("Tunnel 의 ingress (deploy/nas/cloudflared/ingress.yml)", () => {
   const rules = [...ingressText.matchAll(/^\s*-\s+(hostname|service):/gm)].length;
@@ -402,11 +426,26 @@ describe("Tunnel 의 ingress (deploy/nas/cloudflared/ingress.yml)", () => {
     expect(services.at(-1)).toBe("http_status:404");
     expect(services).not.toContain("http://cleancare-app:3330");
   });
+  it("경로 규칙의 글자 = app 의 STATIC_PATTERN 으로 만든 것 (한 곳에서만 고친다)", async () => {
+    const { STATIC_PATTERN } = await import("../src/lib/public-entry.mjs");
+    expect(INGRESS_PATH).toBe(`^/((apply|my|api/kakao/skill)|${STATIC_PATTERN})?$`);
+  });
   it("경로 규칙: 손님의 길은 맞고, 관리 화면·그 밖은 맞지 않는다 (app 의 isPublicPath 와 같은 답)", async () => {
     const { isPublicPath } = await import("../src/lib/public-entry.mjs");
     const re = new RegExp(INGRESS_PATH);
-    const open = ["/", "/apply", "/my", "/api/kakao/skill", "/_next/static/chunks/app.js", "/_next/static/css/a.css"];
-    const closed = ["/admin", "/admin/", "/admin/login", "/admin/calendar", "/admin/x/y", "/applyx", "/my/x", "/api/kakao", "/api/other", "/_next/image", "/favicon.ico", "/x/apply"];
+    const open = [
+      "/", "/apply", "/my", "/api/kakao/skill", "/_next/static/chunks/app.js", "/_next/static/css/a.css",
+      "/_next/static/chunks/app/apply/page-f6ca.js", "/_next/static/chunks/app/my/page-b0f8.js", "/_next/static/chunks/app/_not-found/page-1.js",
+      "/_next/static/chunks/app/layout-6e96.js", "/_next/static/chunks/app/page-7565.js", "/_next/static/media/f-1.woff2",
+      "/_next/static/n1QQ6_EIyoC8_ggM79x4u/_buildManifest.js",
+    ];
+    const closed = [
+      "/admin", "/admin/", "/admin/login", "/admin/calendar", "/admin/x/y", "/applyx", "/my/x", "/api/kakao", "/api/other", "/_next/image", "/favicon.ico", "/x/apply",
+      // REVIEW-public L5: 관리 화면의 chunk (관리 액션 ID 가 들어 있다)
+      "/_next/static/chunks/app/admin/login/page-630f.js", "/_next/static/chunks/app/admin/[id]/page-c743.js", "/_next/static/chunks/app/admin/page-1.js",
+      "/_next/static/chunks/app/api/kakao/skill/route-1.js", "/_next/static/chunks/pages/_app-1.js", "/_next/static/chunks/app/admin",
+      "/admin/_next/static/x.js", "/_next/static/x/admin.js",
+    ];
     for (const p of open) expect([p, re.test(p), isPublicPath(p)]).toEqual([p, true, true]);
     for (const p of closed) expect([p, re.test(p), isPublicPath(p)]).toEqual([p, false, false]);
   });

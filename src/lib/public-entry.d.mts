@@ -7,3 +7,4 @@ export function publicGate(
 export function customerActionIds(manifest: { node?: Record<string, { workers?: Record<string, unknown> }> }): Set<string>;
 export function publicPathAllowed(req: { method?: string; url?: string; nextAction?: string | string[] }): boolean;
 export function customerLinkOrigin(env: Record<string, string | undefined>): string | null;
+export const STATIC_PATTERN: string;

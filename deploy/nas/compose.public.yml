@@ -4,6 +4,8 @@
 # - 사내 포트 10.10.10.3:3330 은 그대로 (관리 화면은 지금처럼 사내에서). 사내 입구는 TRUSTED_PROXY_HOPS=0 ·
 #   ADMIN_COOKIE_SECURE=false 그대로 (본체 docker-compose.yml). 사내에서 X-Forwarded-For 를 꾸며도 소켓 주소로 센다.
 # - app 에 공개 입구(PUBLIC_PORT=3331)를 하나 더 연다. 호스트에는 열지 않고 Docker 의 edge 네트워크 안에서 cloudflared 만 닿는다.
+#   3331 은 ports·expose 어디에도 적지 않는다 (tests/nas-compose.test.ts 가 본다). Docker 28 보다 옛 판은 같은 LAN 의 PC 가
+#   컨테이너 주소로 바로 닿을 수 있으므로, 공개하기 전에 NAS 의 Docker 가 28 이상인지 본다 (README-ko.md 4장 6단).
 #   공개 입구는 PUBLIC_HOSTNAME 으로 온 손님의 길만 받고 나머지는 404 (src/lib/entry-server.mjs · middleware.ts).
 #   손님 → Cloudflare → cloudflared → app:3331. 믿는 프록시는 cloudflared 1단 → PUBLIC_PROXY_HOPS=1.
 # - Tunnel 의 ingress 규칙도 손님의 길만, 마지막은 404 (cloudflared/ingress.yml 을 대시보드에 넣는다). 두 겹.

@@ -141,3 +141,59 @@ describe("관리 화면에서 다시 만든 손님 링크의 앞부분 (customer
     expect(customerLinkOrigin({ PUBLIC_HOSTNAME: "" })).toBeNull();
   });
 });
+
+describe("검수 REVIEW-public 의 Low (L1·L2·L5)", () => {
+  it("L1: 액션 목록이 비어 있으면(manifest 를 못 읽음) 어느 액션도 통과하지 않는다", () => {
+    const empty = (url: string, action: string) =>
+      publicGate({ method: "POST", url, host: HOST, nextAction: action }, { hostname: HOST, actionIds: new Set() });
+    for (const a of ["a-apply", "a-my", "a-admin-login", ""]) {
+      expect(empty("/apply", a), a).toBe(false);
+      expect(empty("/my", a), a).toBe(false);
+    }
+  });
+  it("L2: 정적 파일의 규칙은 경로의 처음부터 (다른 길 안의 /_next/static/ 은 닫힘)", () => {
+    for (const p of ["/admin/_next/static/x.js", "/admin/x/_next/static/y.js", "/x/_next/static/chunks/a.js", "/apply/_next/static/a.js"]) {
+      expect(isPublicPath(p), p).toBe(false);
+    }
+  });
+  it("L2: Host 는 이름 전체가 같아야 한다 (앞·뒤에 붙은 이름은 다른 이름)", () => {
+    for (const h of ["evil-apply.example.jp", "xapply.example.jp", "apply.example.jp.evil.com", "a.apply.example.jp", "apply.example.jpx", "apply-example.jp"]) {
+      expect(gate("GET", "/apply", { host: h }), h).toBe(false);
+    }
+  });
+  it("L5: 관리 화면의 JS(관리 액션 ID 가 든 chunk)는 밖에서 읽을 수 없다", () => {
+    for (const p of [
+      "/_next/static/chunks/app/admin/page-0123abcd.js",
+      "/_next/static/chunks/app/admin/login/page-630fad294ab18983.js",
+      "/_next/static/chunks/app/admin/[id]/page-c743c241c6e6ae1a.js",
+      "/_next/static/chunks/app/admin/%5Bid%5D/page-c743.js",
+      "/_next/static/chunks/app/admin/reply-draft/page-7493.js",
+      "/_next/static/chunks/app/admin/calendar/page-1.js",
+      "/_next/static/chunks/app/api/kakao/skill/route-1.js",
+      "/_next/static/chunks/app/x/page-1.js",
+      "/_next/static/chunks/pages/_app-1.js",
+      "/_next/static/chunks/app/layout-1.js/x",
+    ]) {
+      expect(isPublicPath(p), p).toBe(false);
+    }
+  });
+  it("L5: 손님 화면이 쓰는 정적 파일은 연다", () => {
+    for (const p of [
+      "/_next/static/chunks/app/apply/page-f6caca6699cad885.js",
+      "/_next/static/chunks/app/my/page-b0f851a462d623fb.js",
+      "/_next/static/chunks/app/_not-found/page-1a2b.js",
+      "/_next/static/chunks/app/layout-6e96549d1b3437b3.js",
+      "/_next/static/chunks/app/page-7565bad7f1545d15.js",
+      "/_next/static/chunks/9-249b6fac39727fab.js",
+      "/_next/static/chunks/6adbd0bf-c05dce25b21ef4fe.js",
+      "/_next/static/chunks/webpack-d482b399378f303e.js",
+      "/_next/static/chunks/main-app-1.js",
+      "/_next/static/css/0a1b2c.css",
+      "/_next/static/media/font-1.woff2",
+      "/_next/static/n1QQ6_EIyoC8_ggM79x4u/_buildManifest.js",
+      "/_next/static/n1QQ6_EIyoC8_ggM79x4u/_ssgManifest.js",
+    ]) {
+      expect(isPublicPath(p), p).toBe(true);
+    }
+  });
+});

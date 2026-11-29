@@ -60,16 +60,17 @@
 4. 같은 터널에 Public hostname(공개 경로)을 **하나만** 추가합니다:
    - Subdomain `apply`, Domain `example.jp` (2단의 이름)
    - Path: 아래 한 줄을 그대로 붙여 넣습니다 (손님의 길만 통과)
-     `^/((apply|my|api/kakao/skill)|_next/static/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*(/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*)*)?$`
+     `^/((apply|my|api/kakao/skill)|_next/static/(chunks/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*|chunks/app/(apply|my|_not-found)(/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*)+|chunks/app/(layout|page)-[A-Za-z0-9_~-][A-Za-z0-9_~.-]*|(css|media)(/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*)+|[A-Za-z0-9_~-][A-Za-z0-9_~.-]*/_(build|ssg)Manifest\.js))?$`
    - Service: `HTTP` · `cleancare-app:3331` (3330 이 아닙니다)
    - 다른 경로는 터널이 404 로 돌려줍니다. 원본은 `deploy/nas/cloudflared/ingress.yml` 입니다.
 5. NAS 의 `deploy/nas/.env` 에 두 줄을 적습니다 (토큰은 `.env` 에만. 메신저·메일로 보내지 않습니다):
    - `CLOUDFLARE_TUNNEL_TOKEN=<3단의 값>`
    - `PUBLIC_HOSTNAME=apply.example.jp` (`https://` 없이 이름만)
    - `APP_BASE_URL` 은 그대로 둡니다 (관리 화면 링크는 사내 주소이기 때문).
-6. NAS 에서: `cd <저장소>/deploy/nas && docker compose -f docker-compose.yml -f compose.public.yml up -d`
+6. 먼저 NAS 의 SSH 에서 `docker version --format '{{.Server.Version}}'` 이 28 이상인지 봅니다. 28 보다 낮으면 여기서 멈추고 작업자에게 알립니다 (옛 Docker 는 사무실 PC 가 공개 입구 3331 에 바로 닿을 수 있습니다). 그다음 NAS 에서: `cd <저장소>/deploy/nas && docker compose -f docker-compose.yml -f compose.public.yml up -d`
    - 이 뒤로는 `docker compose` 를 쓸 때마다 두 파일(`-f docker-compose.yml -f compose.public.yml`)을 같이 적습니다 (11장의 `docker compose up -d` 도).
 7. 확인: 대시보드에서 터널이 "Healthy" 인지, 휴대폰(LTE)에서 `https://apply.example.jp/apply` 가 열리고 `https://apply.example.jp/admin` 은 404 인지 봅니다. 사무실 PC 에서 `http://10.10.10.3:3330/admin` 에 지금처럼 로그인되는지 봅니다. 어느 하나라도 다르면 공개를 멈추고(6단의 명령 대신 `docker compose -f docker-compose.yml -f compose.public.yml stop cloudflared`) 작업자에게 알립니다.
+   - 손님마다 따로 세는지 (`PUBLIC_PROXY_HOPS` 확인, 처음 한 번): 휴대폰 두 대(둘 다 Wi-Fi 를 끄고 LTE)를 씁니다. 휴대폰 A 로 `https://apply.example.jp/apply` 에서 시험 신청을 6번 보내면 6번째에 "짧은 시간에 신청이 너무 많습니다" 가 나와야 하고, 바로 휴대폰 B 로 보낸 1번은 되어야 합니다. A 가 6번째에도 되거나, B 도 막히면 공개를 멈추고(위의 `stop cloudflared`) 작업자에게 알립니다. 시험 신청은 관리 화면에서 거절해 둡니다 (A 는 10분 뒤에 다시 보낼 수 있습니다).
 8. 카카오 오픈빌더의 스킬 URL 은 `https://apply.example.jp/api/kakao/skill` 입니다 (11장 3단에 넣습니다).
 9. 토큰이 새면: 대시보드에서 터널의 토큰을 새로 만들고 `.env` 를 바꾼 뒤 6단의 명령을 다시 합니다.
 

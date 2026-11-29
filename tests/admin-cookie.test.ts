@@ -47,6 +47,10 @@ describe("管理画面ログイン cookie の secure (ADMIN_COOKIE_SECURE)", () 
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0][0])).toMatch(/ADMIN_COOKIE_SECURE=false/);
       expect(String(warn.mock.calls[0][0])).not.toContain("\n");
+      // REVIEW-public L3: 공개한 뒤에도 false 그대로 (관리 화면은 밖에서 404, 사내 http 에서만). "true 로 되돌리라" 고 하지 않는다
+      expect(String(warn.mock.calls[0][0])).not.toMatch(/true 로 되돌리/);
+      expect(String(warn.mock.calls[0][0])).toMatch(/사내/);
+      expect(String(warn.mock.calls[0][0])).toMatch(/공개한 뒤에도 false/);
       warn.mockClear();
       validateCookieEnv({ NODE_ENV: "production", ADMIN_COOKIE_SECURE: "true" });
       validateCookieEnv({ NODE_ENV: "production" });

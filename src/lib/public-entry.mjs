@@ -10,8 +10,16 @@ const METHODS = new Set(["GET", "HEAD", "POST"]);
 const PAGES = new Set(["/", "/apply", "/my"]);
 const ACTION_PAGES = new Set(["/apply", "/my"]);
 const API = new Set(["/api/kakao/skill"]);
-// 빌드가 만드는 파일 이름은 영문·숫자·-_.~ 와 / 뿐. 점 둘(..)·% 는 받지 않는다
-const STATIC_RE = /^\/_next\/static\/[A-Za-z0-9_\-~/]+(\.[A-Za-z0-9_\-~]+)*$/;
+// 정적 파일 (/_next/static/ 뒤). 이름 한 마디(SEG)는 영문·숫자·_~- 로 시작 (점으로 시작하는 .. 없음, % 없음).
+// 관리 화면의 chunk(chunks/app/admin/…: 관리 액션 ID 가 들어 있다, REVIEW-public L5)는 열지 않는다. app 의 chunk 는 손님 화면 것만:
+//   chunks/<파일>              Next·React 의 공용 chunk
+//   chunks/app/(apply|my|_not-found)/…, chunks/app/(layout|page)-<파일>
+//   css/…, media/…, <buildId>/_buildManifest.js · _ssgManifest.js
+// cloudflared/ingress.yml 의 path 도 이 글자를 그대로 쓴다 (Go 의 RE2 와 JS 에서 같은 뜻인 것만 썼다. 테스트가 같은 답인지 본다)
+const SEG = "[A-Za-z0-9_~-][A-Za-z0-9_~.-]*";
+export const STATIC_PATTERN =
+  `_next/static/(chunks/${SEG}|chunks/app/(apply|my|_not-found)(/${SEG})+|chunks/app/(layout|page)-${SEG}|(css|media)(/${SEG})+|${SEG}/_(build|ssg)Manifest\\.js)`;
+const STATIC_RE = new RegExp(`^/${STATIC_PATTERN}$`);
 const CUSTOMER_WORKERS = new Set(["app/apply/page", "app/my/page"]);
 const HOST_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
