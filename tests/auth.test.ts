@@ -81,6 +81,7 @@ describe("총당 시도 막기는 보낸 곳별 (M2)", () => {
     const r = await auth.login(USER, PASS, ATTACKER_IP);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.reason).toBe("LOCKED");
+    if (!r.ok && r.reason === "LOCKED") expect(r.scope).toBe("source");
   });
 
   it("잠금은 시간이 지나면 풀리고, 또 틀리면 더 길게 잠긴다 (점점 길어짐)", async () => {
@@ -170,5 +171,69 @@ describe("IPv6 로 주소를 바꿔 가며 잠금을 피할 수 없다 (REVIEW-n
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.reason).toBe("LOCKED");
     expect((await auth.login(USER, PASS, via("2001:db8:77:1::1"))).ok).toBe(true);
+  });
+});
+
+describe("아이디 전체의 느슨한 상한 (REVIEW-nas R1): 15분에 20번 틀리면 그 아이디를 잠시 잠근다", () => {
+  const ip6 = (i: number) => clientKey(`2001:db8:${(0x100 + i).toString(16)}::1`, "172.30.0.5", 1); // /64 를 매번 바꾸는 공격자 (/48 보유)
+
+  it("곳을 바꿔 가며 20번 틀리면, 처음 보는 곳의 대표도 맞는 비밀번호로 못 들어간다 (잠금, 15분 이하)", async () => {
+    const { auth } = await makeAuth();
+    for (let i = 0; i < 20; i++) expect((await auth.login(USER, "nope", ip6(i))).ok).toBe(false);
+    const r = await auth.login(USER, PASS, OWNER_IP);
+    expect(r.ok).toBe(false);
+    if (!r.ok && r.reason === "LOCKED") {
+      expect(r.scope).toBe("account");
+      expect(r.retryAfterMs).toBeGreaterThan(0);
+      expect(r.retryAfterMs).toBeLessThanOrEqual(15 * 60 * 1000);
+    } else throw new Error("expected LOCKED");
+  });
+
+  it("19번까지는 잠그지 않는다", async () => {
+    const { auth } = await makeAuth();
+    for (let i = 0; i < 19; i++) await auth.login(USER, "nope", ip6(i));
+    expect((await auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
+  });
+
+  it("15분보다 오래된 실패는 세지 않는다 (10번 → 16분 뒤 10번 → 들어간다)", async () => {
+    const { auth, advance } = await makeAuth();
+    for (let i = 0; i < 10; i++) await auth.login(USER, "nope", ip6(i));
+    advance(16 * 60 * 1000);
+    for (let i = 10; i < 20; i++) await auth.login(USER, "nope", ip6(i));
+    expect((await auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
+  });
+
+  it("잠금은 15분 안에 풀린다 (잠긴 동안의 시도는 세지 않으므로 늘어나지 않음)", async () => {
+    const { auth, advance } = await makeAuth();
+    for (let i = 0; i < 20; i++) await auth.login(USER, "nope", ip6(i));
+    for (let i = 0; i < 30; i++) expect((await auth.login(USER, "nope", ip6(100 + i))).ok).toBe(false);
+    const r = await auth.login(USER, PASS, OWNER_IP);
+    if (r.ok || r.reason !== "LOCKED") throw new Error("expected LOCKED");
+    advance(r.retryAfterMs + 1000);
+    expect((await auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
+  });
+
+  it("다른 아이디로 틀린 것은 대표의 아이디를 잠그지 않는다", async () => {
+    const { auth } = await makeAuth();
+    for (let i = 0; i < 25; i++) await auth.login("someone", "nope", ip6(i));
+    expect((await auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
+  });
+
+  it("성공하면 그 아이디의 실패 기록을 지운다", async () => {
+    const { auth } = await makeAuth();
+    for (let i = 0; i < 19; i++) await auth.login(USER, "nope", ip6(i));
+    expect((await auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
+    for (let i = 0; i < 19; i++) await auth.login(USER, "nope", ip6(200 + i));
+    expect((await auth.login(USER, PASS, OWNER_IP)).ok).toBe(true);
+  });
+
+  it("기록은 DB 에 있고 아이디는 해시로만 남는다", async () => {
+    const { auth, db } = await makeAuth();
+    for (let i = 0; i < 20; i++) await auth.login(USER, "nope", ip6(i));
+    const rows = await db.query<{ key: string }>("select key from login_account_failures");
+    expect(rows.length).toBe(20);
+    for (const r of rows) expect(r.key).not.toContain(USER);
+    const again = new AdminAuth(db, { username: USER, passwordHash: HASH }, { now: () => T0 });
+    expect((await again.login(USER, PASS, OWNER_IP)).ok).toBe(false);
   });
 });

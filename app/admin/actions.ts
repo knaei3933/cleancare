@@ -9,7 +9,12 @@ export async function login(_prev: { error?: string }, fd: FormData): Promise<{ 
   const { auth } = await ctx();
   const s = await auth.login(String(fd.get("username") ?? ""), String(fd.get("password") ?? ""), await clientSource());
   if (!s.ok) {
-    if (s.reason === "LOCKED") return { error: `여러 번 틀려서 이 기기에서는 잠시 로그인할 수 없습니다. 약 ${Math.ceil(s.retryAfterMs / 60000)}분 뒤에 다시 해 주세요.` };
+    if (s.reason === "LOCKED") {
+      const min = Math.ceil(s.retryAfterMs / 60000);
+      return s.scope === "account"
+        ? { error: `이 아이디로 여러 곳에서 너무 많이 틀려서 잠시 로그인할 수 없습니다 (모든 기기). 약 ${min}분 뒤에 다시 해 주세요.` }
+        : { error: `여러 번 틀려서 이 기기에서는 잠시 로그인할 수 없습니다. 약 ${min}분 뒤에 다시 해 주세요.` };
+    }
     if (s.reason === "DISABLED") return { error: "관리자 계정이 설정되지 않았습니다. README 의 ADMIN_USERNAME·ADMIN_PASSWORD_HASH 설정을 확인해 주세요." };
     return { error: "아이디 또는 비밀번호가 맞지 않습니다. 같은 기기에서 여러 번 틀리면 잠시 잠깁니다." };
   }

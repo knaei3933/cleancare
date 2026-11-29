@@ -144,6 +144,14 @@ create table if not exists submit_events (
 );
 create index if not exists submit_events_src_idx on submit_events (source_hash, at);
 
+-- REVIEW-nas R1: 아이디 전체의 실패 기록 (곳을 바꿔 가며 하는 시도를 아이디로 묶어 센다). 아이디는 해시로만.
+create table if not exists login_account_failures (
+  id bigserial primary key,
+  key text not null,
+  at timestamptz not null
+);
+create index if not exists login_account_failures_key_idx on login_account_failures (key, at);
+
 -- v3: 동의를 둘로 나눔 (① 개인정보 수집·이용 ② Google 캘린더 기록). 동의한 문구의 판과 시각.
 --     예전 신청(체크 하나였던 때)은 비어 있다.
 alter table applications add column if not exists consent_privacy_version text;

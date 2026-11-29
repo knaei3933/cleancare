@@ -83,3 +83,7 @@
 
 1. 프로젝트 멈춤: Container Manager → 프로젝트 → 중지.
 2. 데이터까지 지우려면 볼륨 `cleancare-pgdata`만 이름으로 지웁니다. (다른 볼륨은 건드리지 않습니다)
+
+## 9. 로그인이 잠겼을 때
+
+1. "모든 기기"라고 나오면 15분 기다리거나, SSH에서 `docker exec cleancare-postgres psql -U intake -d intake -c "delete from login_account_failures"` 로 바로 풉니다.
