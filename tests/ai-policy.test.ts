@@ -26,8 +26,8 @@ describe("knowledge (FAQ 파일)", () => {
     expect(faqForPrompt(FAQ)).toContain("15,000엔");
   });
 
-  it("FAQ 에 적힌 금액을 숫자로 뽑는다 (쉼표·만·¥ 표기)", () => {
-    expect([...allowedAmounts(FAQ)].sort((a, b) => a - b)).toEqual([8000, 15000, 30000]);
+  it("FAQ 에 적힌 금액을 「값+단위」로 뽑는다 (쉼표·만·¥ 표기, 재검수 R1)", () => {
+    expect([...allowedAmounts(FAQ)].sort()).toEqual(["15000엔", "30000엔", "8000엔"]);
     // 빈칸뿐인 FAQ 에는 금액이 없다
     expect(allowedAmounts("기본 요금: (여기에 적어 주세요)").size).toBe(0);
   });
