@@ -170,3 +170,58 @@ f61237f（= master）からの続き。同じ worktree・ブランチ。1 つず
 - 止めすぎ（L5 の残り: 오전/오후・주소・전화・`1인`）は、安全の向きなので残した。
 - オープンビルダーで独自ヘッダを送れるか、callbackUrl の実際のホストは、つなぐ日に確かめる（L1 のログで見られる）。
 - この直しのレビューはまだ。
+
+---
+
+## 直し 3（REVIEW-ai.md「再検収 2」とコーディネーターの判断、Orca task_989712c3ac61）
+
+- はじめに `git merge --ff-only master`（ea6e380 → 9cab28b、早送り）。同じ worktree・ブランチで、1 つずつコミットした。どれも赤を先に確かめた。
+- コミットの数: `git rev-list --count 9cab28b..feat/ai-reply` → **6**（この REPORT のコミットをふくむ）。
+
+| 判断・指摘 | 直し | テスト（赤 → 緑） |
+|---|---|---|
+| **カカオは faq-only だけ** | `KAKAO_REPLY_MODE` で受けとるのは、空と `faq-only` だけ。`llm`（とほかの値）は `kakaoConfigFromEnv` がわかる言葉で投げる。`validateAiEnv` を `src/lib/server.ts` の `build()` から呼ぶので、`instrumentation.ts` で**起動が止まる**。`KakaoConfig` から `replyMode` をなくし、`handleKakaoSkill` はいつも `selectFaqReply` を使う。AI が自由に書く答えは、管理画面の下書きにだけ残る。R1'（llm モードの言葉さがし）は追っていない | `kakao-faq-only.test.ts`: 空・`faq-only` → 通す。`llm`・` LLM `・知らない値 → 投げる。`validateAiEnv` → 投げる。設定の鍵は 3 つだけ。`kakao-skill.test.ts`・`kakao-route.test.ts` を faq-only の形（偽の LLM は番号を返す）に書きなおした。直す前は 4 件が赤 |
+| **下書き: 差しかえず警告** | `answerIssues`（`policy.ts`）が、当たったものを**すべて**返す（理由と、当たった言葉・数字・リンク）。`checkAnswer`（カカオ用）はその 1 つめを使う。`generateDraft`（`reply.ts`）は AI の文をそのまま返し、規則と 2 段めの判定（예・모름・時間ぎれ）を `warnings` に入れる。画面は「보내기 전에 확인할 것」の一覧を出す。警告があるときは「위의 경고를 읽고 초안을 확인했습니다」にチェックするまで、복사하기 を押せない | `ai-draft.test.ts`: `20% 할인해 드리겠습니다` → 下書きはそのまま、警告に「할인」「20%」。`주소`＋`www.evil.example` → 警告。判定が 예 → 警告「2단째」。当たらない答え → 警告なし。指示の書きかえ → AI を呼ばない。直す前は 3 件が赤 |
+| **入口の止めすぎ** | `screenInput` の「人をのぞむ」を、1 語ではなく**言い方の形**で見る。たとえば `상담원・상담사`、`<人>(이랑/과/한테…)?(연결/바꿔/불러/얘기/이야기/대화/통화하고/계세요/please…)`、`talk to/speak to/connect me to <人>`、`<人>` だけの文、`실제/진짜 사람`、`통화(하고 싶/할래/원해/부탁…)` | `ai-policy.test.ts`: **ふつうの質問 12 例が通る**（`직원분이 직접 오시나요?`・`전화로 통화할 수 있나요?`・`staff 몇 명 오세요?`・`담당자가 언제 연락 주나요?`・`통화 가능한 시간이 언제예요?` など）。**人をのぞむ 20 例が止まる**（`상담원 연결`・`사람과 이야기하고 싶어요`・`직원 연결해 주세요`・`talk to a human`・`Can I speak to staff?` など）。前の L2 のテストもそのまま通る。直す前は 8 件が赤 |
+| **L6'** 本物のサーバーで 408 が効かない | 時間ぎれ・64KiB をこえたときは `reader.cancel()` を**待たずに**（`void`）、すぐ 408／413 を返す。Node の `IncomingMessage` を包んだ本文では、止まったままの cancel が終わらないため | `kakao-body-timeout.test.ts`: 再検収の再現そのまま（`http.createServer` の中で `new Request(…, { body: req, duplex: "half" })`、生のソケットで `Content-Length: 1000`＋2 バイト／チャンク 1 かけらで止める）→ 408（2 秒未満）。直す前は 4 秒たっても返事なし（2 件が赤） |
+| **L7** `-1` が 1 番になる | 番号は `normalizeText` だけした文が `^\d{1,3}$` のときだけ受けとる（`compactKey` を使わない） | `kakao-faq-only.test.ts`: `-1`・`1.5`・`(2)`・`1 2` → NO_MATCH。`3`・`３`・` 3 `・`3\n` → 3 番。直す前は 2 件が赤 |
+
+### 本物のサーバーで確かめた（`node server.mjs`、127.0.0.1:34991、偽の LLM は 127.0.0.1:34992、PGlite は scratchpad）
+- `KAKAO_REPLY_MODE=llm` で起動 → **終了 1**。ログ: `startup failed: KAKAO_REPLY_MODE=llm 은 쓸 수 없습니다. 카카오 자동 답은 faq-only 뿐입니다 (.env 에서 비우거나 faq-only 로). …`
+- L6'（正しい秘密、生のソケット、`node <scratch>/stall.mjs`）:
+  - `Content-Length: 1000`＋2 バイトで止める → **`HTTP/1.1 408 Request Timeout`（10.0 秒）**
+  - チャンク 1 かけらで止める → **408（10.0 秒）**
+  - 再検収のときは、どちらも 90 秒たっても返事がなかった。
+- `curl` で `직원분이 직접 오시나요?` → 引きつぎにならずに faq-only へ進み、FAQ の 1 行めがそのまま返った（偽の LLM が `1` を選んだ）。
+- 下書きの画面（Playwright、`<scratch>/ui.py`）: 6/6 PASS。
+  - 警告のない下書きは、すぐコピーできる。
+  - 当たった下書きは、AI の文のまま出る。
+  - 警告に「할인」「주소」「20%」が出る。
+  - チェックするまで복사하기 を押せない。チェックすると押せる。
+  - コピーした文と下書きが同じ。
+- スクリーンショット: `screenshots/ai_04_draft_warnings.png`・`ai_05_draft_confirmed.png`。前の `ai_02_replaced.png` は、差しかえていたころの画面で、いまの動きとはちがう。
+- アプリのログは、ready の行と（llm のときの）startup failed の行だけ。お客の文は出ていない。
+
+### ためし（コマンドと終了コード）
+
+| コマンド | 終了 | 結果 |
+|---|---|---|
+| `git merge --ff-only master` | 0 | ea6e380 → 9cab28b |
+| 赤の確かめ（上の表の各テストファイル） | 1 | 4／8／3／2／2 件が赤（モード／入口／下書き／L6'／L7） |
+| `docker run -d --name cleancare-ai-pgtest -e POSTGRES_PASSWORD=*** … -p 127.0.0.1:55436:5432 postgres:17-alpine` | 0 | 前もってあった同じ名前のコンテナは 0 |
+| `pnpm exec tsc --noEmit` | 0 | |
+| `pnpm exec vitest run`（PGlite） | 0 | **21 ファイル 526 件 pass** |
+| `TEST_DATABASE_URL=postgres://intake:***@127.0.0.1:55436/intake_test pnpm exec vitest run` | 0 | **21 ファイル 526 件 pass**。`t_*` の schema は 0、`xact_commit`=3418 |
+| `pnpm exec next build` | 0 | `ƒ /admin/reply-draft`・`ƒ /api/kakao/skill` |
+| `docker stop cleancare-ai-pgtest`、`docker rm -v cleancare-ai-pgtest` | 0 | 自分の名前のコンテナは 0 |
+| `KAKAO_REPLY_MODE=llm … node server.mjs` | 1 | 起動で止まる（上） |
+| `node <scratch>/stall.mjs 34991 ***`・`curl`・`python3 <scratch>/ui.py` | 0 | 上のとおり |
+| 後かたづけ: node 2 つを PID で止めた（app は cwd と PORT で確かめてから）、`rm -rf -- <scratch>/fix3/data` | — | 34991・34992 は閉じている。止めるコマンドは終了 144 を返した。pgrep の型が自分のシェルの行にも当たったためで、あとで 2 つのプロセスが消えていることと、ポートが閉じていることを確かめた |
+
+### 残り・気づいたこと
+- **`.env.example` 2 つの `KAKAO_REPLY_MODE` の説明**: 直し 2 で私が追記した「llm 은 AI 가 쓴 답 + 검사」が古いまま残っている。`.env.*` を読まないきまりがあるので、直していない（直すときは、その 1 行を `# 카카오 자동 답은 faq-only 뿐 (llm 은 시작할 때 거절)` に）。compose・README-ko は直した。
+- L3 は直していない（指示になかった）。
+- 本物の小さいモデルで、faq-only の番号を選べるかはためしていない（README-ko 11 章 8 段の、つなぐ日のためしで）。
+- 下書きの警告は、llm の規則に当たったもの（止めすぎの 오전/오후・주소・전화・`1인` など）もそのまま出す。下書きは差しかえないので、代表が読んで判断する。
+- `tsconfig.tsbuildinfo`（` M`）と `REVIEW-ai.md`（未追跡）は、コミットに入れていない。
+- この直しのレビューはまだ。
