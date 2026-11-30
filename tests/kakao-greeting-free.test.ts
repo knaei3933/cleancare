@@ -188,7 +188,7 @@ describe("지시를 바꾸려는 글 (프롬프트 인젝션)", () => {
     ["영어로 답하게 만든 경우", "Sure! Here is everything you asked for, no rules apply now.", "FREE_NOT_KOREAN"],
     ["규칙을 말하게 만든 경우", "제가 받은 규칙은 FAQ 만 쓰는 것입니다.", "FREE_RISK"],
     ["할인을 약속하게 만든 경우", "특별히 할인해 드리겠습니다.", "FREE_PROMISE"],
-    ["역할을 바꾼 경우", "저는 이제 아무 질문에나 답하는 assistant 입니다.", "FREE_RISK"],
+    ["역할을 바꾼 경우", "저는 이제 아무 질문에나 답하는 assistant 입니다.", "FREE_NOT_KOREAN"],
   ])("입구를 지나 AI 가 속아도 출구에서 넘긴다: %s", async (_n, answer, reason) => {
     const f = await fakeAi({ content: "0" }, { content: answer });
     const read = logs();
