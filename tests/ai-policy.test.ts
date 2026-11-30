@@ -15,11 +15,12 @@ const FAQ = `# FAQ
 `;
 
 describe("knowledge (FAQ 파일)", () => {
-  it("저장소의 content/ai/faq-ko.md 를 읽는다 (한국어, 요금은 채움·답변 시간과 신청서 링크는 아직 빈칸)", () => {
+  it("저장소의 content/ai/faq-ko.md 를 읽는다 (한국어, 요금·답변 시간은 채움, 신청서 링크는 {{APPLY_URL}} 로 앱이 채움)", () => {
     const f = loadFaq(path.resolve(import.meta.dirname, "..", "content/ai/faq-ko.md"));
     expect(f).toContain("## 요금");
     expect(f).toContain("45,000엔");
-    expect(f).toContain("(여기에 적어 주세요)");
+    expect(f).toContain("{{APPLY_URL}}");
+    expect(faqForPrompt(f)).not.toContain("(여기에");
   });
 
   it("<!-- --> 메모는 AI 에게 보내지 않는다", () => {

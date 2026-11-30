@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { faqEntries, selectFaqReply, SELECT_MARKER } from "../src/lib/ai/faq-select";
-import { allowedAmounts, amountMentions, faqForPrompt, WORD_NUMBER, findDomains, findLinks, numberTokens } from "../src/lib/ai/knowledge";
+import { allowedAmounts, amountMentions, faqForPrompt, KAKAO_CHAT_URL, WORD_NUMBER, findDomains, findLinks, numberTokens } from "../src/lib/ai/knowledge";
 import { draftForAdmin } from "../src/lib/ai/draft";
 import { answerIssues, checkAnswer, HANDOFF_TEXT, JUDGE_MARKER } from "../src/lib/ai/policy";
 import { RateLimiter } from "../src/lib/ai/rate-limit";
@@ -21,21 +21,26 @@ describe("faq-ko.md 의 항목 (faq-only 로 그대로 나가는 줄)", () => {
     expect(ENTRIES.length).toBeGreaterThanOrEqual(40);
   });
 
-  it("신청서 링크·개인 정보 안내 줄 밖의 모든 답이 세금·시기·지역·층수·옵션·상담 확정의 한 문장으로 끝난다", () => {
+  it("신청서 링크·개인 정보·상담 가능 시간·문의하기 줄 밖의 모든 답이 세금·시기·지역·층수·옵션·상담 확정의 한 문장으로 끝난다", () => {
     const without = ENTRIES.filter((e) => !e.endsWith(NOTE));
-    expect(without).toEqual(["주소·연락처 같은 개인 정보는 채팅이 아니라 신청서에 적어 주세요.", "시간 밖에 온 메시지는 다음 답변 시간에 담당자가 확인합니다."]);
+    expect(without).toEqual([
+      "입주 신청은 신청서로 받습니다: {{APPLY_URL}}",
+      "주소·연락처 같은 개인 정보는 채팅이 아니라 신청서에 적어 주세요.",
+      "상담 가능 시간: 평일 10:00~19:00 (일본 시간)입니다. 그 밖의 시간에 보낸 문의는 다음 평일에 답변드립니다.",
+      `문의하기: 카카오톡 채팅 ${KAKAO_CHAT_URL} 으로 보내 주세요.`,
+    ]);
   });
 
   it.each(ENTRIES.map((e) => [e.slice(0, 30), e]))("출구 검사를 그대로 지난다: %s…", (_k, e) => {
     expect(checkAnswer(e, FAQ)).toEqual({ ok: true, text: e });
   });
 
-  it("링크·도메인·전화번호 모양·카페 주소가 없다 (AI 에게 가는 부분)", () => {
+  it("링크·도메인은 문의하기의 카카오톡 채팅(고정) 하나뿐, 전화번호 모양·카페 주소가 없다 (AI 에게 가는 부분. 신청서 주소는 {{APPLY_URL}} 로 앱이 채운다)", () => {
     const body = faqForPrompt(FAQ);
-    expect(findLinks(body)).toEqual([]);
-    expect(findDomains(body)).toEqual([]);
+    expect(findLinks(body)).toEqual([KAKAO_CHAT_URL]);
+    expect(findDomains(body)).toEqual(["pf.kakao.com"]);
     expect(body).not.toMatch(/\d{2,4}-\d{2,4}-\d{3,4}/);
-    expect(body).not.toMatch(/cafe|naver|daum|tistory|kakao/i);
+    expect(body.split(KAKAO_CHAT_URL).join(" ")).not.toMatch(/cafe|naver|daum|tistory|kakao\.com|open\.kakao/i);
   });
 
   it("할인·무료·후기 이벤트는 넣지 않았다 (대표님이 직접 답하는 것)", () => {

@@ -1,4 +1,4 @@
-import { faqPathFromEnv, loadFaq } from "./knowledge";
+import { applyUrlFromEnv, faqPathFromEnv, fillFaq, loadFaq } from "./knowledge";
 import { kakaoConfigFromEnv, type KakaoConfig } from "./kakao";
 import { llmConfigFromEnv, type LlmConfig } from "./llm";
 import { RateLimiter } from "./rate-limit";
@@ -36,6 +36,7 @@ export function aiRuntime(env: Record<string, string | undefined> = process.env,
     console.error(`ai: ${(e as Error).message}`);
   }
   const faqFile = faqPathFromEnv(env, cwd);
+  const applyUrl = applyUrlFromEnv(env);
   g.__aiLimiters ??= { draft: new RateLimiter(DRAFT_PER_MINUTE, 60_000), kakao: new RateLimiter(KAKAO_PER_MINUTE, 60_000) };
-  return { reply: { llm, faq: () => loadFaq(faqFile) }, kakao: kakaoConfigFromEnv(env), limiters: g.__aiLimiters };
+  return { reply: { llm, faq: () => fillFaq(loadFaq(faqFile), applyUrl) }, kakao: kakaoConfigFromEnv(env), limiters: g.__aiLimiters };
 }

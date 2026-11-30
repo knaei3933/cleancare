@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { normalizeText } from "./normalize";
+import { parsePublicHostname } from "../public-entry.mjs";
 
 /** 대표님이 고치는 FAQ 파일. AI_FAQ_FILE 로 바꿀 수 있다 (기본: <앱 폴더>/content/ai/faq-ko.md) */
 export function faqPathFromEnv(env: Record<string, string | undefined>, cwd: string): string {
@@ -16,6 +17,57 @@ export function loadFaq(file: string): string {
 /** AI 에게 보낼 부분: 대표님 메모(<!-- -->)는 뺀다 */
 export function faqForPrompt(faq: string): string {
   return faq.replace(/<!--[\s\S]*?-->/g, "").trim();
+}
+
+/** FAQ 안의 신청서 주소 자리. 손으로 주소를 적지 않고 설정에서 채운다 (fillFaq) */
+export const APPLY_URL_MARK = "{{APPLY_URL}}";
+/** 손님이 열 수 있는 공개 주소가 없을 때 주소 대신 넣는 글 */
+export const APPLY_URL_FALLBACK = "카카오톡 채팅으로 신청서 링크를 보내 드립니다.";
+/** 문의하기: 카카오톡 채널 채팅 (고정) */
+export const KAKAO_CHAT_URL = "http://pf.kakao.com/_cYxleX/chat";
+
+/** 손님이 밖에서 열 수 없는 이름 (사내·자기 IP, localhost, 점 없는 이름, .local 등) */
+function isInternalHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (!h.includes(".") && !h.includes(":")) return true; // "nas"·"localhost"
+  if (/\.(local|lan|internal|home|localdomain|localhost)$/.test(h)) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  }
+  if (h.includes(":")) return h === "::1" || h === "::" || /^(fc|fd|fe8|fe9|fea|feb)/.test(h);
+  return false;
+}
+
+/**
+ * 신청서(손님 화면)의 주소: PUBLIC_HOSTNAME → https://<이름>/apply, 없으면 APP_BASE_URL + /apply.
+ * 손님이 열 수 없는 주소(사내 10.10.10.3 등)·깨진 값은 쓰지 않고 null (던지지 않는다. 값은 로그에 남기지 않는다).
+ */
+export function applyUrlFromEnv(env: Record<string, string | undefined>): string | null {
+  let host: string | null = null;
+  try {
+    host = parsePublicHostname(env.PUBLIC_HOSTNAME);
+  } catch {
+    host = null;
+  }
+  if (host && !isInternalHost(host)) return `https://${host}/apply`;
+
+  const raw = env.APP_BASE_URL?.trim();
+  if (!raw) return null;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if ((u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password || isInternalHost(u.hostname)) return null;
+  return `${u.origin}${u.pathname.replace(/\/+$/, "")}/apply`;
+}
+
+/** FAQ 의 {{APPLY_URL}} 을 주소로 (없으면 카카오톡 채팅 안내 글로). AI·카카오 자동 답에 가기 전에 부른다 */
+export function fillFaq(faq: string, applyUrl: string | null): string {
+  return faq.split(APPLY_URL_MARK).join(applyUrl ?? APPLY_URL_FALLBACK);
 }
 
 const MULT: Record<string, number> = { 만: 10000, 万: 10000, 천: 1000, 千: 1000, 백: 100, 百: 100 };
