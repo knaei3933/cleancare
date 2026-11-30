@@ -12,8 +12,8 @@ export const REPLY_DEADLINE_MS = 240_000;
 /** applyUrl: 신청서의 주소 (knowledge.ts applyUrlFromEnv. 없으면 null). 카카오의 인사 답에 쓴다 */
 export type ReplyDeps = { llm: LlmConfig | null; faq: () => string; deadlineMs?: number; applyUrl?: string | null };
 
-/** AI_HANDOFF: AI 가 스스로 넘기는 글만 답했다 (카카오의 자유 답) */
-export type HandoffReason = "HUMAN_REQUESTED" | "INJECTION" | "JUDGE" | "DEADLINE" | "NO_MATCH" | "AI_HANDOFF" | Extract<AnswerCheck, { ok: false }>["reason"];
+/** AI_HANDOFF: AI 가 스스로 넘기는 글만 답했다 (카카오의 자유 답). OFF_TOPIC: 서비스와 관계없는 이야기 (카카오는 정해진 안내로 바꾼다) */
+export type HandoffReason = "HUMAN_REQUESTED" | "INJECTION" | "JUDGE" | "DEADLINE" | "NO_MATCH" | "AI_HANDOFF" | "OFF_TOPIC" | Extract<AnswerCheck, { ok: false }>["reason"];
 export type ReplyResult =
   | { kind: "answer"; text: string }
   | { kind: "handoff"; text: string; reason: HandoffReason }
@@ -23,12 +23,11 @@ export type ReplyResult =
 /**
  * 손님 글 → (거르기) → AI → (답의 검사) → 답 또는 담당자에게 넘기는 글.
  * 손님 글·답은 저장하지도, 로그에 찍지도 않는다.
- * opts.prompt·opts.check·opts.judgePrompt: 카카오의 자유 답(kakao-reply.ts)이 더 좁은 프롬프트·검사·판정으로 바꿔 쓴다 (없으면 buildSystemPrompt·checkAnswer·buildJudgePrompt).
  */
 export async function generateReply(
   customerText: string,
   deps: ReplyDeps,
-  opts: { signal?: AbortSignal; prompt?: (faq: string) => string; check?: (answer: string, faq: string) => AnswerCheck; judgePrompt?: () => string } = {},
+  opts: { signal?: AbortSignal } = {},
 ): Promise<ReplyResult> {
   const screen = screenInput(customerText);
   if (screen.kind === "empty" || screen.kind === "too_long") return { kind: "invalid", reason: screen.kind };
@@ -51,7 +50,7 @@ export async function generateReply(
     answer = await chatCompletion(
       deps.llm,
       [
-        { role: "system", content: (opts.prompt ?? buildSystemPrompt)(faq) },
+        { role: "system", content: buildSystemPrompt(faq) },
         { role: "user", content: normalizeText(customerText) },
       ],
       { signal },
@@ -62,7 +61,7 @@ export async function generateReply(
     throw e;
   }
 
-  const checked = (opts.check ?? checkAnswer)(answer, faq);
+  const checked = checkAnswer(answer, faq);
   if (!checked.ok) return { kind: "handoff", text: checked.text, reason: checked.reason };
   if (checked.text === HANDOFF_TEXT) return { kind: "answer", text: checked.text };
 
@@ -73,7 +72,7 @@ export async function generateReply(
     verdict = await chatCompletion(
       deps.llm,
       [
-        { role: "system", content: (opts.judgePrompt ?? buildJudgePrompt)() },
+        { role: "system", content: buildJudgePrompt() },
         { role: "user", content: `<답변>\n${checked.text}\n</답변>` },
       ],
       { signal },

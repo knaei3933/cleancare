@@ -29,8 +29,9 @@ export const MAX_UTTERANCE_CHARS = 1000;
 export const KAKAO_BODY_READ_TIMEOUT_MS = 3000;
 
 /**
- * 카카오의 자동 답 (kakao-reply.ts kakaoReply): 인사는 정해진 글, 그 밖은 faq-only (AI 는 FAQ 항목 번호만 고르고 FAQ 의 문장 그대로),
- * 맞는 항목이 없을 때만 AI 가 FAQ 를 근거로 짧게 자유롭게 답한다 (오너의 결정 11/30. 검사에 걸리면 넘기는 글).
+ * 카카오의 자동 답 (kakao-reply.ts kakaoReply): 인사는 정해진 글, 그 밖은 AI 가 FAQ 항목 번호를 고르고,
+ * 맞으면 그 항목을 근거로 AI 가 답을 쓴다 (걸리면 그 항목의 문장 그대로). 맞는 항목이 없으면 FAQ 를 근거로 짧게 자유롭게 답한다
+ * (오너의 결정 11/30. 검사에 걸리면 넘기는 글). 서비스와 관계없는 이야기는 정해진 안내.
  * KAKAO_REPLY_MODE 는 예전처럼 비우거나 faq-only (llm 은 시작할 때 거절): 자유 답은 이 설정과 상관없이 위의 좁은 길로만 간다.
  */
 /**
@@ -360,15 +361,27 @@ export type KakaoReplyLog = {
   ms: number;
   pick?: FaqPick;
   status?: number;
+  /** FAQ_FALLBACK 의 까닭 (정해진 코드: AMOUNT·RISK·DEADLINE·TIMEOUT·AI_HANDOFF 등) */
+  cause?: string;
 };
 /**
- * 단계에 따른 이유의 코드: 인사 → GREETING, FAQ 그대로 → FAQ, AI 의 자유 답 → FREE.
- * 자유 답의 단계에서 넘기거나 오류가 나면 이유 앞에 FREE_ 를 붙인다 (FREE_AMOUNT·FREE_RISK·FREE_JUDGE·FREE_DEADLINE·FREE_AI_HANDOFF·FREE_TIMEOUT 등).
+ * 단계에 따른 이유의 코드: 인사 → GREETING, AI 를 거치지 않은 FAQ 그대로(가격 안내 줄) → FAQ,
+ * FAQ 를 근거로 AI 가 쓴 답 → FAQ_GEN, 그 답이 검사에 걸리거나 AI 가 실패해 고른 FAQ 의 문장 그대로 → FAQ_FALLBACK (cause=까닭의 코드),
+ * AI 의 자유 답 → FREE, 서비스와 관계없는 이야기의 정해진 안내 → OFF_TOPIC.
+ * 자유 답의 단계에서 넘기거나 오류가 나면 이유 앞에 FREE_ 를 붙인다 (FREE_AMOUNT·FREE_RISK·FREE_DEADLINE·FREE_AI_HANDOFF·FREE_TIMEOUT 등).
  */
-const ANSWER_REASON: Record<KakaoStep, string> = { greeting: "GREETING", faq: "FAQ", free: "FREE" };
+const ANSWER_REASON: Record<KakaoStep, string> = {
+  greeting: "GREETING",
+  faq: "FAQ",
+  faq_gen: "FAQ_GEN",
+  faq_fallback: "FAQ_FALLBACK",
+  free: "FREE",
+  off_topic: "OFF_TOPIC",
+};
 export function logKakaoReply(l: KakaoReplyLog): void {
   const parts = [`kakao skill: reply kind=${l.kind} reason=${l.reason} path=${l.path} ms=${Math.max(0, Math.round(l.ms))}`];
   if (l.status) parts.push(`status=${l.status}`);
+  if (l.cause) parts.push(`cause=${l.cause}`);
   if (l.pick) {
     if (l.pick.faq !== undefined) parts.push(`faq=${l.pick.faq}`);
     parts.push(`ai=${l.pick.shape}`);
@@ -454,6 +467,7 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   let thrown = false;
   let pick: FaqPick | undefined;
   let step: KakaoStep = "faq";
+  let cause: string | undefined;
   const spent = deps.startedAt === undefined ? 0 : Math.max(0, now() - deps.startedAt);
   // 전체 KAKAO_REPLY_BUDGET_MS (50초) 안에서: 5초 안이면 바로, 넘으면 아래의 callbackUrl 로
   const pending = kakaoReply(utterance, deps.reply, {
@@ -461,11 +475,12 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
     budgetMs: KAKAO_REPLY_BUDGET_MS - spent,
     onPick: (p) => (pick = p),
     onStep: (s) => (step = s),
+    onCause: (c) => (cause = /^[A-Z_]{1,40}$/.test(c) ? c : "OTHER"),
   }).catch((): ReplyResult => {
     thrown = true;
     return { kind: "error", error: "BAD_RESPONSE" };
   });
-  const logOf = (r: ReplyResult) => ({ ...(thrown ? { kind: "error" as const, reason: "THROWN" } : replyLogOf(r, step)), pick });
+  const logOf = (r: ReplyResult) => ({ ...(thrown ? { kind: "error" as const, reason: "THROWN" } : replyLogOf(r, step)), pick, ...(cause && !thrown ? { cause } : {}) });
   let timer: NodeJS.Timeout | undefined;
   const wait = Math.max(0, (deps.deadlineMs ?? DEFAULT_DEADLINE_MS) - spent);
   const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), wait)));
