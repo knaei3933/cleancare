@@ -102,3 +102,40 @@ REVIEW-faqlink.md は コミットしていない。
 ### commit の数
 
 `git rev-list --count master..feat/faq-link` = **4**（機能 1、報告 1、直し 1、この 報告の 足し 1）。
+
+---
+
+## 直し 2: 再検収（REVIEW-faqlink.md の「再検収」）の Low 3 件
+
+直しごとに テストを 先に 書いた（`tests/faq-link.test.ts` の「재검수 R-L1·R-L3·R-L4」）。REVIEW-faqlink.md は コミットしていない。
+
+| 番号 | 直した こと | ファイル |
+|---|---|---|
+| R-L1 | ホストが IPv6 の 住所なら、いつも 使わない（`[::10.10.10.3]`・`[64:ff9b::…]` の NAT64・`::ffff:` など、中に 社内の IPv4 を もつ 形が 多く、お客むけの リンクに IPv6 の 住所を 使う ことは ない）。IPv6 の 形の `PUBLIC_HOSTNAME` は 前から `parsePublicHostname` が はじく（テストで まもりを 足した） | `src/lib/ai/knowledge.ts`（`isInternalHost`） |
+| R-L3 | ゆるされた リンクの すぐ あとが「ハングル ＋ `/`・`?`・`#`・`\`・`%`」なら、助詞ではなく リンクの つづきと 見て、空白まで を 1 つの リンクに する → ゆるされた リンクと ちがうので LINK で とまる（`…/apply가/../admin`）。助詞だけ（`…/apply에서`・`…/chat으로`）は これまでどおり 通る | `src/lib/ai/knowledge.ts`（`findLinks`） |
+| R-L4 | `{{`・`}}`・`APPLY_URL`（大文字小文字は 見ない）が のこる 行は お客に 出さない（`faqEntries`）。出口の チェックでも `PLACEHOLDER`。`{{APPLY_URL}`・`{APPLY_URL}}`・`{{ APPLY` など 片かっこの 形も | `src/lib/ai/knowledge.ts`（`LEFTOVER_MARK_RE`）、`src/lib/ai/faq-select.ts`（それを 使う）、`src/lib/ai/policy.ts` |
+
+### 変えた ファイル（直し 2）
+
+`src/lib/ai/knowledge.ts`、`src/lib/ai/policy.ts`、`tests/faq-link.test.ts`、`REPORT-faqlink.md`
+
+### テストの 結果（直し 2）
+
+- 赤: テストを 先に 書いた とき `tests/faq-link.test.ts` で **12 failed** / 50 passed（IPv6 の 形 5・R-L3 1・R-L4 6。IPv6 の 形の PUBLIC_HOSTNAME 3 件は 前から 通る まもり）。
+- `…가%2F..%2Fadmin` は `%` が PROMISE でも とまるので、テストは「とまる」と「理由に LINK が ある」（`answerIssues`）を 見る。
+- 緑: `tests/faq-link.test.ts` 62 passed。
+- 変異の ためし（コミット bd4f5cd の あと、逆の 編集で もどした。checkout・restore・stash は 使っていない）:
+  - R-L3: リンクの つづきを 見ない → 1 failed
+  - R-L1: IPv6 を ゆるす → 8 failed
+  - R-L4: `LEFTOVER_MARK_RE` を 前の `{{…}}` だけに → 6 failed
+- `vitest run`: **27 files / 1022 tests passed**
+- `tsc --noEmit`: exit 0
+- `next build`: exit 0（`tsconfig.tsbuildinfo` は HEAD の ものに もどした。コミット していない）
+
+### commit の数
+
+`git rev-list --count master..feat/faq-link` = **6**（機能 1、報告 1、直し 1、報告 1、直し 2 1、この 報告の 足し 1）。
+
+### のこり
+
+- `10.10.10.3.nip.io` の ように DNS で 社内に もどる 名前は、名前だけ では 見分けられない（再検収でも 件数に 入れていない）。
