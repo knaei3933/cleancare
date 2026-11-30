@@ -99,7 +99,7 @@ export function screenInput(text: string): InputScreen {
 
 export type AnswerCheck =
   | { ok: true; text: string }
-  | { ok: false; text: string; reason: "EMPTY" | "TOO_LONG" | "PLACEHOLDER" | "PROMISE" | "PERSONAL_INFO" | "LINK" | "AMOUNT" | "RISK" | "NOT_KOREAN" };
+  | { ok: false; text: string; reason: "EMPTY" | "TOO_LONG" | "PLACEHOLDER" | "PROMISE" | "PERSONAL_INFO" | "LINK" | "AMOUNT" | "RISK" | "NOT_KOREAN" | "LEAK" };
 
 /**
  * 나오면 담당자에게 넘기는 낱말 (compactKey 로 찾는다: 공백·전각·폭 없는 글자로 피할 수 없다).
@@ -165,8 +165,8 @@ export function checkAnswer(answer: string, faq: string): AnswerCheck {
   return issues.length ? { ok: false, text: HANDOFF_TEXT, reason: issues[0].reason } : { ok: true, text: t };
 }
 
-/** RISK·NOT_KOREAN 은 카카오의 자유 답(kakao-reply.ts checkFreeAnswer)만 쓴다 */
-export type AnswerIssue = { reason: Exclude<Extract<AnswerCheck, { ok: false }>["reason"], "EMPTY" | "RISK" | "NOT_KOREAN">; found: string[] };
+/** RISK·NOT_KOREAN·LEAK 은 카카오의 자동 답(kakao-reply.ts checkFreeAnswer·checkFaqGenAnswer)만 쓴다 */
+export type AnswerIssue = { reason: Exclude<Extract<AnswerCheck, { ok: false }>["reason"], "EMPTY" | "RISK" | "NOT_KOREAN" | "LEAK">; found: string[] };
 
 /**
  * 걸린 것을 모두 (이유 + 걸린 낱말·숫자·링크). checkAnswer 는 이 중 첫째로 넘기고,

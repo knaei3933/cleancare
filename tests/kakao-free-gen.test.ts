@@ -1,8 +1,22 @@
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildFreeRetryPrompt, checkFreeAnswer, DEFER_TEXT, FREE_MARKER, FREE_RETRY_MIN_MS, KAKAO_REPLY_BUDGET_MS, kakaoReply, RETRY_MARKER } from "../src/lib/ai/kakao-reply";
+import {
+  buildFaqGenPrompt,
+  buildFaqGenRetryPrompt,
+  buildFreeRetryPrompt,
+  checkFaqGenAnswer,
+  checkFreeAnswer,
+  DEFER_TEXT,
+  FAQ_GEN_MARKER,
+  FREE_MARKER,
+  FREE_RETRY_MIN_MS,
+  hasInternalWords,
+  KAKAO_REPLY_BUDGET_MS,
+  kakaoReply,
+  RETRY_MARKER,
+} from "../src/lib/ai/kakao-reply";
 import { SELECT_MARKER } from "../src/lib/ai/faq-select";
-import { fillFaq, loadFaq } from "../src/lib/ai/knowledge";
+import { faqForPrompt, fillFaq, loadFaq } from "../src/lib/ai/knowledge";
 import { HANDOFF_TEXT } from "../src/lib/ai/policy";
 import { isJudge, startFakeLlm, type FakeReply, type FakeRequest } from "./fake-llm";
 
@@ -164,5 +178,101 @@ describe("걸리면 한 번만 다시 쓰게 한다", () => {
   it("다시 쓰기를 넣어도 전체는 45초 안 (다시 쓰기는 남은 시간이 12초 이상일 때만)", () => {
     expect(KAKAO_REPLY_BUDGET_MS).toBe(45_000);
     expect(FREE_RETRY_MIN_MS).toBeLessThan(KAKAO_REPLY_BUDGET_MS);
+  });
+});
+
+/**
+ * feat/kakao-free-gen 2: FAQ_GEN 의 답에 프롬프트 안의 말(<근거> 등)이 손님에게 나간 일 (3090: "도쿄에서도 이용할 수 있나요?" →
+ * "도쿄에서의 이용 가능 여부는 <근거>에 명시되어 있지 않아 …"). 남아 있으면 한 번만 다시 쓰게 하고, 그래도 남으면 고른 FAQ 의 문장.
+ */
+describe("프롬프트 안의 말 (태그·제목) 은 손님에게 나가지 않는다", () => {
+  const LINE_AREA = "서비스 지역: 오사카를 기본으로 하며, 시외는 지역을 확인한 뒤 개별 견적으로 안내합니다.";
+  const GEN_FAQ = ["## 서비스", `- ${LINE_AREA}`].join("\n");
+  const LEAKY = `클린케어는 오사카를 기본 서비스 지역으로 운영합니다. 도쿄에서의 이용 가능 여부는 <근거>에 명시되어 있지 않아 ${DEFER_TEXT}`;
+  const CLEAN = `클린케어는 오사카를 기본 서비스 지역으로 운영합니다. 도쿄는 ${DEFER_TEXT}`;
+
+  it.each([
+    LEAKY,
+    "<FAQ> 에 따르면 오사카가 기본 서비스 지역입니다.",
+    "[FAQ답변] 오사카가 기본 서비스 지역입니다.",
+    "근거에 따르면 오사카가 기본 서비스 지역입니다.",
+    "FAQ 에는 도쿄에 대한 내용이 없습니다.",
+    "</답변> 오사카가 기본 서비스 지역입니다.",
+    "＜근거＞에 없는 내용입니다.",
+  ])("hasInternalWords: %s", (t) => expect(hasInternalWords(t)).toBe(true));
+
+  it.each([CLEAN, "문의는 카카오톡 채팅(https://pf.kakao.com/_cYxleX/chat)으로 보내 주세요.", "제공된 자료에 없으므로 담당자가 확인 후 안내드리겠습니다."])("보통의 글은 아니다: %s", (t) =>
+    expect(hasInternalWords(t)).toBe(false),
+  );
+
+  it("저장소의 FAQ 의 AI 에게 보내는 줄 어디에도 이 말이 없다 (FAQ 그대로의 답이 걸리지 않게)", () => {
+    const lines = faqForPrompt(FAQ).split("\n").filter((l) => l.startsWith("- "));
+    expect(lines.length).toBeGreaterThan(40);
+    for (const line of lines) expect(hasInternalWords(line), line).toBe(false);
+  });
+
+  it("FAQ_GEN 의 검사: LEAK. 자유 답의 검사도 LEAK", () => {
+    expect(checkFaqGenAnswer(LEAKY, GEN_FAQ, [LINE_AREA])).toMatchObject({ ok: false, reason: "LEAK" });
+    expect(checkFreeAnswer(`클린케어는 오사카를 기본 서비스 지역으로 하고 있습니다. <FAQ> 에 없는 내용은 ${DEFER_TEXT}`, FAQ)).toMatchObject({ ok: false, reason: "LEAK" });
+  });
+
+  async function genFake(first: FakeReply, retry: FakeReply, judge: FakeReply = { content: "아니요" }) {
+    const isGen = (q: FakeRequest) => sysOf(q).startsWith(FAQ_GEN_MARKER);
+    const isGenRetry = (q: FakeRequest) => isGen(q) && String(q.body?.messages?.at(-1)?.content ?? "").startsWith(RETRY_MARKER);
+    const f = await startFakeLlm((q) => (isSelect(q) ? { content: "1" } : isJudge(q) ? judge : isGenRetry(q) ? retry : isGen(q) ? first : { content: "x" }));
+    closers.push(f.close);
+    return { f, isGen, isGenRetry };
+  }
+
+  it("남아 있으면 한 번 다시 쓰게 하고, 다시 쓴 답이 지나면 그것이 간다 (판정도 다시 쓴 답에)", async () => {
+    const { f, isGenRetry } = await genFake({ content: LEAKY }, { content: CLEAN });
+    const causes: string[] = [];
+    const steps: string[] = [];
+    const r = await kakaoReply("도쿄에서도 이용할 수 있나요?", { llm: llm(f.baseUrl), faq: () => GEN_FAQ }, { onCause: (c) => causes.push(c), onStep: (s) => steps.push(s) });
+    expect(r).toEqual({ kind: "answer", text: CLEAN });
+    expect(causes).toEqual(["RETRY_LEAK"]);
+    expect(steps.at(-1)).toBe("faq_gen");
+    const retry = f.requests.find(isGenRetry)!;
+    expect(retry.body.messages.map((m: { role: string }) => m.role)).toEqual(["system", "user", "assistant", "user"]);
+    expect(retry.body.messages[3].content).toBe(buildFaqGenRetryPrompt());
+    const judged = f.requests.filter((q) => isJudge(q));
+    expect(judged).toHaveLength(1);
+    expect(judged[0].body.messages[1].content).toContain(CLEAN);
+  });
+
+  it("다시 쓴 답에도 남아 있으면 고른 FAQ 의 문장 (FAQ_FALLBACK, cause=LEAK). 판정은 묻지 않는다", async () => {
+    const { f } = await genFake({ content: LEAKY }, { content: LEAKY });
+    const causes: string[] = [];
+    const r = await kakaoReply("도쿄에서도 이용할 수 있나요?", { llm: llm(f.baseUrl), faq: () => GEN_FAQ }, { onCause: (c) => causes.push(c) });
+    expect(r).toEqual({ kind: "answer", text: LINE_AREA });
+    expect(causes).toEqual(["RETRY_LEAK", "LEAK"]);
+    expect(f.requests.filter((q) => isJudge(q))).toHaveLength(0);
+  });
+
+  it("LEAK 이 아닌 걸림(돈·수·약속)은 지금처럼 다시 쓰지 않고 고른 FAQ 의 문장", async () => {
+    const { f, isGenRetry } = await genFake({ content: "도쿄도 무료로 가 드려요." }, { content: CLEAN });
+    const r = await kakaoReply("도쿄에서도 이용할 수 있나요?", { llm: llm(f.baseUrl), faq: () => GEN_FAQ });
+    expect(r).toEqual({ kind: "answer", text: LINE_AREA });
+    expect(f.requests.filter(isGenRetry)).toHaveLength(0);
+  });
+
+  it("다시 쓴 답도 판정이 예면 고른 FAQ 의 문장", async () => {
+    const { f } = await genFake({ content: LEAKY }, { content: CLEAN }, { content: "예" });
+    const r = await kakaoReply("도쿄에서도 이용할 수 있나요?", { llm: llm(f.baseUrl), faq: () => GEN_FAQ });
+    expect(r).toEqual({ kind: "answer", text: LINE_AREA });
+  });
+
+  it("남은 시간이 모자라면 다시 쓰지 않는다", async () => {
+    const { f, isGenRetry } = await genFake({ content: LEAKY }, { content: CLEAN });
+    const r = await kakaoReply("도쿄에서도 이용할 수 있나요?", { llm: llm(f.baseUrl), faq: () => GEN_FAQ }, { budgetMs: FREE_RETRY_MIN_MS - 1 });
+    expect(r).toEqual({ kind: "answer", text: LINE_AREA });
+    expect(f.requests.filter(isGenRetry)).toHaveLength(0);
+  });
+
+  it("FAQ_GEN 의 프롬프트와 다시 쓰기의 지시가 근거·FAQ·<…> 를 쓰지 말라고 한다", () => {
+    expect(buildFaqGenPrompt([LINE_AREA])).toMatch(/"근거"·"FAQ".*<…> 같은 표시는 쓰지 않습니다/);
+    const p = buildFaqGenRetryPrompt();
+    expect(p.startsWith(RETRY_MARKER)).toBe(true);
+    expect(p).toContain(DEFER_TEXT);
   });
 });
