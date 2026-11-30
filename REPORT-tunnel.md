@@ -101,5 +101,33 @@ master には もう「お客の 入口だけ 外へ」の しくみが あっ�
 - L4 の digest と、ほんものの cloudflared での 起動の 確認。
 - 「カカオの 出口 IP は ボット共通」は 検収の 人も わたしも 外を 見て いないので 未確認。直しは その 前提が どちらでも 正しく 動く。
 
-## commit の 数
+## commit の 数（追記 1）
 `git rev-list --count master..feat/tunnel-ready` → この REPORT の コミットを 入れて 4。
+
+---
+
+# 追記 2: 再検収の L5（公開の ときの カカオの ひみつは 32 字 以上）
+
+f43f447。L2・L3・L4 は 指示どおり 今の まま。
+
+## なにを どう 変えたか
+- `src/lib/ai/kakao.ts`: `kakaoConfigFromEnv` に `secretTooShort` を 足した。**スキルが 有効**で、**公開して いる**（`PUBLIC_BASE_URL` か 前の 名前 `PUBLIC_HOSTNAME` に 何か 書いて ある）のに、`KAKAO_SKILL_SECRET` が 32 字（`PUBLIC_SECRET_MIN_CHARS`）より 短い ときに true。空も 短い に 入る。`handleKakaoSkill` は その とき 503。
+- `app/api/kakao/skill/route.ts`: 有効の チェックの すぐ あとで `secretTooShort` なら **ひみつを 比べずに 503**（体は 読まずに 捨てる、`cache-control: no-store`）。有効で ない ときは 今までどおり 404。
+- `src/lib/ai/runtime.ts` の `validateAiEnv`（起動の とき 1 回）: `secretTooShort` なら 1 行だけ 警告: `kakao skill: KAKAO_SKILL_SECRET is shorter than 32 characters while PUBLIC_BASE_URL is set; /api/kakao/skill answers 503 until it is replaced`。名前 だけで、値・長さは 出さない。**起動は 止めない**（申し込みと 管理画面は 動かす。カカオの 口 だけ 止める）。
+- 公開して いない とき（社内 だけ）は 今までどおり 16 字 以上で 動く。
+- README-ko 11 章 1 段・TUNNEL.md に「공개했을 때는 32자 이상、짧으면 503」を 書いた。README-ko の 作り方（`randomBytes(24)` の base64url）は ちょうど 32 字。
+
+## テスト
+- `tests/tunnel-ready.test.ts`（43 → 47）: 公開 + 31 字・空・前の 名前 → true、32 字 → false、社内 だけ・無効 → false / 起動の ログに 名前・32・503 が あり、値は 無い、32 字や 社内 だけでは 出ない、起動は 止まらない / route: 31 字の ひみつを 正しく 送っても、まちがって 送っても 503（体は 空）、空の ひみつも 503、32 字は 200、無効は 404 / `handleKakaoSkill` も 503 で AI を よばない。
+- `tests/kakao-faq-only.test.ts`: 設定の キーに `secretTooShort` を 足した（`replyMode` が 無い ことは そのまま 見る）。
+- vitest 全部: **28 ファイル・1071 件 すべて 通った**
+- tsc: exit 0
+- next build: exit 0（Middleware 34.7 kB）
+- 変異（f43f447 の あと、こわして もどす）: **7 中 7 を 殺した**（32 → 31、有効の チェックを とる、PUBLIC_BASE_URL を 見ない、PUBLIC_HOSTNAME を 見ない、handleKakaoSkill の 503 を とる、route の 503 を とる、起動の ログを とる）。最後の `git status` は `tsconfig.tsbuildinfo` だけ。
+
+## のこり
+- 32 字は 長さ だけ。文字の 種類（`aaaa…` など）は 見て いない（決まった 形を 人が えらぶと 弱い まま。README-ko の 命令で 作れば だいじょうぶ）。
+- L2・L3・L4 は 前の 節の とおり。
+
+## commit の 数
+`git rev-list --count master..feat/tunnel-ready` → この REPORT の コミットを 入れて 6。
