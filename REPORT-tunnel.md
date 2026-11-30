@@ -69,5 +69,37 @@ master には もう「お客の 入口だけ 外へ」の しくみが あっ�
 - 社内の 入口に Cloudflare の ヘッダーで 来た 要求は お客の 道だけに なる。ほかの 社内の 道具が 同じ ヘッダーを 付けて 3330 を よぶと 管理画面が 404 に なる（わざと）。
 - 別の レビュー（verifier）は して いない（「サブエージェントを 使わない」と いう 指示の ため）。
 
-## commit の 数
+## commit の 数（さいしょ）
 `git rev-list --count master..feat/tunnel-ready` → この REPORT の コミットを 入れて 2。
+
+---
+
+# 追記: 検収 REVIEW-tunnel の Medium 2 つと Low 4 つ
+
+同じ ブランチ・同じ worktree で つづけた（718e086 と この REPORT の commit）。`.env` 系は 読んで いない（git grep も して いない）。
+
+| | なにを | どう 直したか |
+|---|---|---|
+| M1 | ひみつ まちがいの ロックが、正しい ひみつより 先に 見られて、カカオ共通の 出口 IP ごと 止められる | `route.ts`: **ひみつを 先に 比べる**（時間が 一定の 比べ方なので 安い）。正しければ ロックは 見ない。まちがいの ときだけ 数え、10 分に 10 回を こえたら 401 の かわりに 429（ログも 出さない）。ほかの ボットが カカオ経由で まちがった ひみつを 送りつづけても、ほんものの オープンビルダーの 呼び出しは 通る |
+| M2 | PUBLIC_BASE_URL が 空で トンネルが 立ち、Service を 3330 に した とき /admin が 出る | 2 枚。(1) `entry-server.mjs`: 公開の 設定が 無くても、`Cf-Connecting-Ip`・`Cf-Ray` の ある 要求は しぼる 側に まわす。設定が 無いので **すべて 404**（安全な 側）。(2) compose: cloudflared の `--token-file` の 名前を `/run/secrets/${PUBLIC_BASE_URL:+cloudflared_tunnel_token}` に した。空なら `/run/secrets/`（フォルダ）に なり、トークンが 読めず つながらない（起動の ときに ことわる 形）。`${PUBLIC_BASE_URL:?}` は、profile が 切れて いても compose 全体を 止める ことを 小さな 試し（cz-probe2、config だけ）で 見たので 使わなかった |
+| L1 | お客の IP が XFF の 右はし だけ | 公開の 入口では **`Cf-Connecting-Ip` を 先に**（IP の 形の ときだけ。IPv6 は /64）。無ければ XFF。どちらも 無ければ ソケット（全員 1 つ）に なるので、1 回だけ 警告を 出す（拒むと サイトが 全部 止まるので、それは しなかった）。社内の 入口では `Cf-Connecting-Ip` を 見ない |
+| L2 | edge が internal で なく、設定が ダッシュボード | **コードでは 直せない 所が ある**: cloudflared は Cloudflare へ 出る ために internal で ない ネットワークが 要る。ダッシュボードで 作る トンネルは 手元の ingress を 読まない（と 理解して いる）。LAN への 行き先を しぼるには NAS の ファイアウォールが 要り、それは NAS の 設定変更なので して いない。かわりに TUNNEL.md に「터널의 설정을 지키는 사람」の 節を 足した: Public hostname は 1 つ・Service は `cleancare-app:3331` だけ・Private network を 足さない・2 段階認証・入れる 人を へらす。M2 の 直しで、3330 に つないでも /admin は 出ない |
+| L3 | `.env.example` に 古い `CLOUDFLARE_TUNNEL_TOKEN=` | **消して いない**。`.env` 系は 読まない 決まりで、`sed -i` でも 中を 読む ことに なるため。かわりに TUNNEL.md に「その 行が 見えても 비워 둡니다（トークンは ファイルだけ）」を 1 行 足し、テストで「TUNNEL.md で この 名前が 出るのは その 1 行だけ」と 見る。消すのは 読める 人に たのみたい |
+| L4 | `--token-file`・65532 が 未確認、digest なし | TUNNEL.md の 起動の 手順の すぐ あとに `docker logs cleancare-cloudflared 2>&1 \| grep -c "Registered tunnel connection"` が 1 以上かを 見る、0 なら 持ち主・権限・PUBLIC_BASE_URL を 見る、を 足した。**digest では とめて いない**: digest を 知るには レジストリに つなぐか イメージを 引く 必要が あり、外への 送信に なるため。最初に 引いた 人が `docker image inspect` で 見て 書きこむのが よい |
+
+## テスト（追記ぶん）
+- `tests/tunnel-ready.test.ts`（37 → 43）: M1（まちがい 3 回の あとも 正しい ひみつは 200、まちがいは 429、ほかの IP は 401）、M2（publicCfg なしで `cf-connecting-ip`・`cf-ray`・大文字の 形 → /admin・/admin/login・/apply・/api/kakao/skill すべて 404 で Next に 届かない、ヘッダー なしの 社内は 今どおり）、L1（`Cf-Connecting-Ip` が 先・偽の XFF より 強い・IPv6 /64・IP で ない 値は 使わず XFF・無ければ ソケットで 警告 1 回まで・社内では 使わない）。
+- `tests/nas-compose.test.ts`: PUBLIC_BASE_URL が 空で profile あり → `--token-file /run/secrets/`、profile なしの compose は 止まらない。TUNNEL.md の 古い 名前は「비워 둡니다」の 1 行だけ。
+- vitest 全部: **28 ファイル・1067 件 すべて 通った**
+- tsc: exit 0
+- next build: exit 0（Middleware 34.7 kB）
+- 変異（commit 718e086 の あとで こわし、逆の 編集で もどす）: **7 中 7 を 殺した**（ロックを 先に 見る形に もどす・ロックを 消す・M2 の しぼりを もとに もどす・Cf-Connecting-Ip を 使わない・IP の 形を 見ない・社内でも Cf-Connecting-Ip を 使う・compose の 名前を 固定に もどす）。最後の `git status` は `tsconfig.tsbuildinfo` だけ（commit して いない）。`REVIEW-tunnel.md` は 検収の 人の ファイルなので commit して いない。
+
+## のこり（追記ぶん）
+- L3 の 行の 削除（`.env.example` を 読める 人）。
+- L2 の LAN への 行き先の しぼり（NAS の ファイアウォール）。
+- L4 の digest と、ほんものの cloudflared での 起動の 確認。
+- 「カカオの 出口 IP は ボット共通」は 検収の 人も わたしも 外を 見て いないので 未確認。直しは その 前提が どちらでも 正しく 動く。
+
+## commit の 数
+`git rev-list --count master..feat/tunnel-ready` → この REPORT の コミットを 入れて 4。
