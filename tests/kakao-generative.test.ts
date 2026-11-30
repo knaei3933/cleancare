@@ -5,7 +5,7 @@ import { buildFaqGenPrompt, checkFaqGenAnswer, DEFER_TEXT, FAQ_GEN_MARKER, FREE_
 import { HANDOFF_TEXT, screenInput } from "../src/lib/ai/policy";
 import { RateLimiter } from "../src/lib/ai/rate-limit";
 import type { ReplyDeps } from "../src/lib/ai/reply";
-import { startFakeLlm, type FakeReply, type FakeRequest } from "./fake-llm";
+import { isJudge, startFakeLlm, type FakeReply, type FakeRequest } from "./fake-llm";
 
 /**
  * 오너의 말 (11/30 밤): FAQ 에 맞는 물음이라도 AI 가 답을 쓴다 (FAQ_GEN). 걸리면 고른 FAQ 의 문장 그대로 (FAQ_FALLBACK).
@@ -29,9 +29,9 @@ const isSelect = (q: FakeRequest) => sysOf(q).startsWith(SELECT_MARKER);
 const isGen = (q: FakeRequest) => sysOf(q).startsWith(FAQ_GEN_MARKER);
 const isFree = (q: FakeRequest) => sysOf(q).startsWith(FREE_MARKER);
 
-/** 가짜 AI: 고르기 → pick, FAQ 답 → gen, 자유 답 → free */
-async function fakeAi(pick: FakeReply, gen: FakeReply = { content: "x" }, free: FakeReply = { content: HANDOFF_TEXT }) {
-  const f = await startFakeLlm((q) => (isSelect(q) ? pick : isGen(q) ? gen : isFree(q) ? free : { content: "x" }));
+/** 가짜 AI: 고르기 → pick, FAQ 답 → gen, 자유 답 → free, 판정 → judge (기본 "아니요" = 통과) */
+async function fakeAi(pick: FakeReply, gen: FakeReply = { content: "x" }, free: FakeReply = { content: HANDOFF_TEXT }, judge: FakeReply = { content: "아니요" }) {
+  const f = await startFakeLlm((q) => (isSelect(q) ? pick : isGen(q) ? gen : isFree(q) ? free : isJudge(q) ? judge : { content: "x" }));
   closers.push(f.close);
   return f;
 }
@@ -65,12 +65,12 @@ const textOf = (r: { json?: unknown }) => (r.json as { template: { outputs: { si
 describe("FAQ 에 맞는 물음 → AI 가 고른 FAQ 를 근거로 답을 쓴다 (FAQ_GEN)", () => {
   const GEN = `가전렌탈 1년 기본 요금은 45,000엔이에요. 배송과 설치, 회수까지 함께 들어가 있어요. 자세한 조건은 ${DEFER_TEXT}`;
 
-  it("AI 의 말로 바꾼 답이 간다 (고르기 1 + 답 1, 로그는 FAQ_GEN)", async () => {
+  it("AI 의 말로 바꾼 답이 간다 (고르기 1 + 답 1 + 판정 1, 로그는 FAQ_GEN)", async () => {
     const f = await fakeAi({ content: "1" }, { content: GEN });
     const read = logs();
     const r = await ask(kakaoDeps(f.baseUrl).d, "1년 렌탈하면 얼마고 설치도 해 주나요?");
     expect(textOf(r)).toBe(GEN);
-    expect(f.requests.map((q) => (isSelect(q) ? "select" : isGen(q) ? "gen" : "other"))).toEqual(["select", "gen"]);
+    expect(f.requests.map((q) => (isSelect(q) ? "select" : isGen(q) ? "gen" : isJudge(q) ? "judge" : "other"))).toEqual(["select", "gen", "judge"]);
     expect(replyLine(read())).toEqual(["kakao skill: reply kind=answer reason=FAQ_GEN path=sync ms=# faq=1 ai=number"]);
   });
 
@@ -231,7 +231,7 @@ describe("REVIEW-kakao-free-3 L3: 서비스의 규칙을 묻는 말은 보통의
 describe("로그에 손님 글·답을 남기지 않는다", () => {
   it("FAQ_GEN·FAQ_FALLBACK·OFF_TOPIC 모두", async () => {
     const read = logs();
-    const f1 = await fakeAi({ content: "1" }, { content: "로그금지답 가전렌탈 요금은 45,000엔이에요." });
+    const f1 = await fakeAi({ content: "1" }, { content: "가전렌탈 1년 요금은 45,000엔이에요. 로그금지답 자세한 것은 상담으로 안내드립니다." });
     await ask(kakaoDeps(f1.baseUrl).d, "로그금지질문 1년 얼마?");
     const f2 = await fakeAi({ content: "1" }, { content: "로그금지답 99,999엔" });
     await ask(kakaoDeps(f2.baseUrl).d, "로그금지질문 얼마?");

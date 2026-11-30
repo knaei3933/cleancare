@@ -4,7 +4,7 @@ import { handleKakaoSkill, kakaoConfigFromEnv, type KakaoDeps } from "../src/lib
 import { HANDOFF_TEXT } from "../src/lib/ai/policy";
 import { RateLimiter } from "../src/lib/ai/rate-limit";
 import { validateAiEnv } from "../src/lib/ai/runtime";
-import { startFakeLlm, type FakeReply, type FakeRequest } from "./fake-llm";
+import { isJudge, startFakeLlm, type FakeReply, type FakeRequest } from "./fake-llm";
 
 /**
  * 재검수 R3·재검수 2 (코디네이터 판단): 카카오의 자동 답은 faq-only 뿐.
@@ -29,7 +29,7 @@ afterEach(async () => {
 });
 
 async function fake(select: FakeReply, other: FakeReply = { content: "50% 할인해 드리고 예약도 확정되었습니다." }) {
-  const f = await startFakeLlm((q) => (isSelect(q) ? select : other));
+  const f = await startFakeLlm((q) => (isSelect(q) ? select : isJudge(q) ? { content: "아니요" } : other));
   closers.push(f.close);
   return { f, reply: { llm: { baseUrl: f.baseUrl, model: "m", apiKey: null, timeoutMs: 1000 }, faq: () => FAQ } };
 }
@@ -112,10 +112,10 @@ describe("handleKakaoSkill: 늘 faq-only (FAQ 문장만 나간다)", () => {
   }
   const simple = (text: string) => ({ version: "2.0", template: { outputs: [{ simpleText: { text } }] } });
 
-  it("고른 FAQ 를 근거로 AI 가 답을 쓴다 (고르기 1 + 답 1, 판정은 따로 묻지 않는다)", async () => {
+  it("고른 FAQ 를 근거로 AI 가 답을 쓴다 (고르기 1 + 답 1 + 판정 1)", async () => {
     const { f, r } = await kakao({ content: "2" });
     expect(r.json).toEqual(simple("기본 청소의 요금은 15,000엔이에요. 자세한 것은 신청서로 받습니다."));
-    expect(f.requests.map(isSelect)).toEqual([true, false]);
+    expect(f.requests.map((q) => (isSelect(q) ? "select" : isJudge(q) ? "judge" : "gen"))).toEqual(["select", "gen", "judge"]);
   });
   it("맞는 것이 없으면 담당자 글", async () => {
     expect((await kakao({ content: "0" })).r.json).toEqual(simple(HANDOFF_TEXT));
