@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { HANDOFF_TEXT } from "./policy";
+import { HANDOFF_TEXT, MAX_ANSWER_CHARS } from "./policy";
 import type { RateLimiter } from "./rate-limit";
 import { selectFaqReply } from "./faq-select";
 import type { ReplyDeps, ReplyResult } from "./reply";
@@ -238,7 +238,69 @@ function callbackAck() {
   return { version: "2.0", useCallback: true, data: { text: CALLBACK_WAIT_TEXT } };
 }
 
-/** 콜백 주소로 답을 보낸다. 주소를 다시 확인하고, 다른 곳으로 보내는 응답(3xx)은 따라가지 않는다. */
+/** 카카오 simpleText 의 글자 수 위 (policy.ts 의 MAX_ANSWER_CHARS 와 같은 값) */
+export const KAKAO_TEXT_MAX_CHARS = MAX_ANSWER_CHARS;
+/** 잘랐을 때 끝에 붙이는 한 줄 */
+export const KAKAO_CUT_NOTE = "자세한 내용은 담당자가 안내드리겠습니다.";
+const CUT_MARKS = "。．.!?\n";
+
+/**
+ * 손님에게 가는 글을 카카오의 1000자 안으로 (즉시 답·콜백 둘 다).
+ * 1000자 이하는 그대로 (HANDOFF 등 정해진 글은 짧아서 바뀌지 않는다).
+ * 넘으면 앞쪽을 문장의 끝(。．.!?\n)에서 자르고, 끝에 KAKAO_CUT_NOTE 를 한 줄로 붙인다.
+ * 앞쪽 절반 안에 문장의 끝이 없으면 그 자리에서 자른다 (서로게이트 쌍은 쪼개지 않는다).
+ */
+export function fitKakaoText(text: string): string {
+  if (text.length <= KAKAO_TEXT_MAX_CHARS) return text;
+  const budget = KAKAO_TEXT_MAX_CHARS - KAKAO_CUT_NOTE.length - 1;
+  let head = text.slice(0, budget);
+  let cut = -1;
+  for (let i = head.length - 1; i >= Math.floor(budget / 2); i--) {
+    if (CUT_MARKS.includes(head[i])) {
+      cut = i;
+      break;
+    }
+  }
+  if (cut >= 0) head = head.slice(0, cut + 1);
+  else if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
+  return `${head.trimEnd()}\n${KAKAO_CUT_NOTE}`;
+}
+
+/** 콜백 응답의 몸은 이만큼만 읽는다 */
+export const CALLBACK_RESPONSE_MAX_BYTES = 4096;
+/** 로그에 남기는 status·message 의 길이 위 */
+const CALLBACK_LOG_FIELD_MAX = 200;
+
+/** 콜백이 실패했을 때. message 에는 카카오가 돌려준 status·message 만 (주소·손님 글·답은 넣지 않는다) */
+export class CallbackError extends Error {}
+
+async function readPrefix(body: ReadableStream<Uint8Array> | null, max: number): Promise<string> {
+  if (!body) return "";
+  const reader = body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < max) {
+      const next = await reader.read();
+      if (next.done) return Buffer.concat(parts).toString("utf8");
+      parts.push(next.value);
+      total += next.value.byteLength;
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(parts).subarray(0, max).toString("utf8");
+}
+
+function logField(v: unknown): string {
+  const s = typeof v === "string" ? v : v === undefined ? "(none)" : JSON.stringify(v) ?? "(none)";
+  return s.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, CALLBACK_LOG_FIELD_MAX);
+}
+
+/**
+ * 콜백 주소로 답을 보낸다. 주소를 다시 확인하고, 다른 곳으로 보내는 응답(3xx)은 따라가지 않는다.
+ * 카카오는 실패해도 HTTP 200 에 몸의 "status":"FAIL" 로 답할 때가 있다 → 몸을 4KiB 까지 읽고, status 가 SUCCESS 가 아니면 던진다.
+ */
 export async function postToCallback(url: string, payload: unknown, hosts: string[], fetchImpl: typeof fetch = fetch): Promise<void> {
   if (!isAllowedCallbackUrl(url, hosts)) throw new Error("callback url not allowed");
   const res = await fetchImpl(url, {
@@ -248,8 +310,20 @@ export async function postToCallback(url: string, payload: unknown, hosts: strin
     redirect: "manual",
     signal: AbortSignal.timeout(CALLBACK_POST_TIMEOUT_MS),
   });
-  await res.body?.cancel().catch(() => {});
-  if (res.status < 200 || res.status >= 300) throw new Error(`callback status ${res.status}`);
+  if (res.status < 200 || res.status >= 300) {
+    await res.body?.cancel().catch(() => {});
+    throw new CallbackError(`http ${res.status}`);
+  }
+  const text = await readPrefix(res.body, CALLBACK_RESPONSE_MAX_BYTES);
+  let parsed: { status?: unknown; message?: unknown } | null = null;
+  try {
+    const v: unknown = JSON.parse(text);
+    if (v && typeof v === "object") parsed = v as { status?: unknown; message?: unknown };
+  } catch {
+    parsed = null;
+  }
+  if (!parsed) throw new CallbackError("status=(unreadable body)");
+  if (parsed.status !== "SUCCESS") throw new CallbackError(`status=${logField(parsed.status)} message=${logField(parsed.message)}`);
 }
 
 export type KakaoDeps = {
@@ -267,7 +341,7 @@ export type KakaoDeps = {
 export type KakaoResult = { status: number; json?: unknown; background?: Promise<void> };
 
 function textOf(r: ReplyResult): string {
-  if (r.kind === "answer" || r.kind === "handoff") return r.text;
+  if (r.kind === "answer" || r.kind === "handoff") return fitKakaoText(r.text);
   if (r.kind === "error") console.error(`kakao skill: llm ${r.error}${r.status ? ` ${r.status}` : ""}`); // 종류만 (내용 없음)
   return HANDOFF_TEXT;
 }
@@ -346,7 +420,8 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
     .then((r) => send(url, skillText(textOf(r))))
     .then(
       () => console.log(`kakao skill: callback sent to ${host}`),
-      () => console.error(`kakao skill: callback to ${host} failed`),
+      // 카카오가 돌려준 status·message 만 (CallbackError). 다른 오류는 종류만. 주소·손님 글·답은 남기지 않는다
+      (e: unknown) => console.error(`kakao skill: callback to ${host} failed${e instanceof CallbackError ? ` (${e.message})` : ""}`),
     );
   return { status: 200, json: callbackAck(), background };
 }

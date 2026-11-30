@@ -245,7 +245,7 @@ describe("postToCallback (기본 콜백 보내기)", () => {
   });
 
   it("허용 주소는 JSON 을 POST 하고, 다른 곳으로 보내는 응답(3xx)은 따라가지 않는다", async () => {
-    const f = vi.fn(async () => new Response("{}", { status: 200 }));
+    const f = vi.fn(async () => new Response(JSON.stringify({ taskId: "t-0", status: "SUCCESS", message: "ok" }), { status: 200 }));
     await postToCallback(CB, simple("x"), ["bot-api.kakao.com"], f as unknown as typeof fetch);
     expect(f).toHaveBeenCalledTimes(1);
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
