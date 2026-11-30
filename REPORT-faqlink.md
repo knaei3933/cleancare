@@ -63,3 +63,42 @@
 
 - NAS の 本番で 公開の 入口（`PUBLIC_HOSTNAME`）を 入れるまで、お客には 「카카오톡 채팅으로 신청서 링크를 보내 드립니다.」が 出る。
 - 受付時間の 文・문의하기の 文は 代表が FAQ で 直せる（`{{APPLY_URL}}` は 消さない）。
+
+---
+
+## 直し: REVIEW-faqlink.md（High 0 / Medium 1 / Low 7）を 全部
+
+すすめの 形で 直した。直しごとに テストを 先に 書いた（`tests/faq-link.test.ts` の「REVIEW-faqlink 의 직し」と、前の テストの 期待値の 書きかえ）。
+REVIEW-faqlink.md は コミットしていない。
+
+| 番号 | 直した こと | ファイル |
+|---|---|---|
+| M1 | 申し込みリンクは **https の ときだけ**。`APP_BASE_URL=http://…` は リンクに せず、「신청서 링크는 카카오톡 채팅으로 보내 드립니다.」に する | `src/lib/ai/knowledge.ts`（`publicHttpsOrigin`） |
+| L1 | `::ffff:` の 形の IPv6（`[::ffff:10.10.10.3]` など）、`.arpa`・`.invalid`・`.test`・`.example` の 名前を はじく。`PUBLIC_HOSTNAME` は 名前だけ なので、IP の 形（`0x0a.0.0.3`・`1.2.3.4`）は 使わない。名前は URL で ととのえてから 見る（`0x0a.0.0.3` → `10.0.0.3`） | `src/lib/ai/knowledge.ts` |
+| L2 | `APP_BASE_URL` の path は すてて、`<origin>/apply`（`https://cc.example.jp/admin` → `https://cc.example.jp/apply`） | `src/lib/ai/knowledge.ts` |
+| L3 | リンクは ハングルの 前で おわる（`…/apply에서`・`…/chat으로` の 助詞を リンクに 入れない）。ほかの リンクは 助詞が ついても これまでどおり とまる | `src/lib/ai/knowledge.ts`（`LINK_RE`） |
+| L4 | `{{ APPLY_URL }}`（空白・大文字小文字の ちがい）も おきかえる。それでも `{{…}}` が のこった 行は お客に 出さない（`faqEntries` で はずす、出口の チェックでは `PLACEHOLDER`） | `src/lib/ai/knowledge.ts`、`src/lib/ai/faq-select.ts`、`src/lib/ai/policy.ts` |
+| L5 | カカオの リンクを `https://pf.kakao.com/_cYxleX/chat` に（外に つないで たしかめては いない） | `src/lib/ai/knowledge.ts`、`content/ai/faq-ko.md` |
+| L6 | 「그 밖의 시간(주말·일본 공휴일 포함)에 보내신 문의는 다음 상담 가능 시간에 답변드립니다.」（朝の 問い合わせは その日の 10:00 から、と 読める） | `content/ai/faq-ko.md` |
+| L7 | 「:」の あとに 文が 来ない 形に した。`{{APPLY_URL}}` は **1 文** に おきかわる: 公開 URL あり →「신청서는 https://…/apply 에서 적어 주세요.」、なし →「신청서 링크는 카카오톡 채팅으로 보내 드립니다.」。申し込みの 行は「입주 신청은 신청서로 받습니다. {{APPLY_URL}}」。時間は「상담 가능 시간은 평일 10:00~19:00(일본 시간)입니다.」。見出し「## 문의하기」の 下は「문의는 카카오톡 채팅(https://…/chat)으로 보내 주세요.」で くりかえさない | `content/ai/faq-ko.md`、`src/lib/ai/knowledge.ts` |
+
+ほかに: `README.md` の `APP_BASE_URL` の 行を「https の ときだけ、path は すてる」に 合わせた。FAQ の `<!-- -->` メモも 新しい きまりに 合わせた。
+
+### 変えた ファイル（直し）
+
+`content/ai/faq-ko.md`、`src/lib/ai/knowledge.ts`、`src/lib/ai/faq-select.ts`、`src/lib/ai/policy.ts`、`tests/faq-link.test.ts`、`tests/faq-content.test.ts`（FAQ を `fillFaq(…, null)` で お客に 行く 形に してから 見る）、`README.md`、`REPORT-faqlink.md`
+
+### テストの 結果（直し）
+
+- 赤: テストを 先に 書いた とき `tests/faq-link.test.ts`＋`tests/faq-content.test.ts` で **26 failed** / 266 passed（直す 前の ふるまいの ため）。
+- 緑: 直した あと 同じ 2 つで 292 passed。
+- 変異の ためし（コミット 8807e59 の あと、逆の 編集で もどした。checkout・restore・stash は 使っていない）:
+  - M1: http を また ゆるす → 1 failed
+  - L3: `LINK_RE` から ハングルの はじきを 消す → 1 failed
+- `vitest run`: **27 files / 1007 tests passed**
+- `tsc --noEmit`: exit 0
+- `next build`: exit 0（build で 変わった `tsconfig.tsbuildinfo` は HEAD の ものに もどした。コミット していない）
+
+### commit の数
+
+`git rev-list --count master..feat/faq-link` = **4**（機能 1、報告 1、直し 1、この 報告の 足し 1）。
