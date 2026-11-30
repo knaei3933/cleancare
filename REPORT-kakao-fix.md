@@ -69,3 +69,44 @@
 - 4 秒の締めきりが本当に足りているかは、3090 の速さしだい（見たて）。ブロックの Callback 設定がオンかどうかも NAS 側で見る。
 - handoff になった理由（`NO_MATCH`・`DEADLINE` など）は今はログに出ない。出すなら次の直しで、理由の種類だけを 1 行で出せる（今回はたのまれていないので入れていない）。
 - 作業ツリーの `tsconfig.tsbuildinfo`（ビルドで変わったもの）と `REVIEW-tunnel.md`（前からあった、追跡していないファイル）は commit していない。
+
+---
+
+## 検収（REVIEW-kakao-fix.md）の直し: M1・L1・L2・L3
+
+1 つの直しに 1 つの commit。L1 にはテストの直しの commit がもう 1 つある。
+
+| 項目 | commit | 何をどう変えたか |
+|---|---|---|
+| M1 | `1364181` | `normalizeBotId` の `/!+$/` をやめた。まず長さを見て、`MAX_BOT_ID_CHARS` = 64 字をこえたら、そろえずに `null` を返す（＝合わない、403）。そのあとで `trim()` し、末尾から `!` を数えて落とすループにした。 |
+| L1 | `9077523`・`146abd1` | `KAKAO_BOT_ID` が空でないのに、そろえると空になる値（`"!"`・`"!!"`・`" ! "`）や 64 字をこえる値は、設定のまちがいとした。`botIdInvalid: true` になり、すべての要求が 403（ログは `rejected bot_id_config_invalid status=403`）。確かめを切る側には、もうたおれない。起動のときに、名前だけの警告 `BOT_ID_INVALID_LOG` を 1 行出す（値は出さない。起動は止めない）。空・空白だけ・未設定は、前と同じく確かめない。`146abd1` は、設定のキーを固めている `kakao-faq-only.test.ts` に `botIdInvalid` を足したもの。 |
+| L2 | `4e739ad` | 間引きを `logReject` そのものに入れた。理由の種類ごとに 1 分に 1 行までで、その間の数は次の行に `N more since the last line` で出る。429 と同じように、400・403・`rate_limited_user`・`rate_limited_total` にも効く。たのまれた分をこえて 413 にも効く（ほかと同じ形にしたほうが簡単なため）。状態は、決まった理由の種類ごとに 2 つの数だけなので、ふえつづけない。 |
+| L3 | `ae46a6e` | 403 の行は `rejected bot_id_mismatch status=403 (bot.id len=… last=…)` だけにした。設定の ID の形は出さない。`TUNNEL.md` の手順 5 の説明も、新しい行の形・間引き・`bot_id_config_invalid` に合わせて直した。 |
+
+### テスト
+
+- 足したもの（`tests/kakao-botid-log.test.ts`、42 → 52 件）:
+  - M1:
+    - ちょうど 64 字なら合う。65 字は合わない。
+    - 「`!` が 65,000 個のあとに `x`」を `normalizeBotId` に 20 回通しても 50ms 未満。
+    - 同じ値を体に入れて `handleKakaoSkill` に 3 回送ると、すぐ 403。100ms 未満で、AI へのリクエストは 0 件。
+  - L1:
+    - `"!"`・`"!!"`・`" ! "`・65 字のとき、`botIdInvalid` になる。
+    - 正しい ID・`ID!`・`!`・bot.id なしのどれを送っても 403 で、AI は呼ばない。ログは `bot_id_config_invalid`。
+    - 起動のときの警告は名前だけ。正しい ID なら警告は出ない。
+    - 空・空白だけ・未設定では、`botIdInvalid` にならない。
+  - L2:
+    - 400・403・rate_limited_user・rate_limited_total を、それぞれ 1 分のうちに 3 回出しても 1 行ずつ。1 分たつと次の行が出て、`2 more since the last line` が付く。理由ごとに別々に数える。
+    - 全体の上限をこえたあと、30 人の客が送ってもログは 1 行。
+  - L3: 403 の行に `KAKAO_BOT_ID`・`len=24` が出ない。
+- 変異のためし（M1）: 前の `/!+$/` に一時的にもどすと、新しいテストが 3 件落ちた（`$S/kakao.ts.bak` から元に戻し、`git diff` でもどったことを確かめた）。
+- 全部:
+  - `vitest run`: 29 ファイル・**1123 件すべて通過**。
+  - `tsc --noEmit`: エラー 0。
+  - `next build`: 成功（`ƒ /api/kakao/skill`）。
+  - 一度目の全部の実行では、`kakao-faq-only.test.ts` の設定キーのテストが `botIdInvalid` で 1 件落ちた。L1 で意図して足したキーなので、`146abd1` でテストを直した。
+
+### のこり
+
+- NAS では、まだ何もたしかめていない（前の節の「のこり」と同じ）。
+- 間引いている 1 分のあいだは、2 行目からの detail（403 の bot.id の形）が出ない。数だけが次の行に出る。
