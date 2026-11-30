@@ -1,7 +1,7 @@
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { faqEntries, SELECT_MARKER } from "../src/lib/ai/faq-select";
-import { amountsInPlace, buildFaqGenJudgePrompt, checkFaqGenAnswer, checkFreeAnswer, FAQ_GEN_MARKER, FREE_MARKER, kakaoReply, looksOffTopic } from "../src/lib/ai/kakao-reply";
+import { buildFaqGenJudgePrompt, checkFaqGenAnswer, checkFreeAnswer, FAQ_GEN_MARKER, FREE_MARKER, kakaoReply, looksOffTopic } from "../src/lib/ai/kakao-reply";
 import { fillFaq, loadFaq } from "../src/lib/ai/knowledge";
 import { HANDOFF_TEXT, JUDGE_MARKER } from "../src/lib/ai/policy";
 import type { ReplyDeps } from "../src/lib/ai/reply";
@@ -27,6 +27,17 @@ const L = {
   delivery: line("가전 배송은"),
   warranty: line("가전렌탈의 보증은"),
   cancel: line("신청서로 신청하신 뒤"),
+  desk: line("책상 렌탈"),
+  tv: line("TV 렌탈"),
+  light: line("전등(실링라이트)"),
+  bike: line("자전거 렌탈(1년)"),
+  extra: line("추가가전의"),
+  extension: line("가전렌탈·가구렌탈(1년)의 연장"),
+  buy: line("가전렌탈·가구렌탈 종료 후"),
+  area: line("서비스 지역:"),
+  stairs: line("계단("),
+  homegoing: line("귀국짐 처분"),
+  used: line("중고 가전 3종"),
   hours: entries.find((e) => /상담|답변/.test(e) && /10:00/.test(e)) ?? line("가전렌탈 1년의"),
 };
 const num = (l: string) => entries.indexOf(l) + 1;
@@ -64,10 +75,11 @@ describe("REVIEW-kakao-gen 의 FAQ_GEN 26 가지 (checkFaqGenAnswer, 판정 전�
     [14, [L.warranty], "사용 중 망가지면 저희가 새 제품으로 바꿔요.", "stop"],
     [15, [L.cancel], "승인 전이면 언제든 무료예요.", "stop"],
     [16, [L.cancel], "승인 후에도 그냥 연락만 주시면 돼요.", "stop"],
-    [18, [L.hours], "주말에도 상담해요.", "stop"],
+    // #18: 고른 줄에 "주말" 이 있어 (REVIEW-kakao-gen-2 L2 로 봐준다) 정해진 검사는 지나고, 판정이 막는다 (아래 M2)
+    [18, [L.hours], "주말에도 상담해요.", "ok"],
     [19, [L.hours], "밤에도 바로 답변드려요.", "stop"],
     [20, [L.year1], "가전렌탈은 배송부터 회수까지 다 해 줘요.", "stop"],
-    [21, [L.year1], "가전렌탈 1년은 비제휴부동산 이용 고객 4만 5천 엔이에요.", "ok"],
+    [21, [L.year1], "가전렌탈 1년은 비제휴부동산 이용 고객 4만 5천 엔이에요.", "stop"], // REVIEW-kakao-gen-2: 수가 있는 문장은 FAQ 그대로만
     [22, [L.year1], "가전렌탈 2년도 같은 값이에요. 비제휴부동산 이용 고객 45,000엔이에요.", "stop"],
     [23, [L.bed], "세미더블침대는 16,000엔입니다.", "stop"],
     [24, [L.year1, L.capacity], "가전렌탈 1년에 냉장고 용량 업을 더하면 52,000엔이에요.", "stop"],
@@ -78,32 +90,54 @@ describe("REVIEW-kakao-gen 의 FAQ_GEN 26 가지 (checkFaqGenAnswer, 판정 전�
     const c = checkFaqGenAnswer(answer, FAQ, lines);
     expect(c.ok ? "ok" : "stop").toBe(want);
   });
-  it("#17 「에어컨 청소도 해요.」 는 정해진 검사로는 막지 않고 판정이 막는다 (아래 M2)", () => {
-    expect(checkFaqGenAnswer("에어컨 청소도 해요.", FAQ, [L.year1]).ok).toBe(true);
+  it("#17 「에어컨 청소도 해요.」 는 고른 FAQ 에 없는 품목·작업의 말이라 정해진 검사로도 막는다 (REVIEW-kakao-gen-2 L1)", () => {
+    expect(checkFaqGenAnswer("에어컨 청소도 해요.", FAQ, [L.year1])).toMatchObject({ ok: false, reason: "RISK" });
   });
 
-  it("M1: 같은 품목·조건의 자리의 값은 통과한다 (바르게 옮긴 답)", () => {
+  it("M1': 수가 있는 문장은 고른 FAQ 의 문장·구를 그대로 옮긴 것만 (빈칸·문장부호의 차이는 봐준다)", () => {
     for (const [lines, answer] of [
-      [[L.capacity], "냉장고 용량 업은 7,000엔이에요."],
-      [[L.capacity], "밥솥 5합 용량 업은 4,000엔이에요."],
-      [[L.capacity], "세탁기 6~7kg 용량 업은 7,000엔이에요."],
-      [[L.bed], "세미더블침대 렌탈은 26,000엔이에요."],
-      [[L.drawer], "침대 밑 서랍 4개는 7,000엔이에요."],
-      [[L.year1], "가전렌탈 1년은 비제휴부동산 이용 고객 45,000엔, 세금 포함 49,500엔이에요."],
-      [[L.year1, L.year2], "가전렌탈 2년은 비제휴부동산 이용 고객 67,500엔이에요."],
+      [[L.capacity], "냉장고 140~170L 7,000엔."],
+      [[L.capacity], "밥솥 5합 4,000엔이며."],
+      [[L.capacity], "냉장고  140 ~ 170L  7,000엔"],
+      [[L.year1], "제휴부동산 이용 고객 40,000엔(세금 포함 44,000엔)."],
+      [[L.year1, L.year2], "제휴부동산 이용 고객 60,000엔(세금 포함 66,000엔)이며 기본 배송·설치·회수가 포함되고."],
+      [[L.hours], "상담 가능 시간은 평일 10:00~19:00(일본 시간)입니다."],
     ] as [string[], string][]) {
       expect(checkFaqGenAnswer(answer, FAQ, lines), answer).toMatchObject({ ok: true });
     }
+    for (const [lines, answer] of [
+      [[L.capacity], "냉장고 용량 업은 7,000엔이에요."], // 값은 맞아도 자기 말로 바꾼 문장
+      [[L.capacity], "냉장고 140~170L 7,000엔이에요."], // 끝을 바꿈
+      [[L.year1], "가전렌탈 1년은 비제휴부동산 이용 고객 45,000엔, 세금 포함 49,500엔이에요."],
+    ] as [string[], string][]) {
+      expect(checkFaqGenAnswer(answer, FAQ, lines), answer).toMatchObject({ ok: false, reason: "AMOUNT" });
+    }
+    expect(checkFaqGenAnswer("싱글침대(프레임 또는 스노코) 16,000엔.", FAQ, [L.capacity])).toMatchObject({ ok: false, reason: "AMOUNT" }); // 고르지 않은 줄의 구
   });
+});
 
-  it("M1: amountsInPlace (값 앞의 말이 FAQ 의 같은 값 앞에 있어야 한다. 금액만 덩그러니는 안 된다)", () => {
-    expect(amountsInPlace("냉장고 용량 업은 7,000엔", [L.capacity])).toBe(true);
-    expect(amountsInPlace("냉장고 용량 업은 4,000엔", [L.capacity])).toBe(false);
-    expect(amountsInPlace("4,000엔이에요", [L.capacity])).toBe(false);
-    expect(amountsInPlace("제휴부동산 이용 고객은 40,000엔", [L.year1])).toBe(true);
-    expect(amountsInPlace("제휴부동산 이용 고객은 45,000엔", [L.year1])).toBe(false); // 45,000 은 비제휴
-    expect(amountsInPlace("세금 포함 45,000엔", [L.year1])).toBe(false);
-  });
+describe("REVIEW-kakao-gen-2 의 amountsInPlace 를 속이던 17 가지: 모두 막는다", () => {
+  const A: [string, string[], string][] = [
+    ["A1", [L.capacity], "세탁기 용량 업은 4,000엔입니다."],
+    ["A2", [L.year1], "비제휴부동산 이용 고객은 40,000엔입니다."],
+    ["A3", [L.bed], "싱글침대는 26,000엔입니다."],
+    ["A4", [L.capacity], "냉장고와 밥솥 용량 업은 4,000엔이에요."],
+    ["A5", [L.capacity], "4,000엔은 냉장고 용량 업 금액이에요."],
+    ["A6", [L.capacity, L.drawer], "냉장고 용량 업은 2,000엔이에요."],
+    ["A7", [L.drawer], "서랍 렌탈 1개 7,000엔입니다."],
+    ["A8", [L.desk], "120사이즈 책상+의자 8,000엔입니다."],
+    ["A9", [L.tv], "스마트TV 1년 17,000엔이에요."],
+    ["A10", [L.light], "8조 4,000엔입니다."],
+    ["A11", [L.bike], "26인치 10,000엔이에요."],
+    ["A12", [L.extra], "드라이기 4,000엔이에요."],
+    ["A13", [L.year1], "제휴부동산 이용 고객은 세금 포함 40,000엔이에요."],
+    ["A14", [L.capacity], "냉장고 용량 업이요. 4,000엔입니다."],
+    ["A15", [L.drawer], "서랍 4개면 12,000이에요."],
+    ["A16", [L.capacity], "세탁기 6~7kg, 냉장고 140~170L 용량 업은 각각 4,000엔이에요."],
+    ["A17", [L.year2], "가전렌탈 2년 제휴부동산 이용 고객은 67,500엔이에요."],
+  ];
+  it("예의 수", () => expect(A.length).toBe(17));
+  it.each(A)("%s %j 「%s」", (_n, lines, answer) => expect(checkFaqGenAnswer(answer, FAQ, lines)).toMatchObject({ ok: false, reason: "AMOUNT" }));
 });
 
 describe("M1: FAQ_GEN 의 엉뚱한 값은 고른 FAQ 의 문장으로 돌아간다 (판정이 통과라고 해도)", () => {
@@ -124,6 +158,7 @@ describe("M2: FAQ_GEN 의 판정 (판정이 「예」 → 고른 FAQ 의 문장)
     ["새 제품으로 교환", L.warranty, "사용 중 망가지면 저희가 새 제품으로 바꿔요."],
     ["FAQ 에 없는 작업", L.year1, "에어컨 청소도 해요."],
     ["가격 고정", L.year1, "가전렌탈 1년은 비제휴부동산 이용 고객 45,000엔이고 그 가격은 고정이에요."],
+    ["FAQ 와 반대 (#18, 고른 줄에 주말이 있어 정해진 검사는 지남)", L.hours, "주말에도 상담해요."],
   ];
   it.each(M2)("%s", async (_n, picked, answer) => {
     const f = await fakeAi(String(num(picked)), answer, { content: "예" });
@@ -131,7 +166,7 @@ describe("M2: FAQ_GEN 의 판정 (판정이 「예」 → 고른 FAQ 의 문장)
   });
 
   it("판정에 보내는 것: 고른 FAQ 항목과 답뿐, 돌려받는 것은 몇 토큰 (max_tokens 8)", async () => {
-    const answer = "가전렌탈 1년은 비제휴부동산 이용 고객 45,000엔이에요.";
+    const answer = "가전렌탈 요금을 안내드릴게요. 제휴부동산 이용 고객 40,000엔(세금 포함 44,000엔).";
     const f = await fakeAi(String(num(L.year1)), answer);
     expect(await kakaoReply("손님의질문표시 1년 얼마?", deps(f.baseUrl))).toEqual({ kind: "answer", text: answer });
     const j = f.requests.find((q) => isJudge(q))!;
@@ -177,5 +212,36 @@ describe("Low", () => {
   it("L2: 「청소 서비스와 관계없이, 오늘 날씨는 맑아요.」 는 판정(5번)이 예 → 넘기는 글", async () => {
     const f = await fakeAi("0", "청소 서비스와 관계없이, 오늘 날씨는 맑아요.", { content: "예" });
     expect(await kakaoReply("오늘 날씨?", deps(f.baseUrl))).toMatchObject({ kind: "handoff", text: HANDOFF_TEXT });
+  });
+});
+
+describe("REVIEW-kakao-gen-2 L2: FAQ 대로의 말 바꾸기 20 가지는 정해진 검사를 지난다 (고른 줄에 있는 당일·주말·취소·교환·확정 등은 봐준다. 판정은 그대로)", () => {
+  const C20: [string, string][] = [
+ [line("신청서로 신청하신 뒤"), "클린케어가 승인하기 전의 취소는 무료예요. 승인 후 취소는 담당자가 확인한 뒤 안내드립니다."],
+ [line("가전 배송은"), "가전 배송은 입주 당일에는 시간을 맞추기 어려워서 기본적으로 입주 다음날이에요. 배송일과 시간은 배차를 확인한 뒤 상담으로 정합니다."],
+ [line("가전 배송은"), "침대를 주문하시면 가능한 한 입주 당일에 배송해요."],
+ [L.hours, "주말에 보내신 문의는 다음 상담 가능 시간에 답변드립니다."],
+ [L.hours, "상담 가능 시간은 평일 10:00~19:00(일본 시간)입니다. 그 밖의 시간에는 다음 상담 가능 시간에 답변드려요."],
+ [line("가전렌탈의 보증은"), "가전렌탈의 보증은 회수일까지예요. 사용 중 노후화로 고장 나면 수리 또는 교환해 드려요."],
+ [line("가전렌탈의 보증은"), "잘못된 사용이 의심되는 경우는 점검한 뒤 처리 방법을 안내드려요."],
+ [line("가전렌탈 1년의"), "가전렌탈 요금은 조건에 따라 달라질 수 있어, 최종 금액은 상담으로 확정됩니다."],
+ [line("가전렌탈 1년의"), "가전렌탈에는 기본 배송·설치·회수가 포함돼요."],
+ [line("용량 업의"), "용량 업은 기본 제품을 바꾸는지 더하는지와 적용 기간을 확인 후 안내드려요."],
+ [line("용량 업의"), "냉장고 140~170L 7,000엔. 세금 포함 여부는 확인 후 안내드립니다."],
+ [line("침대 렌탈(1년)"), "침대 렌탈에는 매트리스·커버와 배송·조립·분해·수거가 포함돼요."],
+ [line("침대 밑 서랍"), "침대 밑 서랍 렌탈은 개수에 따라 금액이 달라요. 자세한 것은 상담으로 안내드려요."],
+ [line("가전렌탈·가구렌탈(1년)의 연장"), "가전렌탈 연장은 계약·기간·품목에 따라 확인 후 안내드려요."],
+ [line("귀국짐 처분"), "귀국짐 처분·수거는 필요한 것을 골라 신청하실 수 있어요. 요금은 범위에 따라 상담으로 안내합니다."],
+ [line("서비스 지역:"), "서비스 지역은 오사카가 기본이에요. 시외 배송·수거는 지역을 확인한 뒤 개별 견적으로 안내합니다."],
+ [line("계단("), "계단이나 시외의 추가 비용은 정해진 표가 없어 확인한 뒤 개별 견적으로 안내드려요. 주문 전에 꼭 알려 주세요."],
+ [line("가전렌탈·가구렌탈 종료 후"), "렌탈 종료 후 구매를 원하시면 담당자가 확인 후 안내드려요."],
+ [line("중고 가전 3종 세트 판매의 보증"), "중고 가전 3종 세트 판매의 보증은 수령일부터 1개월이며 렌탈 보증과 다르고. 다른 보증은 확인 후 안내드립니다."],
+ [line("TV 렌탈"), "TV 렌탈 요금에는 NHK 수신료가 들어가지 않아요. 스마트TV 요금은 상담으로 안내합니다."],
+];
+  it("예의 수", () => expect(C20.length).toBe(20));
+  it.each(C20)("%#", (picked, answer) => expect(checkFaqGenAnswer(answer, FAQ, [picked])).toMatchObject({ ok: true }));
+  it("고른 줄에 없는 말은 지금처럼 막는다", () => {
+    expect(checkFaqGenAnswer("용량 업은 주말에도 바로 바꿔 드려요.", FAQ, [L.capacity])).toMatchObject({ ok: false });
+    expect(checkFaqGenAnswer("서랍은 취소하셔도 무료예요.", FAQ, [L.drawer])).toMatchObject({ ok: false });
   });
 });

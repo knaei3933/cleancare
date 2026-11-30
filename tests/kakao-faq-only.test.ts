@@ -103,8 +103,8 @@ describe("selectFaqReply", () => {
 });
 
 describe("handleKakaoSkill: 늘 faq-only (FAQ 문장만 나간다)", () => {
-  async function kakao(select: FakeReply) {
-    const { f, reply } = await fake(select, { content: "기본 청소의 요금은 15,000엔이에요. 자세한 것은 신청서로 받습니다." });
+  async function kakao(select: FakeReply, other: FakeReply = { content: "기본 청소는 15,000엔입니다. 자세한 것은 신청서로 받습니다." }) {
+    const { f, reply } = await fake(select, other);
     const config = kakaoConfigFromEnv({ KAKAO_SKILL_ENABLED: "true", KAKAO_SKILL_SECRET: SECRET });
     const d: KakaoDeps = { config, reply, limiter: new RateLimiter(10, 60_000), deadlineMs: 2000, postCallback: async () => {} };
     const body = JSON.stringify({ userRequest: { utterance: "기본 청소 얼마예요?", user: { id: "u1" } } });
@@ -114,11 +114,12 @@ describe("handleKakaoSkill: 늘 faq-only (FAQ 문장만 나간다)", () => {
 
   it("고른 FAQ 를 근거로 AI 가 답을 쓴다 (고르기 1 + 답 1 + 판정 1)", async () => {
     const { f, r } = await kakao({ content: "2" });
-    expect(r.json).toEqual(simple("기본 청소의 요금은 15,000엔이에요. 자세한 것은 신청서로 받습니다."));
+    expect(r.json).toEqual(simple("기본 청소는 15,000엔입니다. 자세한 것은 신청서로 받습니다."));
     expect(f.requests.map((q) => (isSelect(q) ? "select" : isJudge(q) ? "judge" : "gen"))).toEqual(["select", "gen", "judge"]);
   });
   it("맞는 것이 없으면 담당자 글", async () => {
-    expect((await kakao({ content: "0" })).r.json).toEqual(simple(HANDOFF_TEXT));
+    // 자유 답이 FAQ 에 없는 수를 쓰면 넘긴다
+    expect((await kakao({ content: "0" }, { content: "기본 청소의 요금은 15,000엔이에요." })).r.json).toEqual(simple(HANDOFF_TEXT));
   });
   it("설정에 답의 모양(replyMode)이 없다 (llm 의 길이 남아 있지 않다)", () => {
     // botId 는 KAKAO_BOT_ID (선택, 부르는 봇의 확인), botIdInvalid 는 그 설정의 잘못 (REVIEW-kakao-fix L1). 답의 모양을 고르는 키는 없다

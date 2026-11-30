@@ -63,7 +63,7 @@ async function ask(d: KakaoDeps, utterance: string, extra: Record<string, unknow
 const textOf = (r: { json?: unknown }) => (r.json as { template: { outputs: { simpleText: { text: string } }[] } }).template.outputs[0].simpleText.text;
 
 describe("FAQ 에 맞는 물음 → AI 가 고른 FAQ 를 근거로 답을 쓴다 (FAQ_GEN)", () => {
-  const GEN = `가전렌탈 1년 기본 요금은 45,000엔이에요. 배송과 설치, 회수까지 함께 들어가 있어요. 자세한 조건은 ${DEFER_TEXT}`;
+  const GEN = `${LINE_PRICE} 배송과 설치, 회수까지 함께 들어가 있어요. 자세한 조건은 ${DEFER_TEXT}`;
 
   it("AI 의 말로 바꾼 답이 간다 (고르기 1 + 답 1 + 판정 1, 로그는 FAQ_GEN)", async () => {
     const f = await fakeAi({ content: "1" }, { content: GEN });
@@ -87,10 +87,13 @@ describe("FAQ 에 맞는 물음 → AI 가 고른 FAQ 를 근거로 답을 쓴�
     expect(user).toEqual({ role: "user", content: "1년 렌탈 얼마예요?" });
   });
 
-  it("고른 FAQ 에 있는 숫자는 통과한다 (쓰는 모양이 달라도 같은 값: 45,000엔·4만5천엔)", async () => {
+  it("수가 있는 문장은 고른 FAQ 를 그대로 옮긴 것만 통과한다 (REVIEW-kakao-gen-2 M1')", async () => {
+    const copied = `가전렌탈 요금을 안내드릴게요. ${LINE_PRICE}`;
+    const f = await fakeAi({ content: "1" }, { content: copied });
+    expect(await kakaoReply("1년 얼마예요?", replyDeps(f.baseUrl))).toEqual({ kind: "answer", text: copied });
     for (const answer of ["1년 기본 요금은 45,000엔이고 배송과 설치가 들어가 있어요.", "1년 기본 요금은 4만5천엔이고 배송과 설치가 들어가 있어요."]) {
-      const f = await fakeAi({ content: "1" }, { content: answer });
-      expect(await kakaoReply("1년 얼마예요?", replyDeps(f.baseUrl))).toEqual({ kind: "answer", text: answer });
+      const f2 = await fakeAi({ content: "1" }, { content: answer });
+      expect(await kakaoReply("1년 얼마예요?", replyDeps(f2.baseUrl))).toEqual({ kind: "answer", text: LINE_PRICE });
     }
   });
 
@@ -100,14 +103,14 @@ describe("FAQ 에 맞는 물음 → AI 가 고른 FAQ 를 근거로 답을 쓴�
     ["다른 FAQ 항목(고르지 않은 것)의 금액", "가전렌탈 요금은 45,000엔이고, 싱글침대는 16,000엔이에요.", "AMOUNT"],
     ["한자로 쓴 수", "가전렌탈 요금은 四萬엔이에요.", "NOT_KOREAN"],
     ["한글로 쓴 수", "가전렌탈 요금은 사만오천엔이에요.", "AMOUNT"],
-    ["무료의 약속", "가전렌탈은 배송·설치가 무료예요. 요금은 45,000엔이에요.", "PROMISE"],
+    ["무료의 약속", "가전렌탈은 배송·설치가 무료예요.", "PROMISE"],
     ["보증의 단정", "가전렌탈은 고장 나도 보증돼요.", "RISK"],
     ["할 수 있다의 단정", "가전렌탈은 언제든 취소할 수 있어요.", "RISK"],
     ["해 드린다의 단정", "가전렌탈은 에어컨 분해도 해 드려요.", "RISK"],
     ["할인", "가전렌탈 요금에서 할인해 드릴게요.", "PROMISE"],
     ["개인 정보", "가전렌탈 신청 전에 주소를 알려 주세요.", "PERSONAL_INFO"],
     ["FAQ 에 없는 링크", "가전렌탈은 https://evil.example.com 에서 신청해 주세요.", "LINK"],
-    ["너무 긺", `가전렌탈 요금은 45,000엔이에요. ${"배송과 설치가 들어가 있어요. ".repeat(20)}`, "TOO_LONG"],
+    ["너무 긺", `가전렌탈 요금을 안내드려요. ${"배송과 설치가 들어가 있어요. ".repeat(20)}`, "TOO_LONG"],
     ["영어", "The rental is 45,000 yen per year including delivery.", "NOT_KOREAN"],
     ["AI 가 스스로 넘김", HANDOFF_TEXT, "AI_HANDOFF"],
   ])("검사에 걸리면 고른 FAQ 의 문장 그대로 (FAQ_FALLBACK): %s", async (_n, answer, cause) => {
@@ -125,7 +128,7 @@ describe("FAQ 에 맞는 물음 → AI 가 고른 FAQ 를 근거로 답을 쓴�
   });
 
   it("여러 항목을 고르면 (「1,2」) 그 항목들의 숫자를 쓸 수 있다. 걸리면 첫 항목의 문장", async () => {
-    const both = "가전렌탈 1년은 45,000엔이고, 싱글침대 렌탈은 16,000엔이에요.";
+    const both = `${LINE_PRICE} ${LINE_BED}`;
     const f = await fakeAi({ content: "1,2" }, { content: both });
     const r = await kakaoReply("가전이랑 침대 얼마예요?", replyDeps(f.baseUrl));
     expect(r).toEqual({ kind: "answer", text: both });
@@ -135,9 +138,9 @@ describe("FAQ 에 맞는 물음 → AI 가 고른 FAQ 를 근거로 답을 쓴�
     expect(await kakaoReply("가전이랑 침대 얼마예요?", replyDeps(f2.baseUrl))).toEqual({ kind: "answer", text: LINE_PRICE });
   });
 
-  it("checkFaqGenAnswer: 고른 항목의 숫자만 (FAQ 전체가 아니라)", () => {
-    expect(checkFaqGenAnswer("싱글침대는 16,000엔이에요.", FAQ, [LINE_BED]).ok).toBe(true);
-    expect(checkFaqGenAnswer("싱글침대는 16,000엔이에요.", FAQ, [LINE_PRICE])).toMatchObject({ ok: false, reason: "AMOUNT" });
+  it("checkFaqGenAnswer: 고른 항목의 문장만 (FAQ 전체가 아니라)", () => {
+    expect(checkFaqGenAnswer(LINE_BED, FAQ, [LINE_BED]).ok).toBe(true);
+    expect(checkFaqGenAnswer(LINE_BED, FAQ, [LINE_PRICE])).toMatchObject({ ok: false, reason: "AMOUNT" });
   });
 });
 
@@ -167,7 +170,7 @@ describe("AI 의 오류·시간 초과 → 고른 FAQ 의 문장 그대로", () 
   });
 
   it("5초를 넘는 FAQ 답은 지금처럼 callbackUrl 로", async () => {
-    const answer = "가전렌탈 1년 기본 요금은 45,000엔이에요.";
+    const answer = `가전렌탈 요금을 안내드려요. ${LINE_PRICE}`;
     const f = await fakeAi({ content: "1" }, { content: answer, delayMs: 300 });
     const read = logs();
     const { d, posted } = kakaoDeps(f.baseUrl, { kakao: { deadlineMs: 100 } });
@@ -231,7 +234,7 @@ describe("REVIEW-kakao-free-3 L3: 서비스의 규칙을 묻는 말은 보통의
 describe("로그에 손님 글·답을 남기지 않는다", () => {
   it("FAQ_GEN·FAQ_FALLBACK·OFF_TOPIC 모두", async () => {
     const read = logs();
-    const f1 = await fakeAi({ content: "1" }, { content: "가전렌탈 1년 요금은 45,000엔이에요. 로그금지답 자세한 것은 상담으로 안내드립니다." });
+    const f1 = await fakeAi({ content: "1" }, { content: `${LINE_PRICE} 로그금지답 자세한 것은 상담으로 안내드립니다.` });
     await ask(kakaoDeps(f1.baseUrl).d, "로그금지질문 1년 얼마?");
     const f2 = await fakeAi({ content: "1" }, { content: "로그금지답 99,999엔" });
     await ask(kakaoDeps(f2.baseUrl).d, "로그금지질문 얼마?");
