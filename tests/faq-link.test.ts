@@ -3,7 +3,7 @@ import path from "node:path";
 import { applyUrlFromEnv, APPLY_URL_FALLBACK, faqForPrompt, fillFaq, findLinks, KAKAO_CHAT_URL } from "../src/lib/ai/knowledge";
 import { aiRuntime } from "../src/lib/ai/runtime";
 import { faqEntries } from "../src/lib/ai/faq-select";
-import { checkAnswer } from "../src/lib/ai/policy";
+import { answerIssues, checkAnswer } from "../src/lib/ai/policy";
 
 /**
  * FAQ 의 신청서 링크는 손으로 적지 않고 설정에서 채운다 (task_893b9374af28).
@@ -163,4 +163,40 @@ describe("REVIEW-faqlink 의 직し", () => {
     expect(faqEntries(faq)).toEqual(["좋은 줄입니다."]);
     expect(checkAnswer("신청서: {{APPLY_LINK}}", faq)).toMatchObject({ ok: false, reason: "PLACEHOLDER" });
   });
+});
+
+/** 재검수 (REVIEW-faqlink.md 「再検収」) 의 Low 3 (기대값은 재검수의 「直しの 案」에서) */
+describe("재검수 R-L1·R-L3·R-L4", () => {
+  it.each(["https://[::10.10.10.3]", "https://[64:ff9b::10.10.10.3]", "https://[64:ff9b::a0a:a03]:3330", "https://[2001:db8::1]", "https://[2400:cb00::1]"])(
+    "R-L1: IPv6 주소의 APP_BASE_URL 은 모두 쓰지 않는다: %s",
+    (v) => {
+      expect(applyUrlFromEnv({ APP_BASE_URL: v })).toBeNull();
+    },
+  );
+
+  it.each(["::10.10.10.3", "[::1]", "64:ff9b::a0a:a03"])("R-L1: IPv6 모양의 PUBLIC_HOSTNAME 도 쓰지 않는다: %s", (v) => {
+    expect(applyUrlFromEnv({ PUBLIC_HOSTNAME: v })).toBeNull();
+  });
+
+  it("R-L3: 허락된 링크 + 한글 + 경로(/ ? # \\ %)는 링크의 이어짐으로 보고 막는다", () => {
+    const faq = faqWith({ PUBLIC_HOSTNAME: "apply.example.jp" });
+    for (const tail of ["가/../admin", "가?x=1", "가#a", "가\\..\\admin", "가%2F..%2Fadmin"]) {
+      const a = `신청서는 https://apply.example.jp/apply${tail} 에서 적어 주세요.`;
+      expect(checkAnswer(a, faq).ok, tail).toBe(false);
+      // 막힌 이유 가운데 LINK 가 있다 ("%" 는 PROMISE 로도 걸리므로 첫째 이유만 보지 않는다)
+      expect(answerIssues(a, faq).map((i) => i.reason), tail).toContain("LINK");
+    }
+    // 조사만이면 그대로 통과 (앞의 L3)
+    expect(checkAnswer("신청서는 https://apply.example.jp/apply에서 적어 주세요.", faq).ok).toBe(true);
+    expect(checkAnswer(`문의는 ${KAKAO_CHAT_URL}으로 보내 주세요. 감사합니다.`, faq).ok).toBe(true);
+  });
+
+  it.each(["- 신청: {{APPLY_URL}", "- 신청: {APPLY_URL}}", "- 신청: {{ APPLY", "- 신청: APPLY_URL", "- 신청: apply_url 입니다", "- 신청: }} 끝"])(
+    "R-L4: 「{{」·「}}」·APPLY_URL 이 남은 줄은 손님에게 나가는 항목에서 뺀다: %s",
+    (line) => {
+      const faq = fillFaq(`## x\n- 좋은 줄입니다.\n${line}`, null);
+      expect(faqEntries(faq)).toEqual(["좋은 줄입니다."]);
+      expect(checkAnswer(line.slice(2), faq)).toMatchObject({ ok: false, reason: "PLACEHOLDER" });
+    },
+  );
 });

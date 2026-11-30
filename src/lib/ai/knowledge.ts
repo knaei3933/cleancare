@@ -23,8 +23,8 @@ export function faqForPrompt(faq: string): string {
 export const APPLY_URL_MARK = "{{APPLY_URL}}";
 /** 빈칸·대소문자가 달라도 같은 자리로 본다 (REVIEW-faqlink L4: "{{ APPLY_URL }}") */
 const APPLY_URL_MARK_RE = /\{\{\s*APPLY_URL\s*\}\}/gi;
-/** 바꾸고도 남은 "{{…}}" (잘못 적은 자리). 이 줄은 손님에게 내보내지 않는다 */
-export const LEFTOVER_MARK_RE = /\{\{[^{}]*\}\}/;
+/** 바꾸고도 남은 자리의 조각 ("{{"·"}}"·APPLY_URL: 잘못 적은 자리, 재검수 R-L4 의 "{{APPLY_URL}"). 이 줄은 손님에게 내보내지 않는다 */
+export const LEFTOVER_MARK_RE = /\{\{|\}\}|APPLY_URL/i;
 /** 손님이 열 수 있는 https 공개 주소가 없을 때 자리에 넣는 문장 */
 export const APPLY_URL_FALLBACK = "신청서 링크는 카카오톡 채팅으로 보내 드립니다.";
 /** 주소가 있을 때 자리에 넣는 문장 (주소 뒤를 띄어 써서 링크가 조사와 붙지 않게) */
@@ -45,10 +45,9 @@ function isInternalHost(host: string): boolean {
     const [a, b] = [Number(v4[1]), Number(v4[2])];
     return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
   }
-  if (h.includes(":")) {
-    // REVIEW-faqlink L1: IPv4 를 안에 가진 IPv6 (::ffff:10.10.10.3 → [::ffff:a0a:a03]) 는 모두 쓰지 않는다
-    return h === "::1" || h === "::" || h.startsWith("::ffff:") || /^(fc|fd|fe8|fe9|fea|feb)/.test(h);
-  }
+  // REVIEW-faqlink L1·재검수 R-L1: IPv6 주소는 모두 쓰지 않는다 (::ffff:·::10.10.10.3·64:ff9b:: NAT64 처럼 사내 IPv4 를 품은 모양이 많고,
+  // 손님용 링크에 IPv6 주소를 그대로 쓸 일이 없다)
+  if (h.includes(":")) return true;
   return false;
 }
 
@@ -100,7 +99,14 @@ const DOMAIN_RE = /(?<![a-z0-9@._-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][
 
 /** 글 속의 링크 (FAQ 에 있는 링크만 말할 수 있다) */
 export function findLinks(text: string): string[] {
-  return [...normalizeText(text).matchAll(LINK_RE)].map((m) => m[0].replace(/[.,!?。]+$/, ""));
+  const t = normalizeText(text);
+  return [...t.matchAll(LINK_RE)].map((m) => {
+    // 재검수 R-L3: 한글 뒤에 경로·쿼리의 글자(/ ? # \ %)가 이어지면 조사가 아니라 링크의 이어짐 ("…/apply가/../admin").
+    // 빈칸까지를 한 링크로 보아, 허락된 링크와 다르게 만든다
+    const after = t.slice((m.index ?? 0) + m[0].length);
+    const tail = /^[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]+[/?#\\%]\S*/.exec(after);
+    return (tail ? m[0] + tail[0] : m[0]).replace(/[.,!?。]+$/, "");
+  });
 }
 
 /** 글 속의 도메인 모양 (scheme 이 없어도: "www.evil.example"·"open.kakao.com/o/…") — 재검수 R1 */
