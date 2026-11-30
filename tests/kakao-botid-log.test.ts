@@ -8,6 +8,7 @@ import {
   kakaoConfigFromEnv,
   logAuthFailLocked,
   LOCK_LOG_EVERY_MS,
+  MAX_BOT_ID_CHARS,
   normalizeBotId,
   resetAuthFailLockLog,
   SECRET_HEADER,
@@ -82,6 +83,34 @@ describe("bot.id 의 맞추기 (앞뒤 공백·끝의 ! 를 뗀 뒤 비교)", ()
     expect(normalizeBotId(`ab!cd!`)).toBe("ab!cd");
     expect(normalizeBotId("  ")).toBeNull();
     expect(normalizeBotId(5)).toBeNull();
+  });
+
+  it("M1: 길이 위(64자)를 넘으면 맞추지 않는다 (끝의 ! 를 떼면 같아지는 값이라도)", () => {
+    expect(MAX_BOT_ID_CHARS).toBe(64);
+    const padded = SCREEN_ID + "!".repeat(MAX_BOT_ID_CHARS - SCREEN_ID.length); // 딱 64자
+    expect(botIdMatches(padded, SCREEN_ID)).toBe(true);
+    expect(botIdMatches(`${padded}!`, SCREEN_ID)).toBe(false); // 65자
+    expect(normalizeBotId(" ".repeat(MAX_BOT_ID_CHARS + 1))).toBeNull();
+  });
+
+  it("M1: 「! 가 65,000개 + x」 도 바로 끝난다 (정규식의 되짚기 없음)", () => {
+    const evil = `${"!".repeat(65_000)}x`;
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) {
+      expect(normalizeBotId(evil)).toBeNull();
+      expect(normalizeBotId(`${"!".repeat(MAX_BOT_ID_CHARS - 1)}x`)).toBe(`${"!".repeat(MAX_BOT_ID_CHARS - 1)}x`);
+    }
+    expect(performance.now() - t0).toBeLessThan(50);
+  });
+
+  it("M1: 그 몸을 handleKakaoSkill 에 보내도 바로 403 (AI 를 부르지 않는다)", async () => {
+    const { d, fake } = await deps();
+    const evil = body(`${"!".repeat(65_000)}x`, "요금?");
+    expect(Buffer.byteLength(evil)).toBeLessThan(64 * 1024);
+    const t0 = performance.now();
+    for (let i = 0; i < 3; i++) expect(await handleKakaoSkill({ secretHeader: SECRET, body: evil }, d)).toEqual({ status: 403 });
+    expect(performance.now() - t0).toBeLessThan(100);
+    expect(fake.requests).toHaveLength(0);
   });
 
   it("KAKAO_BOT_ID 는 같은 모양으로 읽는다 (비우면 확인하지 않는다)", () => {

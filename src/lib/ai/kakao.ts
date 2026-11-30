@@ -77,14 +77,20 @@ export function kakaoConfigFromEnv(env: Record<string, string | undefined>): Kak
   };
 }
 
+/** bot.id 의 길이 위 (카카오의 bot.id 는 25자 안팎). 넘으면 맞추지 않고 그대로 맞지 않음(403) */
+export const MAX_BOT_ID_CHARS = 64;
+
 /**
  * bot.id 를 같은 모양으로: 앞뒤 공백을 지우고 끝의 "!" 를 뗀다 (카카오가 몸에 보내는 bot.id 는 화면의 ID 끝에 "!" 가 붙는 등 모양이 다르다).
- * 문자열이 아니거나 남는 것이 없으면 null.
+ * 문자열이 아니거나, MAX_BOT_ID_CHARS 보다 길거나, 남는 것이 없으면 null.
+ * REVIEW-kakao-fix M1: 정규식(/!+$/)은 "!" 가 이어진 뒤 다른 글자가 오면 시간이 길이의 제곱으로 늘었다. 길이를 먼저 보고, 끝에서부터 세어 뗀다.
  */
 export function normalizeBotId(v: unknown): string | null {
-  if (typeof v !== "string") return null;
-  const t = v.trim().replace(/!+$/, "").trim();
-  return t || null;
+  if (typeof v !== "string" || v.length > MAX_BOT_ID_CHARS) return null;
+  const t = v.trim();
+  let end = t.length;
+  while (end > 0 && t.charCodeAt(end - 1) === 0x21 /* ! */) end--;
+  return t.slice(0, end).trim() || null;
 }
 
 /** 몸의 bot.id 와 설정의 봇 ID 가 같은가 (둘 다 normalizeBotId 한 뒤에 비교. 설정이 없으면 늘 false) */
