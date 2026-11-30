@@ -62,13 +62,14 @@ async function run(d: KakaoDeps, utterance: string = UTTER, extra: Record<string
 }
 
 describe("kakao skill: reply 의 한 줄 로그", () => {
+  // NO_MATCH 의 뒤에는 자유 답(kakao-reply.ts)이 돈다. 이 가짜 AI 는 자유 답에 "x" 라고 답하므로 NOT_KOREAN 으로 넘긴다 (이유 FREE_NOT_KOREAN)
   it.each<[string, FakeReply | null, string, Partial<ReplyDeps>?]>([
     ["AI 가 번호를 골라 FAQ 그대로", { content: "2" }, "kind=answer reason=FAQ path=sync ms=# faq=2 ai=number"],
     ["품목 없는 가격 물음 (AI 를 부르지 않음)", null, "kind=answer reason=FAQ path=sync ms=# ai=price_overview"],
-    ["AI 가 0", { content: "0" }, "kind=handoff reason=NO_MATCH path=sync ms=# faq=0 ai=number"],
-    ["AI 가 범위 밖 번호", { content: "99" }, "kind=handoff reason=NO_MATCH path=sync ms=# faq=99 ai=number"],
-    ["AI 가 숫자가 아닌 글", { content: "로그금지AI 할인해 드릴게요" }, "kind=handoff reason=NO_MATCH path=sync ms=# ai=not_number"],
-    ["AI 가 빈 답", { content: "" }, "kind=handoff reason=NO_MATCH path=sync ms=# ai=empty"],
+    ["AI 가 0", { content: "0" }, "kind=handoff reason=FREE_NOT_KOREAN path=sync ms=# faq=0 ai=number"],
+    ["AI 가 범위 밖 번호", { content: "99" }, "kind=handoff reason=FREE_NOT_KOREAN path=sync ms=# faq=99 ai=number"],
+    ["AI 가 숫자가 아닌 글", { content: "로그금지AI 할인해 드릴게요" }, "kind=handoff reason=FREE_NOT_KOREAN path=sync ms=# ai=not_number"],
+    ["AI 가 빈 답", { content: "" }, "kind=handoff reason=FREE_NOT_KOREAN path=sync ms=# ai=empty"],
     ["FAQ 에 항목이 없음", { content: "1" }, "kind=handoff reason=NO_MATCH path=sync ms=# ai=no_entries", { faq: () => "- 요금: (여기에 적어 주세요)" }],
     ["고른 항목이 출구 검사에 걸림", { content: "1" }, "kind=handoff reason=TOO_LONG path=sync ms=# faq=1 ai=number", { faq: () => `- ${"가".repeat(1100)}` }],
     ["AI 의 마감(DEADLINE)", { content: "2", delayMs: 600 }, "kind=handoff reason=DEADLINE path=sync ms=#", { deadlineMs: 100 }],

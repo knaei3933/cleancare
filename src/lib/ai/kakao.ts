@@ -1,7 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { HANDOFF_TEXT, MAX_ANSWER_CHARS } from "./policy";
 import type { RateLimiter } from "./rate-limit";
-import { selectFaqReply, type FaqPick } from "./faq-select";
+import type { FaqPick } from "./faq-select";
+import { KAKAO_REPLY_BUDGET_MS, kakaoReply, type KakaoStep } from "./kakao-reply";
 import type { ReplyDeps, ReplyResult } from "./reply";
 
 /**
@@ -28,8 +29,9 @@ export const MAX_UTTERANCE_CHARS = 1000;
 export const KAKAO_BODY_READ_TIMEOUT_MS = 3000;
 
 /**
- * 카카오의 자동 답은 faq-only 뿐 (재검수 2 의 코디네이터 판단): AI 는 FAQ 항목 번호만 고르고, 손님에게는 FAQ 의 문장 그대로.
- * AI 가 직접 쓴 답은 관리 화면의 초안(대표님이 읽고 보냄)에만 남긴다.
+ * 카카오의 자동 답 (kakao-reply.ts kakaoReply): 인사는 정해진 글, 그 밖은 faq-only (AI 는 FAQ 항목 번호만 고르고 FAQ 의 문장 그대로),
+ * 맞는 항목이 없을 때만 AI 가 FAQ 를 근거로 짧게 자유롭게 답한다 (오너의 결정 11/30. 검사에 걸리면 넘기는 글).
+ * KAKAO_REPLY_MODE 는 예전처럼 비우거나 faq-only (llm 은 시작할 때 거절): 자유 답은 이 설정과 상관없이 위의 좁은 길로만 간다.
  */
 /**
  * REVIEW-tunnel 재검수 L5: 공개(PUBLIC_BASE_URL)했을 때 비밀의 최소 길이.
@@ -359,6 +361,11 @@ export type KakaoReplyLog = {
   pick?: FaqPick;
   status?: number;
 };
+/**
+ * 단계에 따른 이유의 코드: 인사 → GREETING, FAQ 그대로 → FAQ, AI 의 자유 답 → FREE.
+ * 자유 답의 단계에서 넘기거나 오류가 나면 이유 앞에 FREE_ 를 붙인다 (FREE_AMOUNT·FREE_RISK·FREE_JUDGE·FREE_DEADLINE·FREE_AI_HANDOFF·FREE_TIMEOUT 등).
+ */
+const ANSWER_REASON: Record<KakaoStep, string> = { greeting: "GREETING", faq: "FAQ", free: "FREE" };
 export function logKakaoReply(l: KakaoReplyLog): void {
   const parts = [`kakao skill: reply kind=${l.kind} reason=${l.reason} path=${l.path} ms=${Math.max(0, Math.round(l.ms))}`];
   if (l.status) parts.push(`status=${l.status}`);
@@ -371,17 +378,18 @@ export function logKakaoReply(l: KakaoReplyLog): void {
   else console.log(line);
 }
 
-/** 고르기의 결과 → 로그의 종류·이유. invalid(빈 글·긴 글)는 넘기는 글을 보내므로 handoff */
-function replyLogOf(r: ReplyResult): Pick<KakaoReplyLog, "kind" | "reason" | "status"> {
+/** 답의 결과 → 로그의 종류·이유. invalid(빈 글·긴 글)는 넘기는 글을 보내므로 handoff */
+function replyLogOf(r: ReplyResult, step: KakaoStep): Pick<KakaoReplyLog, "kind" | "reason" | "status"> {
+  const pre = step === "free" ? "FREE_" : "";
   switch (r.kind) {
     case "answer":
-      return { kind: "answer", reason: "FAQ" };
+      return { kind: "answer", reason: ANSWER_REASON[step] };
     case "handoff":
-      return { kind: "handoff", reason: r.reason };
+      return { kind: "handoff", reason: `${pre}${r.reason}` };
     case "invalid":
       return { kind: "handoff", reason: r.reason === "empty" ? "EMPTY_INPUT" : "INPUT_TOO_LONG" };
     case "error":
-      return { kind: "error", reason: r.error, status: r.status };
+      return { kind: "error", reason: `${pre}${r.error}`, status: r.status };
   }
 }
 
@@ -445,13 +453,20 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   // 던져진 오류(생각하지 못한 것)는 넘기는 글로. 로그의 이유는 THROWN (오류의 글은 남기지 않는다)
   let thrown = false;
   let pick: FaqPick | undefined;
-  const pending = selectFaqReply(utterance, deps.reply, { signal: ac.signal, onPick: (p) => (pick = p) }).catch((): ReplyResult => {
+  let step: KakaoStep = "faq";
+  const spent = deps.startedAt === undefined ? 0 : Math.max(0, now() - deps.startedAt);
+  // 전체 KAKAO_REPLY_BUDGET_MS (50초) 안에서: 5초 안이면 바로, 넘으면 아래의 callbackUrl 로
+  const pending = kakaoReply(utterance, deps.reply, {
+    signal: ac.signal,
+    budgetMs: KAKAO_REPLY_BUDGET_MS - spent,
+    onPick: (p) => (pick = p),
+    onStep: (s) => (step = s),
+  }).catch((): ReplyResult => {
     thrown = true;
     return { kind: "error", error: "BAD_RESPONSE" };
   });
-  const logOf = (r: ReplyResult) => ({ ...(thrown ? { kind: "error" as const, reason: "THROWN" } : replyLogOf(r)), pick });
+  const logOf = (r: ReplyResult) => ({ ...(thrown ? { kind: "error" as const, reason: "THROWN" } : replyLogOf(r, step)), pick });
   let timer: NodeJS.Timeout | undefined;
-  const spent = deps.startedAt === undefined ? 0 : Math.max(0, now() - deps.startedAt);
   const wait = Math.max(0, (deps.deadlineMs ?? DEFAULT_DEADLINE_MS) - spent);
   const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), wait)));
   const first = await Promise.race([pending, late]);
