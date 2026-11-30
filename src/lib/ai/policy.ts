@@ -87,7 +87,7 @@ export function screenInput(text: string): InputScreen {
 
 export type AnswerCheck =
   | { ok: true; text: string }
-  | { ok: false; text: string; reason: "EMPTY" | "TOO_LONG" | "PLACEHOLDER" | "PROMISE" | "PERSONAL_INFO" | "LINK" | "AMOUNT" };
+  | { ok: false; text: string; reason: "EMPTY" | "TOO_LONG" | "PLACEHOLDER" | "PROMISE" | "PERSONAL_INFO" | "LINK" | "AMOUNT" | "RISK" | "NOT_KOREAN" };
 
 /**
  * 나오면 담당자에게 넘기는 낱말 (compactKey 로 찾는다: 공백·전각·폭 없는 글자로 피할 수 없다).
@@ -131,6 +131,12 @@ function faqSentenceKeys(faqBody: string): Set<string> {
   return keys;
 }
 
+/** 답의 문장 중 FAQ 의 한 줄·한 문장과 통째로 같지 않은 것 (AI 가 스스로 쓴 문장). 정규화한 글로 나눈다 */
+export function ownSentences(answer: string, faq: string): string[] {
+  const faqKeys = faqSentenceKeys(faqForPrompt(faq));
+  return splitSentences(normalizeText(answer)).filter((sentence) => !faqKeys.has(compactKey(sentence)));
+}
+
 /**
  * AI 의 답을 내보내기 전에 검사한다 (REVIEW-ai H1·재검수 R1: 허용 목록의 방향).
  * - 정규화(NFKC·보이지 않는 글자·공백) 뒤에 본다
@@ -147,7 +153,8 @@ export function checkAnswer(answer: string, faq: string): AnswerCheck {
   return issues.length ? { ok: false, text: HANDOFF_TEXT, reason: issues[0].reason } : { ok: true, text: t };
 }
 
-export type AnswerIssue = { reason: Exclude<Extract<AnswerCheck, { ok: false }>["reason"], "EMPTY">; found: string[] };
+/** RISK·NOT_KOREAN 은 카카오의 자유 답(kakao-reply.ts checkFreeAnswer)만 쓴다 */
+export type AnswerIssue = { reason: Exclude<Extract<AnswerCheck, { ok: false }>["reason"], "EMPTY" | "RISK" | "NOT_KOREAN">; found: string[] };
 
 /**
  * 걸린 것을 모두 (이유 + 걸린 낱말·숫자·링크). checkAnswer 는 이 중 첫째로 넘기고,
@@ -164,10 +171,7 @@ export function answerIssues(answer: string, faq: string): AnswerIssue[] {
   add("PLACEHOLDER", t.match(/\(여기에[^)]*\)|\{\{|\}\}|APPLY_URL/gi) ?? []); // 재검수 R-L4: 한쪽 괄호만 남은 자리도
 
   const faqBody = faqForPrompt(faq);
-  const faqKeys = faqSentenceKeys(faqBody);
-  const own = splitSentences(t)
-    .filter((sentence) => !faqKeys.has(compactKey(sentence)))
-    .join(" ");
+  const own = ownSentences(t, faq).join(" ");
   const key = compactKey(withoutLinks(own));
   add("PROMISE", PROMISE_WORDS.filter((w) => key.includes(w)));
   add("PERSONAL_INFO", PERSONAL_WORDS.filter((w) => key.includes(w)));

@@ -9,9 +9,11 @@ import { answerIssues, buildJudgePrompt, buildSystemPrompt, checkAnswer, HANDOFF
  */
 export const REPLY_DEADLINE_MS = 240_000;
 
-export type ReplyDeps = { llm: LlmConfig | null; faq: () => string; deadlineMs?: number };
+/** applyUrl: 신청서의 주소 (knowledge.ts applyUrlFromEnv. 없으면 null). 카카오의 인사 답에 쓴다 */
+export type ReplyDeps = { llm: LlmConfig | null; faq: () => string; deadlineMs?: number; applyUrl?: string | null };
 
-export type HandoffReason = "HUMAN_REQUESTED" | "INJECTION" | "JUDGE" | "DEADLINE" | "NO_MATCH" | Extract<AnswerCheck, { ok: false }>["reason"];
+/** AI_HANDOFF: AI 가 스스로 넘기는 글만 답했다 (카카오의 자유 답) */
+export type HandoffReason = "HUMAN_REQUESTED" | "INJECTION" | "JUDGE" | "DEADLINE" | "NO_MATCH" | "AI_HANDOFF" | Extract<AnswerCheck, { ok: false }>["reason"];
 export type ReplyResult =
   | { kind: "answer"; text: string }
   | { kind: "handoff"; text: string; reason: HandoffReason }
@@ -21,8 +23,13 @@ export type ReplyResult =
 /**
  * 손님 글 → (거르기) → AI → (답의 검사) → 답 또는 담당자에게 넘기는 글.
  * 손님 글·답은 저장하지도, 로그에 찍지도 않는다.
+ * opts.prompt·opts.check: 카카오의 자유 답(kakao-reply.ts)이 더 좁은 프롬프트·검사로 바꿔 쓴다 (없으면 buildSystemPrompt·checkAnswer).
  */
-export async function generateReply(customerText: string, deps: ReplyDeps, opts: { signal?: AbortSignal } = {}): Promise<ReplyResult> {
+export async function generateReply(
+  customerText: string,
+  deps: ReplyDeps,
+  opts: { signal?: AbortSignal; prompt?: (faq: string) => string; check?: (answer: string, faq: string) => AnswerCheck } = {},
+): Promise<ReplyResult> {
   const screen = screenInput(customerText);
   if (screen.kind === "empty" || screen.kind === "too_long") return { kind: "invalid", reason: screen.kind };
   if (screen.kind === "handoff") return { kind: "handoff", text: HANDOFF_TEXT, reason: screen.reason };
@@ -44,7 +51,7 @@ export async function generateReply(customerText: string, deps: ReplyDeps, opts:
     answer = await chatCompletion(
       deps.llm,
       [
-        { role: "system", content: buildSystemPrompt(faq) },
+        { role: "system", content: (opts.prompt ?? buildSystemPrompt)(faq) },
         { role: "user", content: normalizeText(customerText) },
       ],
       { signal },
@@ -55,7 +62,7 @@ export async function generateReply(customerText: string, deps: ReplyDeps, opts:
     throw e;
   }
 
-  const checked = checkAnswer(answer, faq);
+  const checked = (opts.check ?? checkAnswer)(answer, faq);
   if (!checked.ok) return { kind: "handoff", text: checked.text, reason: checked.reason };
   if (checked.text === HANDOFF_TEXT) return { kind: "answer", text: checked.text };
 

@@ -47,6 +47,10 @@ const NOTES: Record<HandoffReason, string> = {
   PLACEHOLDER: "FAQ 에 아직 '(여기에 적어 주세요)' 인 항목이 있어 AI 가 답할 수 없었습니다. FAQ 를 채워 주세요.",
   EMPTY: "AI 의 답이 비어 있어 넘기는 글로 바꿨습니다.",
   TOO_LONG: "AI 의 답이 너무 길어 넘기는 글로 바꿨습니다.",
+  // 아래 셋은 카카오의 자유 답(kakao-reply.ts)에서만 나온다 (초안에서는 나오지 않는다)
+  AI_HANDOFF: "AI 가 스스로 담당자에게 넘겼습니다.",
+  RISK: "AI 의 답에 취소·수수료·보증·가능 여부 같은 단정이 있어 넘기는 글로 바꿨습니다.",
+  NOT_KOREAN: "AI 의 답이 한국어가 아니어서 넘기는 글로 바꿨습니다.",
 };
 
 /**

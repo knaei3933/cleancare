@@ -53,5 +53,5 @@ export function aiRuntime(env: Record<string, string | undefined> = process.env,
       kakaoAuthFail: new RateLimiter(r.kakaoAuthFailPer10Minutes, 10 * 60_000),
     };
   }
-  return { reply: { llm, faq: () => fillFaq(loadFaq(faqFile), applyUrl) }, kakao: kakaoConfigFromEnv(env), limiters: g.__aiLimiters };
+  return { reply: { llm, faq: () => fillFaq(loadFaq(faqFile), applyUrl), applyUrl }, kakao: kakaoConfigFromEnv(env), limiters: g.__aiLimiters };
 }
