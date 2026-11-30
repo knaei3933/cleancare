@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { validateAiEnv } from "../src/lib/ai/runtime";
 import {
+  BOT_ID_INVALID_LOG,
   botIdMatches,
   botIdShape,
   handleKakaoSkill,
@@ -116,9 +118,34 @@ describe("bot.id 의 맞추기 (앞뒤 공백·끝의 ! 를 뗀 뒤 비교)", ()
   it("KAKAO_BOT_ID 는 같은 모양으로 읽는다 (비우면 확인하지 않는다)", () => {
     const base = { KAKAO_SKILL_ENABLED: "true", KAKAO_SKILL_SECRET: SECRET };
     expect(kakaoConfigFromEnv({ ...base, KAKAO_BOT_ID: ` ${SCREEN_ID}! ` }).botId).toBe(SCREEN_ID);
-    expect(kakaoConfigFromEnv({ ...base, KAKAO_BOT_ID: "" }).botId).toBeNull();
-    expect(kakaoConfigFromEnv({ ...base, KAKAO_BOT_ID: "!" }).botId).toBeNull();
-    expect(kakaoConfigFromEnv(base).botId).toBeNull();
+    expect(kakaoConfigFromEnv({ ...base, KAKAO_BOT_ID: ` ${SCREEN_ID}! ` }).botIdInvalid).toBe(false);
+    for (const empty of [undefined, "", "   "]) {
+      const c = kakaoConfigFromEnv(empty === undefined ? base : { ...base, KAKAO_BOT_ID: empty });
+      expect(c.botId).toBeNull();
+      expect(c.botIdInvalid).toBe(false);
+    }
+  });
+
+  it.each([["!"], ["!!"], [" ! "], [`${SCREEN_ID}${"!".repeat(41)}`]])("L1: KAKAO_BOT_ID=%j (맞춘 뒤에 비거나 너무 김) 은 설정의 잘못: 확인을 끄지 않고 모두 403", async (raw) => {
+    const c = kakaoConfigFromEnv({ KAKAO_SKILL_ENABLED: "true", KAKAO_SKILL_SECRET: SECRET, KAKAO_BOT_ID: raw });
+    expect(c.botId).toBeNull();
+    expect(c.botIdInvalid).toBe(true);
+    const read = logs();
+    const { d, fake } = await deps({ config: c });
+    for (const id of [SCREEN_ID, `${SCREEN_ID}!`, "!", undefined]) {
+      expect(await handleKakaoSkill({ secretHeader: SECRET, body: body(id) }, d)).toEqual({ status: 403 });
+    }
+    expect(fake.requests).toHaveLength(0);
+    expect(read()[0]).toBe("kakao skill: rejected bot_id_config_invalid status=403");
+  });
+
+  it("L1: 시작할 때 설정의 잘못을 이름만으로 알린다 (값은 남기지 않는다)", () => {
+    const warn = vi.spyOn(console, "warn");
+    validateAiEnv({ KAKAO_SKILL_ENABLED: "true", KAKAO_SKILL_SECRET: SECRET, KAKAO_BOT_ID: "!" });
+    expect(warn.mock.calls).toEqual([[BOT_ID_INVALID_LOG]]);
+    warn.mockClear();
+    validateAiEnv({ KAKAO_SKILL_ENABLED: "true", KAKAO_SKILL_SECRET: SECRET, KAKAO_BOT_ID: SCREEN_ID });
+    expect(warn.mock.calls).toEqual([]);
   });
 
   it("화면의 ID 를 설정하고 카카오가 끝에 ! 를 붙여 보내도 답한다", async () => {

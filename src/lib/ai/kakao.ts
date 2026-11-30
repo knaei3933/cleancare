@@ -37,6 +37,8 @@ export const KAKAO_BODY_READ_TIMEOUT_MS = 3000;
  * README-ko 11장의 만드는 법(randomBytes(24) 의 base64url)이 딱 32자.
  */
 export const PUBLIC_SECRET_MIN_CHARS = 32;
+export const BOT_ID_INVALID_LOG =
+  "kakao skill: KAKAO_BOT_ID is set but empty after normalizing (only \"!\" or spaces) or longer than 64 characters; /api/kakao/skill answers 403 until it is fixed or emptied";
 export const WEAK_SECRET_LOG =
   "kakao skill: KAKAO_SKILL_SECRET is shorter than 32 characters while PUBLIC_BASE_URL is set; /api/kakao/skill answers 503 until it is replaced";
 
@@ -47,6 +49,11 @@ export type KakaoConfig = {
   botId?: string | null;
   /** 켜져 있고 공개했는데 비밀이 32자보다 짧다 → 스킬은 503 (값은 어디에도 남기지 않는다) */
   secretTooShort?: boolean;
+  /**
+   * REVIEW-kakao-fix L1: KAKAO_BOT_ID 에 무엇인가 적었는데 맞춘 뒤에 남는 것이 없다("!"·"!!")·너무 길다 → 설정의 잘못.
+   * 확인을 끄지 않고, 모든 요청을 403 으로 (거절하는 쪽으로 넘어진다)
+   */
+  botIdInvalid?: boolean;
 };
 
 /** 공개했는가: PUBLIC_BASE_URL(또는 예전 이름 PUBLIC_HOSTNAME)에 무엇이든 적혀 있으면 (모양이 틀린 값은 서버 시작이 따로 멈춘다) */
@@ -66,6 +73,8 @@ export function kakaoConfigFromEnv(env: Record<string, string | undefined>): Kak
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean);
   const enabled = env.KAKAO_SKILL_ENABLED?.trim().toLowerCase() === "true";
+  const rawBotId = env.KAKAO_BOT_ID?.trim() ?? "";
+  const botId = normalizeBotId(rawBotId);
   return {
     enabled,
     secret: secret.length >= 16 ? secret : null,
@@ -73,7 +82,9 @@ export function kakaoConfigFromEnv(env: Record<string, string | undefined>): Kak
     callbackHosts: hosts.length ? hosts : DEFAULT_CALLBACK_HOSTS,
     // 선택: 오픈빌더의 봇 ID. 적으면 몸의 bot.id 가 같을 때만 답한다 (비밀이 새어도 다른 봇에서 부르지 못하게)
     // 오픈빌더 화면의 ID(24자리 16진)를 그대로 적어도 되게, 몸의 bot.id 와 같은 모양으로 맞춘다 (normalizeBotId)
-    botId: normalizeBotId(env.KAKAO_BOT_ID),
+    // 비우면(공백뿐 포함) 확인하지 않는다. 적었는데 맞춘 뒤에 비면 botIdInvalid (모두 403)
+    botId,
+    botIdInvalid: rawBotId !== "" && botId === null,
   };
 }
 
@@ -118,6 +129,7 @@ export function botIdShape(v: unknown): string {
 
 export type RejectReason =
   | "bot_id_mismatch"
+  | "bot_id_config_invalid"
   | "rate_limited_user"
   | "rate_limited_total"
   | "auth_fail_locked"
@@ -284,6 +296,10 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   if (typeof utterance !== "string") {
     logReject("no_utterance", 400);
     return { status: 400 };
+  }
+  if (config.botIdInvalid) {
+    logReject("bot_id_config_invalid", 403);
+    return { status: 403 };
   }
   if (config.botId && !botIdMatches(botId, config.botId)) {
     // 값은 남기지 않는다. 모양(길이·끝 글자의 종류)만: KAKAO_BOT_ID 를 맞추는 데 쓴다
