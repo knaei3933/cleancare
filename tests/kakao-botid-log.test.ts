@@ -305,8 +305,9 @@ describe("거절의 한 줄 로그 (이유·모양만. 몸·발화·사용자 �
 });
 
 /**
- * 「가격이 얼마예요?」 가 담당자에게 넘어가는 길 (REPORT-kakao-fix.md 3장).
- * 거르기는 지나고, AI 가 고를 항목이 없으면(0) 넘긴다. 맞는 항목을 고르면 그 줄이 그대로 나간다.
+ * 「가격이 얼마예요?」 의 길 (REPORT-kakao-fix.md 3장 → feat/kakao-faq-price, REPORT-kakao-faq.md).
+ * 전에는 품목 없는 가격의 항목이 없어 AI 가 0 을 골라 넘겼다. 지금은 FAQ 의 「가격 안내:」 줄을 AI 를 거치지 않고 그대로 보낸다.
+ * 품목이 있는 물음은 지금처럼 AI 가 고르고, 0 이면 넘긴다.
  */
 describe("가격의 물음 (faq-only)", () => {
   const REPO_FAQ = fillFaq(readFileSync(path.resolve(import.meta.dirname, "..", "content/ai/faq-ko.md"), "utf8"), null);
@@ -315,7 +316,7 @@ describe("가격의 물음 (faq-only)", () => {
     for (const q of ["가격이 얼마예요?", "가격 얼마예요", "요금이 어떻게 되나요?", "얼마예요?"]) expect(screenInput(q)).toEqual({ kind: "ok" });
   });
 
-  it("AI 가 0(맞는 항목 없음)을 고르면 넘기는 글 (NO_MATCH), 번호를 고르면 그 항목 그대로", async () => {
+  it("품목 없는 가격 물음은 AI 에게 묻지 않고 「가격 안내:」 줄, 다른 물음은 AI 가 0 이면 넘기고 번호면 그 항목 그대로", async () => {
     let pick = "0";
     const fake = await startFakeLlm((r) => {
       expect(r.body.messages[0].content.startsWith(SELECT_MARKER)).toBe(true);
@@ -323,16 +324,19 @@ describe("가격의 물음 (faq-only)", () => {
     });
     closers.push(fake.close);
     const d = { llm: { baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 5000 }, faq: () => REPO_FAQ };
-    expect(await selectFaqReply("가격이 얼마예요?", d)).toEqual({ kind: "handoff", text: HANDOFF_TEXT, reason: "NO_MATCH" });
     const entries = faqEntries(REPO_FAQ);
+    for (const q of ["가격이 얼마예요?", "가격 얼마예요", "요금이 어떻게 되나요?", "얼마예요?"]) {
+      expect(await selectFaqReply(q, d), q).toEqual({ kind: "answer", text: entries.find((e) => e.startsWith("가격 안내:")) });
+    }
+    expect(fake.requests).toHaveLength(0);
+    expect(await selectFaqReply("주차장 있어요?", d)).toEqual({ kind: "handoff", text: HANDOFF_TEXT, reason: "NO_MATCH" });
     const i = entries.findIndex((e) => e.startsWith("가전렌탈 1년의 안내 기준 금액은"));
     pick = String(i + 1);
-    expect(await selectFaqReply("가격이 얼마예요?", d)).toEqual({ kind: "answer", text: entries[i] });
+    expect(await selectFaqReply("1년 렌탈 얼마예요?", d)).toEqual({ kind: "answer", text: entries[i] });
+    expect(fake.requests).toHaveLength(2);
   });
 
-  it("저장소의 FAQ 에는 「품목을 말하지 않은 가격」 에 답하는 항목(요금 전체의 안내)이 없다", () => {
-    // 항목마다 한 품목의 금액이다. 그래서 고르기의 지시(확실하지 않으면 0)로는 0 이 맞는 답이 된다
-    const overview = faqEntries(REPO_FAQ).filter((e) => /품목|서비스마다|어떤 서비스/.test(e) && /얼마|금액/.test(e));
-    expect(overview).toEqual([]);
+  it("저장소의 FAQ 에 「품목을 말하지 않은 가격」 에 답하는 「가격 안내:」 줄이 하나 있다", () => {
+    expect(faqEntries(REPO_FAQ).filter((e) => e.startsWith("가격 안내:"))).toHaveLength(1);
   });
 });

@@ -1,6 +1,6 @@
 import { faqForPrompt, LEFTOVER_MARK_RE } from "./knowledge";
 import { chatCompletion, LlmError } from "./llm";
-import { normalizeText } from "./normalize";
+import { compactKey, normalizeText } from "./normalize";
 import { checkAnswer, HANDOFF_TEXT, screenInput } from "./policy";
 import { REPLY_DEADLINE_MS, type ReplyDeps, type ReplyResult } from "./reply";
 
@@ -17,6 +17,28 @@ export function faqEntries(faq: string): string[] {
     .filter((l) => l && !/\(여기에[^)]*\)/.test(l) && !LEFTOVER_MARK_RE.test(l));
 }
 
+/** FAQ 에서 "품목을 말하지 않은 가격 물음" 에 그대로 보내는 줄의 앞머리 (content/ai/faq-ko.md 의 "- 가격 안내: …") */
+export const PRICE_OVERVIEW_PREFIX = "가격 안내:";
+
+/**
+ * 품목·조건이 없는 가격 물음 ("가격이 얼마예요?"·"얼마예요"·"요금"·"요금이 어떻게 되나요?").
+ * compactKey 의 글 전체가 이 모양일 때만 (품목이 하나라도 붙으면 — "싱글침대 가격"·"1년 렌탈 얼마예요?"·"계단 5층 추가비 얼마?" — AI 가 고른다).
+ * REVIEW-kakao-faq L1·REVIEW-kakao-faq-2 N2: 앞의 말을 받는 물음은 다른 서비스의 값을 묻는 것일 수 있어 이 길에 넣지 않는다 (AI 가 고르는 보통 길).
+ * - 그럼·그러면·근데 등으로 시작 ("그럼 얼마예요?"), 토씨 "도" ("가격도 얼마예요"): GENERIC_PRICE_RE 의 모양에 없어 걸리지 않는다
+ * - 값의 낱말 + 토씨(이·가·은·는·도)만 ("가격이요?"·"비용이요?"·"가격은요?"·"렌탈비는요?"·"요금은?"): FOLLOW_UP_RE
+ * 낱말만("요금"·"가격")·서술이 붙은 물음("가격이 얼마예요?"·"얼마예요?"·"얼마요?")은 이 길 (FAQ 의 메모에 적은 결정).
+ */
+const PRICE_WORD = "(가격|요금|비용|금액|렌탈비|렌탈료|렌탈요금|렌탈가격|가격표|요금표)";
+const GENERIC_PRICE_RE = new RegExp(
+  `^(혹시|저기요?|안녕하세요)?(전체|기본|대략|보통)?${PRICE_WORD}?(이|은|는|가|좀)?(얼마(예요|에요|이에요|인가요|입니까|죠|지요|정도|정도예요|정도인가요|나해요|나하나요|나돼요|나되나요|나요|야)?|(알려|가르쳐)(주세요|줘요|줘|주실래요|주시겠어요)|궁금(해요|합니다|한데요)|어떻게(돼요|되나요|되요|되죠)|문의(드려요|드립니다|합니다|요)?|있나요)?요?$`,
+);
+const FOLLOW_UP_RE = new RegExp(`^(혹시|저기요?|안녕하세요)?(전체|기본|대략|보통)?${PRICE_WORD}(이|가|은|는|도)요?$`);
+export function isGenericPriceQuestion(text: string): boolean {
+  const c = compactKey(text);
+  if (c === "" || FOLLOW_UP_RE.test(c)) return false;
+  return GENERIC_PRICE_RE.test(c) && /가격|요금|비용|금액|렌탈비|렌탈료|얼마/.test(c);
+}
+
 /**
  * 카카오 faq-only 모드 (재검수 R3): AI 는 FAQ 항목의 번호만 고른다. 손님에게는 그 항목의 문장을 그대로 보낸다.
  * AI 가 무엇을 쓰든 손님에게 나가는 글은 FAQ 의 문장 또는 넘기는 글뿐이다.
@@ -26,6 +48,22 @@ export async function selectFaqReply(customerText: string, deps: ReplyDeps, opts
   const screen = screenInput(customerText);
   if (screen.kind === "empty" || screen.kind === "too_long") return { kind: "invalid", reason: screen.kind };
   if (screen.kind === "handoff") return { kind: "handoff", text: HANDOFF_TEXT, reason: screen.reason };
+  // 품목을 말하지 않은 가격 물음은 AI 를 거치지 않고 FAQ 의 "가격 안내:" 줄 그대로 (4초 마감·처음의 프롬프트 처리와 상관없이 답한다).
+  // 그 줄이 없거나 출구 검사에 걸리면 아래의 보통 길(AI 가 고르기)로
+  if (isGenericPriceQuestion(customerText)) {
+    let overview: string | undefined;
+    let faqText = "";
+    try {
+      faqText = deps.faq();
+      overview = faqEntries(faqText).find((e) => e.startsWith(PRICE_OVERVIEW_PREFIX));
+    } catch {
+      overview = undefined;
+    }
+    if (overview) {
+      const checked = checkAnswer(overview, faqText);
+      if (checked.ok) return { kind: "answer", text: checked.text };
+    }
+  }
   if (!deps.llm) return { kind: "error", error: "NOT_CONFIGURED" };
 
   let faq: string;
