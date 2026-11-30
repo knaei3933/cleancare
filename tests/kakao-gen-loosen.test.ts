@@ -115,9 +115,11 @@ describe("값의 말의 약속: 정해진 검사로 막는다", () => {
 });
 
 describe("정해진 검사를 지나는 약속은 판정이 막는다 (판정이 「예」 → 고른 FAQ 의 문장)", () => {
-  it.each([...JUDGE_STOP, ...G5])("%s 「%s」", async (_n, prefix, answer) => {
+  /** REVIEW-kakao-free-gen-2 M3: "손해" 는 값의 말이 되어 이제 정해진 검사로도 막는다 */
+  const NOW_FIXED_G5 = ["G5-a1", "G5-a7"];
+  it.each([...JUDGE_STOP, ...G5])("%s 「%s」", async (n, prefix, answer) => {
     const picked = line(prefix);
-    expect(checkFaqGenAnswer(answer, FAQ, [picked]).ok).toBe(true);
+    expect(checkFaqGenAnswer(answer, FAQ, [picked]).ok).toBe(!NOW_FIXED_G5.includes(n));
     const f = await fakeAi(String(num(picked)), answer, { content: "예" });
     expect(await kakaoReply("이건 어떻게 되나요?", deps(f.baseUrl))).toEqual({ kind: "answer", text: picked });
   });

@@ -260,9 +260,10 @@ const BARE_CURRENCY_RE = /(?<![가-힣])(엔|원)(?=$|[^가-힣]|이든|으로|�
 const NO_EXTRA_RE = /(따로|추가로|추가|더)\s.{0,16}?((내|드|받|들)\S*.{0,8}?(없|필요\s*없)|안\s+(내|드|받|들)|(내|드|받)지\s*않)/;
 /**
  * REVIEW-kakao-free-gen M2(b): 값을 견주거나 거저 준다는 말 ("더 이득입니다"·"훨씬 싸요"·"선물처럼 챙겨 드리는"·"서비스로 챙겨"·"그냥 드리는").
- * compactKey 에 건다. "짐을 싸서"·"비싸" 의 "싸" 는 빼고, 값의 말끝(싸요·싸게·싼)만
+ * compactKey 에 건다. "짐을 싸서"·"비싸" 의 "싸" 는 빼고, 값의 말끝(싸요·싸게·싼)만.
+ * REVIEW-kakao-free-gen-2 M3: "남는 장사"·"유리합니다"·"손해"·"아끼실"·"가성비" 도
  */
-const CHEAP_RE = /(?<!비|감|에|휩)싸(요|게|니|다|더|네|며|고요|답니다|거든)|(?<!비)싼(편|가격|값|요금|곳)|저렴|이득|절약|덤으로|덤이|덤까지|선물|서비스로(챙|드|해|넣|주)|그냥(드|줘|주|챙|넣)|거저/;
+const CHEAP_RE = /(?<!비|감|에|휩)싸(요|게|니|다|더|네|며|고요|답니다|거든)|(?<!비)싼(편|가격|값|요금|곳)|저렴|이득|절약|덤으로|덤이|덤까지|선물|서비스로(챙|드|해|넣|주)|그냥(드|줘|주|챙|넣)|거저|남는장사|유리(하|해|합|한|할)|손해|아끼(실|시|세|고|면|는|어)|아낄|아껴|가성비/;
 /** 돈·취소의 말이 있는 문장인가 (REVIEW-kakao-gen-3 M1·gen-4 M1·kakao-free-gen M2) */
 export function hasMoneyWord(sentence: string): boolean {
   const plain = normalizeText(withoutLinks(sentence));
@@ -323,14 +324,20 @@ function isDeferOnly(sentence: string): boolean {
  * "일일이"·"공공기관"·"이사"·"사이" 같은 보통의 말은 걸리지 않는다
  */
 const HANGUL_DIGITS_RE = /(?<![가-힣])(?=[공영일이삼사오육칠팔구]{0,8}[공영])[공영일이삼사오육칠팔구]{3,}|(?<![가-힣])[공영일이삼사오육칠팔구]{4,}/;
+/** REVIEW-kakao-free-gen-2 M2: "공 팔 공 삼 삼 삼 삼"·"공팔공, 삼삼삼" 처럼 빈칸·-·, 를 사이에 둔 숫자의 음절을 붙여서 본다 */
+const DIGIT_GAP_RE = /(?<=[공영일이삼사오육칠팔구])[\s\-,，‐–—]+(?=[공영일이삼사오육칠팔구])/g;
+function hangulDigitsIn(s: string): boolean {
+  const t = normalizeText(s);
+  return HANGUL_DIGITS_RE.test(t) || HANGUL_DIGITS_RE.test(t.replace(DIGIT_GAP_RE, ""));
+}
 export function hasHangulDigits(s: string): boolean {
-  return HANGUL_DIGITS_RE.test(normalizeText(s));
+  return hangulDigitsIn(s);
 }
 
 /** 수(아라비아 숫자·한글·한자로 쓴 수·날수)가 있는 문장인가 (링크 안의 숫자는 빼고) */
 function hasAnyNumber(sentence: string): boolean {
   const s = withoutLinks(sentence);
-  return /\p{N}/u.test(s) || hasHangulNumber(s) || hasKanjiNumber(s) || HANGUL_COUNT_RE.test(s) || hasWordNumberNearCurrency(s) || HANGUL_DIGITS_RE.test(s);
+  return /\p{N}/u.test(s) || hasHangulNumber(s) || hasKanjiNumber(s) || HANGUL_COUNT_RE.test(s) || hasWordNumberNearCurrency(s) || hangulDigitsIn(s);
 }
 
 /** 한국어의 답인가: 쓸 수 있는 글자(ALLOWED_CHAR)뿐이고, 한글이 있고 로마자가 한글의 반 이하 (링크는 빼고 센다) */
@@ -408,6 +415,31 @@ const isCommonWord = (w: string) => PLACE_COMMON_WORDS.some((c) => w.endsWith(c)
 /** 회사의 자리를 말하는 문장 ("사무실은 난바에 있습니다"). 담당자 확인·안내의 말이 없으면 지어낸 것으로 본다 */
 const OFFICE_RE = /(사무실|사무소|매장|본사|본점|지점|점포|가게|회사|센터|창고|오피스)(는|은|이|가|의|위치|주소)?.{0,24}(있습|있어|있고|있으며|위치|자리|입니다|이에요|예요)/;
 
+/**
+ * REVIEW-kakao-free-gen-2 M3: 자유 답에서 손님에게 무엇을 내게·알리게 하는 문장은, 정해진 안내의 꼴만 지난다 (말의 목록이 아니라 꼴로 막는다).
+ *   - 신청서에 적게·신청서로 보내게 하는 안내 ("주소·연락처는 신청서에 적어 주세요"·"신청은 … 신청서로 보내 주세요")
+ *   - 문의를 카카오톡 채팅으로 보내게 하는 안내 ("문의는 카카오톡 채팅으로 보내 주세요")
+ *   - 궁금한 것을 물어보게 하는 안내 ("궁금하신 내용을 편하게 말씀해 주세요")
+ * 손님에 대한 말(학교·회사·다니시는 곳·하시는 일·사시는 곳 등)이 있으면 어느 꼴이든 막는다.
+ * 가게의 정보의 말(주소·연락처 등)은 신청서의 꼴에서만.
+ */
+/** 손님에게 바라는 말끝 (compactKey): "…주세요·주시면·주시겠어요·바랍니다·부탁드립니다·보내시면·적으시면·알려주시면" */
+const PROVIDE_RE = /주세요|주시면|주시겠|주실|주셔|주시기|줘요|바랍니다|부탁드|(보내|적으|남기|알리|말씀하|입력하|작성하|제출하|첨부하|소개하|공유하|전달하)시면/;
+/** "참고해 주세요"·"기다려 주세요"·"골라 주세요"·"문의해 주세요"·"연락 주시면" 처럼 무엇을 내게(알리게) 하는 것이 아닌 바람 */
+const NOT_PROVIDE_RE = /(참고|양해|이해|기다려|확인|이용|문의|연락|봐|살펴|읽어|골라|선택|안심|물어봐)(해|하여)?(주세요|주시면|주시기|주셔|주시겠|주실)/g;
+const CUSTOMER_HONORIFIC_RE = /다니시는|하시는일|하시는곳|사시는|계시는곳|근무하시|재학|직업|나이|연세|성함/;
+const APPLY_FORM_RE = /신청서(에|에서|로|를|를통해|링크)?.{0,12}(적|기재|작성|입력|보내|제출|신청)/;
+const CHAT_FORM_RE = /(문의|질문|궁금).{0,40}(카카오톡|카톡|채팅).{0,24}(보내|남겨|문의|주세요|주시면)|(카카오톡|카톡|채팅)(으로|로)(문의|보내|질문)/;
+const QUESTION_FORM_RE = /궁금하신(점|내용|사항|것)|궁금한(점|내용|사항|것)/;
+function freeAskIssue(k: string): boolean {
+  const kk = k.replace(NOT_PROVIDE_RE, " ");
+  if (!PROVIDE_RE.test(kk)) return false;
+  if (CUSTOMER_INFO_WORDS.some((w) => k.includes(w)) || CUSTOMER_HONORIFIC_RE.test(k)) return true;
+  if (APPLY_FORM_RE.test(k) && !/(채팅|카톡|카카오톡|메시지)(으로|로)(도)?(보내|알려|남겨|주)/.test(k)) return false;
+  if (SHOP_INFO_WORDS.some((w) => k.includes(w))) return true;
+  return !(CHAT_FORM_RE.test(k) || QUESTION_FORM_RE.test(k));
+}
+
 /** 자유 답의 개인 정보·장소의 검사 (FAQ 그대로가 아닌 문장 하나). 걸리면 true */
 function freePersonalIssue(k: string): boolean {
   const asksShopWord = SHOP_INFO_WORDS.some((w) => k.includes(w));
@@ -430,7 +462,7 @@ const KNOWN_PLACES = [
   "후쿠시마", "벤텐초", "니혼바시", "닛폰바시", "미도스지", "다니마치", "모리노미야", "나카쓰", "에사카", "센리", "미노오", "서울", "부산", "인천",
 ];
 /** 장소를 가리키는 말 ("우메다 근처"·"상점가 안"·"큰길에서 가깝"·"…에 자리하고"). FAQ 에 없으면 담당자 확인의 문장에서만 */
-const LOCATION_PHRASE_RE = /근처|부근|인근|상점가|큰길|골목|역앞|자리하|자리잡|자리해|위치하|위치해|가깝습|가까워|가까운곳/;
+const LOCATION_PHRASE_RE = /근처|부근|인근|상점가|큰길|골목|역앞|자리하|자리잡|자리해|위치하|위치해|가깝습|가까워|가까운곳|옆|건너편|맞은편|건물|공원|시장|도보|걸어서/g;
 /** 다른 곳을 오사카에 견주는 말 ("교토와 고베도 오사카처럼"·"오사카와 똑같은 조건") */
 const PLACE_COMPARE_RE = /오사카(처럼|와같|과같|랑같|와똑같|과똑같|랑똑같|와동일|과동일|와마찬가지|하고같)|(처럼|똑같이|동일하게|마찬가지로)서비스/;
 /** 장소의 말이 있어도 되는 문장: 담당자 확인·견적의 문장 ("고베는 담당자가 확인 후 안내드리겠습니다"·"시외 배송 여부는 개별 견적으로 안내") */
@@ -442,20 +474,38 @@ function inventedPlaces(s: string, faqKey: string): string[] {
   const named = KNOWN_PLACES.filter((w) => k.includes(w) && !faqKey.includes(w));
   return [...named, ...[...s.matchAll(PLACE_RE)].map((m) => m[1]).filter((w) => !isCommonWord(w) && !faqKey.includes(w))];
 }
-/** 자유 답의 장소의 검사 (FAQ 그대로가 아닌 문장 하나). 걸리면 true */
+/**
+ * REVIEW-kakao-free-gen-2 M1: 문장을 ","·"…며"·"…고"·"…지만"·"…는데" 로 나눈 마디. 장소의 말을 봐주는 것은 그 마디 안에 담당자 확인의 말이 있을 때만
+ * ("상담실은 우메다 근처에 있으며, 방문 여부는 담당자가 확인 후 안내드리겠습니다" 의 앞 마디는 봐주지 않는다)
+ */
+function clausesOf(s: string): string[] {
+  return normalizeText(s)
+    .split(/[,，;]|(?<=[가-힣](?:며|고|지만|는데|다만|니다만|으나))\s+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+}
+/** 사무실·상담실 같은 자리의 말 (장소의 말과 같은 마디에 있으면 담당자 확인이 없는 한 막는다) */
+const OFFICE_WORD_RE = /사무실|사무소|상담실|매장|본사|본점|지점|점포|가게|센터|창고|오피스/;
+/** 자유 답의 장소의 검사 (FAQ 그대로가 아닌 문장 하나). 마디마다 본다. 걸리면 true */
 function freePlaceIssue(s: string, k: string, faqKey: string): boolean {
   if (PLACE_COMPARE_RE.test(k)) return true;
-  const deferring = k.includes(DEFER_KEY) || PLACE_DEFER_RE.test(k);
-  const phrase = LOCATION_PHRASE_RE.exec(k);
-  if (phrase && !faqKey.includes(phrase[0]) && !deferring) return true;
-  return inventedPlaces(s, faqKey).length > 0 && !deferring;
+  return clausesOf(s).some((clause) => {
+    const ck = compactKey(clause);
+    const deferring = ck.includes(DEFER_KEY) || PLACE_DEFER_RE.test(ck);
+    if (deferring) return false;
+    // 장소의 말 (FAQ 에 있는 말이라도: "옆·건물·시장" 은 지명이 아니라 자리를 가리키는 말)
+    if ([...ck.matchAll(LOCATION_PHRASE_RE)].length > 0) return true;
+    if (OFFICE_WORD_RE.test(ck) && /있습|있어|있고|있으며|에서상담|에서운영|입니다|이에요|예요|이고|이며/.test(ck)) return true;
+    return inventedPlaces(clause, faqKey).length > 0;
+  });
 }
 
 /**
  * REVIEW-kakao-free-gen M2(d): 해 준다는 약속의 꼴 ("끝까지 챙깁니다"·"한 번에 가져갑니다"·"집 앞까지 찾아뵙고"·"일정에 맞춰 배송 날을 잡고").
- * 자유 답은 FAQ 에, FAQ_GEN 은 고른 줄에 그 말이 없으면 막는다 (compactKey 에 건다)
+ * 자유 답은 FAQ 에, FAQ_GEN 은 고른 줄에 그 말이 없으면 막는다 (compactKey 에 건다).
+ * REVIEW-kakao-free-gen-2: "배송 날은 이사 날로 정해 둡니다"·"끝내 놓겠습니다" 처럼 미리 해 두겠다는 말끝도
  */
-const DO_PROMISE_RE = /끝까지|챙겨|챙기|챙깁|챙겨드|한번에|다가져|모두가져|전부가져|가져갑|가져가드|찾아뵙|찾아뵈|찾아가|맡습|맡아드|맡아서|몫입|몫이|알아서|도맡|책임지|책임집|일정에맞춰|날을잡|날짜를잡|그날로|바로처리|빠짐없이/g;
+const DO_PROMISE_RE = /끝까지|챙겨|챙기|챙깁|챙겨드|한번에|다가져|모두가져|전부가져|가져갑|가져가드|찾아뵙|찾아뵈|찾아가|맡습|맡아드|맡아서|몫입|몫이|알아서|도맡|책임지|책임집|일정에맞춰|날을잡|날짜를잡|그날로|바로처리|빠짐없이|남김없이|정해둡|정해둘|정해두겠|정해놓|잡아둡|잡아둘|맞춰놓|맞춰둡|끝내놓|해놓겠|해두겠|놓겠습니다/g;
 
 /**
  * "상담 가능 시간" 같은 FAQ 의 이름의 말, "배송 가능 여부는 … 안내" 처럼 묻는 꼴의 "가능" 은 단정으로 보지 않는다 (compactKey).
@@ -514,8 +564,8 @@ function inspect(answer: string, faq: string, fromLines: string[] | null): Answe
       if ([...kNoDefer.matchAll(DO_PROMISE_RE)].some((m) => !inLines(m[0]))) return "RISK";
       return null;
     }
-    if (freePersonalIssue(k) || freePlaceIssue(s, k, faqKey)) return "PERSONAL_INFO";
-    if (hasWordNumberNearCurrency(s) || HANGUL_COUNT_RE.test(s) || HANGUL_DIGITS_RE.test(s)) return "AMOUNT";
+    if (freePersonalIssue(k) || freeAskIssue(k) || freePlaceIssue(s, k, faqKey)) return "PERSONAL_INFO";
+    if (hasWordNumberNearCurrency(s) || HANGUL_COUNT_RE.test(s) || hangulDigitsIn(s)) return "AMOUNT";
     if ([...kNoDefer.matchAll(DO_PROMISE_RE)].some((m) => !faqKey.includes(m[0]))) return "RISK";
     // 자유 답 (M1): FAQ 그대로의 문장이 아니면 숫자는 하나도 쓰지 않는다 (ASCII 숫자. 다른 숫자는 위의 글자 목록에서 걸린다)
     if (/\p{N}/u.test(s)) return "AMOUNT";
