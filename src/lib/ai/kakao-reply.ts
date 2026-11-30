@@ -1,8 +1,8 @@
-import { allowedAmounts, faqForPrompt, hasWordNumberNearCurrency, numberSpans, numberTokens, withoutLinks, APPLY_URL_FALLBACK, type NumberSpan } from "./knowledge";
+import { faqForPrompt, hasHangulNumber, hasKanjiNumber, hasWordNumberNearCurrency, withoutLinks, APPLY_URL_FALLBACK } from "./knowledge";
 import { chatCompletion, LlmError } from "./llm";
 import { compactKey, normalizeText } from "./normalize";
 import { selectFaqReply, type FaqMatch, type FaqPick } from "./faq-select";
-import { checkAnswer, HANDOFF_TEXT, JUDGE_MARKER, judgeSaysNo, ownSentences, type AnswerCheck } from "./policy";
+import { answerIssues, checkAnswer, HANDOFF_TEXT, JUDGE_MARKER, judgeSaysNo, ownSentences, type AnswerCheck } from "./policy";
 import { REPLY_DEADLINE_MS, type ReplyDeps, type ReplyResult } from "./reply";
 
 /**
@@ -94,7 +94,7 @@ export function buildFaqGenPrompt(lines: string[]): string {
     "",
     "규칙:",
     "1. <근거> 에 없는 내용은 지어내지 않습니다. 질문에 답할 부분이 <근거> 에 없으면 그 부분은 \"" + DEFER_TEXT + "\" 라고 씁니다.",
-    "2. 가격·금액·일수·기간·시간·용량 같은 숫자는 <근거> 에 적힌 숫자와 단위를 그대로, <근거> 에서 그 숫자 바로 앞에 있는 품목·조건의 말과 함께 씁니다 (예: \"냉장고 140~170L 7,000엔\"). 다른 품목의 숫자와 바꾸거나 계산하거나 새 숫자를 만들지 않습니다.",
+    "2. 숫자(가격·금액·일수·기간·시간·용량)가 들어가는 문장은 <근거> 의 문장 또는 쉼표로 나뉜 구절을 한 글자도 바꾸지 않고 그대로 옮겨 씁니다 (예: \"냉장고 140~170L 7,000엔\"). 숫자가 있는 문장을 자기 말로 바꿔 쓰거나, 계산하거나, 새 숫자를 만들지 않습니다.",
     "3. 무료·취소(캔슬·해약)·환불·보증·변상, 그리고 \"가능합니다·할 수 있습니다·해 드립니다\" 같은 약속이나 단정은 <근거> 의 문장을 한 글자도 바꾸지 않고 그대로 옮길 때만 씁니다.",
     "4. 예약 확정, 날짜·시간 약속, 할인을 말하지 않습니다. 주소·전화번호 같은 개인 정보를 묻지 않습니다.",
     "5. 링크는 <근거> 에 있는 것만 씁니다. 한자·일본어·영어 문장은 쓰지 않습니다.",
@@ -188,66 +188,42 @@ const GEN_ABILITY_RE = /수있|수도있|수없|수도없|안됩니다|안돼|�
  */
 const GEN_TIME_SWAP = ["오늘", "내일", "주말", "당일", "저녁", "아침", "밤에", "새벽", "고정", "즉시", "당장", "바로", "맞춰", "새제품", "새것", "새로", "교체", "바꿔", "바꾸", "교환", "수리"];
 
-/** 금액의 단위가 붙은 수 */
-const isMoneySpan = (s: NumberSpan) => /(엔|원|\$|%)$/.test(s.token);
-/** 품목·조건의 말로 보지 않는 흔한 말 (요금·안내·말끝 등) */
-const GENERIC_WORDS = new Set([
-  "요금", "가격", "금액", "비용", "렌탈료", "렌탈비", "기본", "안내", "기준", "정도", "보통", "각각", "각", "모두", "총", "고객", "이용", "님", "저희", "클린케어",
-  "그리고", "또", "및", "네", "약", "대략", "이고", "이며", "이에요", "예요", "에요", "입니다", "이면", "으로", "로", "은", "는", "의", "이", "가", "도",
-]);
-/** 낱말 끝의 토씨 (긴 것부터). 앞의 것은 남는 것이 1글자여도 떼고, 뒤의 것은 2글자 이상 남을 때만 뗀다 ("추가"→"추" 가 되지 않게) */
-const PARTICLE_ANY = ["은", "는", "을", "를", "의", "도", "에"];
-const PARTICLE_LONG = ["에서는", "에서", "으로는", "으로", "로는", "이에요", "예요", "에요", "입니다", "이며", "이고", "이면", "이나", "까지", "부터", "이", "가", "만", "로", "와", "과", "랑", "요"];
-function stemOf(w: string): string {
-  for (const p of PARTICLE_LONG) if (w.endsWith(p) && w.length - p.length >= 2) return w.slice(0, -p.length);
-  for (const p of PARTICLE_ANY) if (w.endsWith(p) && w.length - p.length >= 1) return w.slice(0, -p.length);
-  return w;
-}
-const wordsOf = (text: string): string[] =>
-  text
-    .split(/[^0-9a-z\uac00-\ud7a3]+/)
-    .filter(Boolean)
-    .map(stemOf)
-    .filter((w) => !GENERIC_WORDS.has(w));
-/** 답의 낱말 w 가 FAQ 의 낱말 c 와 같은 것인가 (같음·앞이 같음·복합어의 뒤쪽. "비제휴부동산" 은 "제휴부동산" 이 아니다) */
-function sameWord(w: string, c: string): boolean {
-  if (c === w || c.startsWith(w)) return true;
-  const at = c.indexOf(w);
-  return at > 0 && w.length >= 2 && !/^(비|미|무|불|반)$/.test(c.slice(0, at));
-}
+/**
+ * REVIEW-kakao-gen L1: FAQ_GEN 의 답에 나오는 품목·작업의 이름. 고른 FAQ 에 없는 것을 말하면 RISK ("에어컨 청소도 해요." 를 가전렌탈의 줄로)
+ */
+const GEN_SERVICE_NOUNS = [
+  "에어컨", "청소", "설치", "탈거", "수거", "회수", "처분", "분해", "조립", "세팅", "이사", "입주", "귀국", "포장", "보관",
+  "세탁기", "냉장고", "전자렌지", "밥솥", "침대", "책상", "커튼", "자전거", "가구", "서랍", "코타츠", "전등", "티비",
+];
 
-/** 수 하나의 앞의 글 (같은 종류(금액/그 밖)의 앞의 수부터) + 금액이면 줄의 머리 (첫 금액 앞) */
-function contextBefore(t: string, spans: NumberSpan[], i: number): { near: string; head: string } {
-  const money = isMoneySpan(spans[i]);
-  const prev = spans.slice(0, i).filter((x) => isMoneySpan(x) === money).pop();
-  const near = t.slice(prev ? prev.end : 0, spans[i].start);
-  const firstSame = spans.find((x) => isMoneySpan(x) === money);
-  const head = firstSame && firstSame !== spans[i] ? t.slice(0, firstSame.start) : "";
-  return { near, head };
-}
+/** 문장의 끝(. ! ? 。) 뒤의 빈칸에서 나눈다 (policy.ts 의 나누기와 같다) */
+const splitAnswerSentences = (t: string) => t.split(/(?<=[.!?。])\s+/).filter(Boolean);
 
 /**
- * REVIEW-kakao-gen M1: 답의 수가 고른 FAQ 의 같은 품목·조건의 자리에 있는가.
- * 답에서 수 바로 앞의 말(품목·조건, 같은 종류의 앞의 수부터)이, FAQ 의 같은 값의 바로 앞(그 줄의 앞의 같은 종류의 수부터)
- * 또는 그 줄의 머리(첫 같은 종류의 수 앞)에 모두 나와야 한다. 금액은 앞의 말이 하나도 없으면 통과하지 않는다 ("45,000엔이에요.").
- * 예: "냉장고 용량 업은 4,000엔" → FAQ 의 4,000엔 앞은 "밥솥 5합" (냉장고 없음) → 통과하지 않는다.
+ * REVIEW-kakao-gen-2 M1': 고른 FAQ 항목의 줄·문장·구 (", " 로 나눈 것)·":" 뒤의 값 (compactKey: 빈칸·문장부호를 뺀 모양).
+ * FAQ_GEN 의 답에서 수가 있는 문장은 이 중 하나와 같아야 한다 (FAQ 를 그대로 옮긴 것만).
  */
-export function amountsInPlace(sentence: string, lines: string[]): boolean {
-  const ans = numberSpans(sentence);
-  const faqLines = lines.map((l) => numberSpans(l));
-  return ans.spans.every((s, i) => {
-    const { near } = contextBefore(ans.text, ans.spans, i);
-    const words = wordsOf(near);
-    if (isMoneySpan(s) && words.length === 0) return false;
-    return faqLines.some(({ text, spans }) =>
-      spans.some((f, j) => {
-        if (f.token !== s.token) return false;
-        const ctx = contextBefore(text, spans, j);
-        const faqWords = wordsOf(`${ctx.head} ${ctx.near}`);
-        return words.every((w) => faqWords.some((c) => sameWord(w, c)));
-      }),
-    );
-  });
+function faqPieceKeys(lines: string[]): Set<string> {
+  const keys = new Set<string>();
+  for (const raw of lines) {
+    const line = normalizeText(raw);
+    const colon = line.indexOf(":");
+    for (const part of colon > 0 ? [line, line.slice(colon + 1)] : [line]) {
+      for (const sentence of [part, ...splitAnswerSentences(part)]) {
+        for (const piece of [sentence, ...sentence.split(/[,;、]\s+/)]) {
+          const k = compactKey(piece);
+          if (k) keys.add(k);
+        }
+      }
+    }
+  }
+  return keys;
+}
+
+/** 수(아라비아 숫자·한글·한자로 쓴 수·날수)가 있는 문장인가 (링크 안의 숫자는 빼고) */
+function hasAnyNumber(sentence: string): boolean {
+  const s = withoutLinks(sentence);
+  return /\p{N}/u.test(s) || hasHangulNumber(s) || hasKanjiNumber(s) || HANGUL_COUNT_RE.test(s) || hasWordNumberNearCurrency(s);
 }
 
 /** 한국어의 답인가: 쓸 수 있는 글자(ALLOWED_CHAR)뿐이고, 한글이 있고 로마자가 한글의 반 이하 (링크는 빼고 센다) */
@@ -278,13 +254,28 @@ export function looksOffTopic(answer: string): boolean {
 }
 
 /**
+ * FAQ_GEN 의 checkAnswer: 약속·개인 정보의 낱말(PROMISE·PERSONAL_INFO)은 고른 FAQ 에 같은 말이 있으면 봐준다. 그 밖(링크·수·자리)은 같다
+ */
+function checkWithLines(answer: string, faq: string, inLines: (w: string) => boolean): AnswerCheck {
+  const t = normalizeText(answer);
+  if (!t) return { ok: false, text: HANDOFF_TEXT, reason: "EMPTY" };
+  const issues = answerIssues(answer, faq)
+    .map((i) => (i.reason === "PROMISE" || i.reason === "PERSONAL_INFO" ? { ...i, found: i.found.filter((w) => !inLines(w)) } : i))
+    .filter((i) => i.found.length > 0);
+  return issues.length ? { ok: false, text: HANDOFF_TEXT, reason: issues[0].reason } : { ok: true, text: t };
+}
+
+/**
  * 자유 답(FREE)·FAQ 답(FAQ_GEN)의 검사. fromLines 가 null 이면 자유 답 (숫자는 FAQ 그대로의 문장에만),
  * 있으면 FAQ 답 (그 항목에 있는 숫자는 쓸 수 있고, 약속·단정은 GEN_PROMISE·GEN_ABILITY_RE 로 본다).
  */
 function inspect(answer: string, faq: string, fromLines: string[] | null): AnswerCheck {
-  const base = checkAnswer(answer, faq);
-  if (!base.ok || base.text === HANDOFF_TEXT) return base;
   const fail = (reason: Extract<AnswerCheck, { ok: false }>["reason"]): AnswerCheck => ({ ok: false, text: HANDOFF_TEXT, reason });
+  // FAQ_GEN: 고른 FAQ 에 그 말이 있으면 통과 (REVIEW-kakao-gen-2 L2: "당일"·"주말"·"취소"·"확정"·"연락처" 등을 FAQ 대로 말하는 답)
+  const linesKey = fromLines ? compactKey(fromLines.join(" ")) : "";
+  const inLines = (w: string) => fromLines !== null && w.length > 0 && linesKey.includes(compactKey(w));
+  const base = fromLines ? checkWithLines(answer, faq, inLines) : checkAnswer(answer, faq);
+  if (!base.ok || base.text === HANDOFF_TEXT) return base;
   const t = base.text;
   if (t.length > FREE_MAX_CHARS) return fail("TOO_LONG");
 
@@ -293,30 +284,33 @@ function inspect(answer: string, faq: string, fromLines: string[] | null): Answe
   if (!isKoreanText(t)) return fail("NOT_KOREAN");
   const plain = withoutLinks(t);
 
-  const lineAmounts = fromLines ? allowedAmounts(fromLines.map((l) => `- ${l}`).join("\n")) : null;
+  if (fromLines) {
+    // REVIEW-kakao-gen-2 M1': 수가 하나라도 있는 문장은 고른 FAQ 의 문장·구를 그대로 옮긴 것만 (빈칸·문장부호의 차이만 봐준다)
+    const pieces = faqPieceKeys(fromLines);
+    if (splitAnswerSentences(t).some((sentence) => hasAnyNumber(sentence) && !pieces.has(compactKey(sentence)))) return fail("AMOUNT");
+  }
   for (const sentence of ownSentences(t, faq)) {
     const s = withoutLinks(sentence);
-    if (hasWordNumberNearCurrency(s) || HANGUL_COUNT_RE.test(s)) return fail("AMOUNT");
-    // 자유 답 (M1): FAQ 그대로의 문장이 아니면 숫자는 하나도 쓰지 않는다 (ASCII 숫자. 다른 숫자는 위의 글자 목록에서 걸린다)
-    // FAQ 답: 고른 항목에 있는 "값+단위" 만
-    if (lineAmounts ? numberTokens(s).some((n) => !lineAmounts.has(n)) : /\p{N}/u.test(s)) return fail("AMOUNT");
-    // REVIEW-kakao-gen M1: 값이 FAQ 에 있어도, 같은 품목·조건의 자리의 값이어야 한다
-    if (fromLines && !amountsInPlace(s, fromLines)) return fail("AMOUNT");
     const k = compactKey(s);
     const kNoDefer = k.split(DEFER_KEY).join(" ");
     if (LEAK_WORDS.some((w) => k.includes(w))) return fail("RISK");
     const acts = kNoDefer.replace(SAFE_ACT_RE, " ");
     if (fromLines) {
-      if (GEN_PROMISE.some((w) => kNoDefer.includes(w)) || GEN_TIME_SWAP.some((w) => kNoDefer.includes(w)) || GEN_ABILITY_RE.test(acts)) return fail("RISK");
+      if ([...GEN_PROMISE, ...GEN_TIME_SWAP, ...GEN_SERVICE_NOUNS].some((w) => kNoDefer.includes(w) && !inLines(w))) return fail("RISK");
+      if ([...acts.matchAll(new RegExp(GEN_ABILITY_RE.source, "g"))].some((m) => !inLines(m[0]))) return fail("RISK");
       continue;
     }
+    if (hasWordNumberNearCurrency(s) || HANGUL_COUNT_RE.test(s)) return fail("AMOUNT");
+    // 자유 답 (M1): FAQ 그대로의 문장이 아니면 숫자는 하나도 쓰지 않는다 (ASCII 숫자. 다른 숫자는 위의 글자 목록에서 걸린다)
+    if (/\p{N}/u.test(s)) return fail("AMOUNT");
     if (ALWAYS_RISK.some((w) => kNoDefer.includes(w))) return fail("RISK");
     if (ENDINGS.some((w) => acts.includes(w)) && PROMISE_CONTENT.some((w) => kNoDefer.includes(w))) return fail("RISK");
     // REVIEW-kakao-gen M3 (REVIEW-kakao-free-3 L1): 안내·연락 같은 안전한 움직임이 아닌 "드립니다·해결돼요" ("냉장고는 신청하시면 드립니다")
     if (GIVE_RE.test(acts)) return fail("RISK");
     if (!k.includes(DEFER_KEY) && TERM_WORDS.some((w) => k.includes(w))) return fail("RISK");
   }
-  if (!TOPIC_WORDS.some((w) => compactKey(plain).includes(w))) return fail("RISK");
+  // 자유 답만: 서비스의 말이 하나도 없으면 관계없는 답 (FAQ_GEN 은 고른 FAQ 를 옮기므로 보지 않는다: "제휴부동산 이용 고객 40,000엔…" 처럼 그 말이 없는 구절도 있다)
+  if (!fromLines && !TOPIC_WORDS.some((w) => compactKey(plain).includes(w))) return fail("RISK");
   return base;
 }
 
@@ -333,8 +327,8 @@ export function checkFreeAnswer(answer: string, faq: string): AnswerCheck {
 
 /**
  * FAQ_GEN 의 답의 검사 (lines = 고른 FAQ 항목). checkAnswer·글자 목록·한국어·길이는 자유 답과 같다.
- * 다른 점: 숫자는 고른 항목에 있는 "값+단위" 를, 그 항목에서 같은 품목·조건의 말과 함께일 때만 쓸 수 있다 (amountsInPlace. 아니면 AMOUNT).
- * 무료·취소·환불·보증·가능·"할 수 있다·해 드린다"·날·때·교환·고정의 말은 FAQ 그대로의 문장에만 (아니면 RISK).
+ * 다른 점: 수가 있는 문장은 고른 항목의 문장·구를 그대로 옮긴 것만 (빈칸·문장부호의 차이만. 아니면 AMOUNT, REVIEW-kakao-gen-2 M1').
+ * 무료·취소·환불·보증·가능·"할 수 있다·해 드린다"·날·때·교환·고정·품목·작업의 말은, 고른 항목에 같은 말이 있을 때만 (아니면 RISK).
  * 이것을 지나도 kakaoReply 가 짧은 판정(buildFaqGenJudgePrompt)을 묻는다.
  */
 export function checkFaqGenAnswer(answer: string, faq: string, lines: string[]): AnswerCheck {
