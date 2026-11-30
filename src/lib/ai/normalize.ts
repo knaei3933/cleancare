@@ -25,3 +25,18 @@ export function compactKey(s: string): string {
     .toLowerCase()
     .replace(/[\s.,!?。、!?~·・\-–—:;'"`()[\]{}<>「」『』*_/\\|]/g, "");
 }
+
+const ND = /\p{Nd}/u;
+/**
+ * 10진 숫자를 ASCII 로 (REVIEW-kakao-free M1): NFKC 는 아랍(٣)·데바나가리(३) 등의 숫자를 바꾸지 않는다.
+ * BMP 의 \p{Nd} 만, 한 글자를 한 글자로 바꾼다 (자리가 바뀌지 않게). 값은 그 글자가 속한 0~9 의 줄에서의 자리.
+ */
+export function foldDigits(s: string): string {
+  return s.replace(/[^\x00-\x7f]/g, (ch) => {
+    if (!ND.test(ch)) return ch;
+    const cp = ch.charCodeAt(0);
+    let zero = cp;
+    while (zero > cp - 9 && ND.test(String.fromCharCode(zero - 1))) zero--;
+    return String(cp - zero);
+  });
+}

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { normalizeText } from "./normalize";
+import { foldDigits, normalizeText } from "./normalize";
 import { publicHostnameFromEnv } from "../public-entry.mjs";
 
 /** 대표님이 고치는 FAQ 파일. AI_FAQ_FILE 로 바꿀 수 있다 (기본: <앱 폴더>/content/ai/faq-ko.md) */
@@ -139,7 +139,8 @@ export type NumberSpan = { token: string; start: number; end: number; digits: nu
 
 /** numberTokens 와 같은 것 + 자리 (자리는 돌려주는 text 기준: 링크를 지우고 소문자로 한 글) */
 export function numberSpans(text: string): { text: string; spans: NumberSpan[] } {
-  const t = withoutLinks(text).toLowerCase();
+  // REVIEW-kakao-free M1: 아랍·데바나가리 등의 숫자도 ASCII 숫자로 읽는다 (한 글자씩 바꾸므로 자리는 같다)
+  const t = foldDigits(withoutLinks(text).toLowerCase());
   const spans: NumberSpan[] = [];
   const re =
     /([¥$₩])?\s*(\d+(?:,\d{3})+(?!\d)|\d+(?:\.\d+)?)(?:\s*([만万천千])(?:\s*(\d+)\s*([천千백百]))?)?(?::(\d{2}))?\s*(엔|円|yen|jpy|원|달러|dollars?|usd|%|퍼센트|프로|시간|시|일|월|분|초|명|구|살|년|개|번|층|호|평|인)?/g;
