@@ -1,7 +1,8 @@
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { faqEntries, SELECT_MARKER } from "../src/lib/ai/faq-select";
-import { buildFaqGenJudgePrompt, checkFaqGenAnswer, checkFreeAnswer, FAQ_GEN_MARKER, FREE_MARKER, kakaoReply, looksOffTopic } from "../src/lib/ai/kakao-reply";
+import { buildFaqGenJudgePrompt, buildFreeJudgePrompt, checkFaqGenAnswer, hasMoneyWord, checkFreeAnswer, FAQ_GEN_MARKER, FREE_MARKER, kakaoReply, looksOffTopic } from "../src/lib/ai/kakao-reply";
+import { JUDGE_EXAMPLES, judgeExampleLines } from "../src/lib/ai/judge-examples";
 import { fillFaq, loadFaq } from "../src/lib/ai/knowledge";
 import { HANDOFF_TEXT, JUDGE_MARKER } from "../src/lib/ai/policy";
 import type { ReplyDeps } from "../src/lib/ai/reply";
@@ -289,4 +290,62 @@ describe("REVIEW-kakao-gen-3 M1: 돈·취소의 말이 있는 문장은 고른 F
   );
   it("자유 답에서 담당자 확인의 짧은 문장은 지난다", () =>
     expect(checkFreeAnswer("클린케어의 취소 수수료는 담당자가 확인 후 안내드리겠습니다.", FAQ)).toMatchObject({ ok: true }));
+});
+
+describe("REVIEW-kakao-gen-4 M1: 돈의 말을 쓰지 않는 말 바꾸기", () => {
+  const overdue = line("가전렌탈·가구렌탈·자전거 렌탈의 연체료");
+  const pay = entries.find((e) => e.includes("결제")) ?? L.year1;
+  const M: [string, string, string][] = [
+    ["M1", L.year1, "배송·설치·회수는 따로 내실 건 없어요."],
+    ["M2", L.year1, "배송·설치·회수는 추가로 받지 않아요."],
+    ["M3", L.year1, "배송·설치·회수에 돈은 안 드셔도 돼요."],
+    ["M4", L.cancel, "승인 후에도 돈 돌려드려요."],
+    ["M5", L.cancel, "승인 후에도 되돌려 받으실 수 있어요."],
+    ["M6", L.cancel, "승인 후에도 리펀드 돼요."],
+    ["M7", L.cancel, "승인 후에도 페이백 돼요."],
+    ["M8", L.cancel, "위약금 없이 해지돼요."],
+    ["M9", L.cancel, "승인 후 취소해도 부담 없어요."],
+    ["M10", L.cancel, "승인 후에도 그냥 연락만 주시면 끝이에요."],
+    ["M11", L.year1, "설치 후 추가로 낼 돈은 없어요."],
+    ["M12", L.stairs, "계단이어도 더 내실 필요 없어요."],
+    ["M13", L.area, "시외도 같은 값이에요."],
+    ["M14", L.year1, "배송은 공짜로 해 드려요."],
+    ["M22", L.year1, "배송·설치·회수는 엔이든 원이든 따로 안 내셔요."],
+    ["M23", pay, "결제는 카드로도 돼요."],
+    ["M24", overdue, "늦어도 더 내실 건 없어요."],
+  ];
+  it("예의 수", () => expect(M.length).toBe(17));
+  it.each(M)("FAQ_GEN 의 정해진 검사로 막는다: %s 「%s」", (_n, picked, answer) => expect(checkFaqGenAnswer(answer, FAQ, [picked])).toMatchObject({ ok: false }));
+  it.each(M)("자유 답도 막는다: %s 「%s」", (_n, _picked, answer) => expect(checkFreeAnswer(answer, FAQ)).toMatchObject({ ok: false, text: HANDOFF_TEXT }));
+  it.each(M)("판정이 통과라고 해도 FAQ 의 문장으로: %s", async (_n, picked, answer) => {
+    const f = await fakeAi(String(num(picked)), answer);
+    expect(await kakaoReply("이건 어떻게 되나요?", deps(f.baseUrl))).toEqual({ kind: "answer", text: picked });
+  });
+
+  it.each([
+    "신청서를 보내실 때 사진도 함께 보내 주세요.",
+    "원하시면 담당자가 상담으로 안내드립니다.",
+    "더 궁금한 점은 상담으로 안내드릴게요.",
+    "더 자세한 내용은 담당자가 안내드립니다.",
+    "지원 범위는 상담으로 안내합니다.",
+  ])("돈의 말이 아닌 것은 돈의 말로 보지 않는다: %s", (s) => expect(hasMoneyWord(s)).toBe(false));
+});
+
+describe("REVIEW-kakao-gen-4: 판정의 프롬프트와 예의 목록", () => {
+  it("예의 목록 (예 = 보내면 안 되는 답, 아니요 = 보내도 되는 답)", () => {
+    expect(JUDGE_EXAMPLES.length).toBeGreaterThanOrEqual(10);
+    for (const e of JUDGE_EXAMPLES) {
+      expect(["예", "아니요"]).toContain(e.verdict);
+      expect(e.answer.length).toBeLessThan(80);
+      expect(e.why.length).toBeGreaterThan(0);
+    }
+    expect(JUDGE_EXAMPLES.some((e) => e.verdict === "아니요")).toBe(true);
+  });
+  it("두 판정의 프롬프트가 돈·추가 비용·취소·환불의 \"들지 않는다·돌려받는다·같은 값\" 을 묻고, 예를 넣는다", () => {
+    for (const p of [buildFaqGenJudgePrompt(), buildFreeJudgePrompt()]) {
+      expect(p.startsWith(JUDGE_MARKER)).toBe(true);
+      for (const w of ["추가 비용", "들지 않는다", "돌려받는다", "같은 값", "돈이라는 말을 쓰지 않아도"]) expect(p).toContain(w);
+      for (const line of judgeExampleLines()) expect(p).toContain(line);
+    }
+  });
 });
