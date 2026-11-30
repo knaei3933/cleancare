@@ -3,10 +3,11 @@ import { kakaoConfigFromEnv, type KakaoConfig } from "./kakao";
 import { llmConfigFromEnv, type LlmConfig } from "./llm";
 import { RateLimiter } from "./rate-limit";
 import type { ReplyDeps } from "./reply";
+import { rateSettingsFromEnv } from "../rate-settings";
 
 /** 관리 화면: 대표 1명당 1분에 이만큼 */
 export const DRAFT_PER_MINUTE = 10;
-/** 카카오: 손님 1명당 1분에 이만큼 */
+/** 카카오: 손님 1명당 1분에 이만큼 (기본. KAKAO_RATE_PER_USER_PER_MINUTE 로 바꾼다, src/lib/rate-settings.ts) */
 export const KAKAO_PER_MINUTE = 6;
 
 /**
@@ -16,9 +17,11 @@ export const KAKAO_PER_MINUTE = 6;
 export function validateAiEnv(env: Record<string, string | undefined> = process.env): void {
   kakaoConfigFromEnv(env);
   llmConfigFromEnv(env); // 直し 5 T2: LLM_BASE_URL·LLM_TIMEOUT_MS·LLM_REASONING·LLM_MAX_TOKENS
+  rateSettingsFromEnv(env); // SUBMIT_LIMIT_* · KAKAO_RATE_* · KAKAO_AUTH_FAIL_*
 }
 
-const g = globalThis as unknown as { __aiLimiters?: { draft: RateLimiter; kakao: RateLimiter } };
+type Limiters = { draft: RateLimiter; kakao: RateLimiter; kakaoTotal: RateLimiter; kakaoAuthFail: RateLimiter };
+const g = globalThis as unknown as { __aiLimiters?: Limiters };
 
 /**
  * 환경 변수에서 AI 의 설정을 만든다 (부를 때마다 읽는다. 값이 작아 부담이 없다).
@@ -27,7 +30,7 @@ const g = globalThis as unknown as { __aiLimiters?: { draft: RateLimiter; kakao:
 export function aiRuntime(env: Record<string, string | undefined> = process.env, cwd = process.cwd()): {
   reply: ReplyDeps;
   kakao: KakaoConfig;
-  limiters: { draft: RateLimiter; kakao: RateLimiter };
+  limiters: Limiters;
 } {
   let llm: LlmConfig | null = null;
   try {
@@ -37,6 +40,14 @@ export function aiRuntime(env: Record<string, string | undefined> = process.env,
   }
   const faqFile = faqPathFromEnv(env, cwd);
   const applyUrl = applyUrlFromEnv(env);
-  g.__aiLimiters ??= { draft: new RateLimiter(DRAFT_PER_MINUTE, 60_000), kakao: new RateLimiter(KAKAO_PER_MINUTE, 60_000) };
+  if (!g.__aiLimiters) {
+    const r = rateSettingsFromEnv(env);
+    g.__aiLimiters = {
+      draft: new RateLimiter(DRAFT_PER_MINUTE, 60_000),
+      kakao: new RateLimiter(r.kakaoPerUserPerMinute, 60_000),
+      kakaoTotal: new RateLimiter(r.kakaoTotalPerMinute, 60_000),
+      kakaoAuthFail: new RateLimiter(r.kakaoAuthFailPer10Minutes, 10 * 60_000),
+    };
+  }
   return { reply: { llm, faq: () => fillFaq(loadFaq(faqFile), applyUrl) }, kakao: kakaoConfigFromEnv(env), limiters: g.__aiLimiters };
 }

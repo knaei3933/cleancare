@@ -16,6 +16,12 @@ export class RateLimiter {
     return this.hits.size;
   }
 
+  /** 세지 않고 보기만: 지금 막혀 있는가 */
+  blocked(key: string): boolean {
+    const t = this.now();
+    return (this.hits.get(key) ?? []).filter((x) => x > t - this.windowMs).length >= this.max;
+  }
+
   take(key: string): { ok: true } | { ok: false; retryAfterMs: number } {
     const t = this.now();
     const list = (this.hits.get(key) ?? []).filter((x) => x > t - this.windowMs);

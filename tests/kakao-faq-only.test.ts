@@ -122,6 +122,7 @@ describe("handleKakaoSkill: 늘 faq-only (FAQ 문장만 나간다)", () => {
     expect((await kakao({ content: "0" })).r.json).toEqual(simple(HANDOFF_TEXT));
   });
   it("설정에 답의 모양(replyMode)이 없다 (llm 의 길이 남아 있지 않다)", () => {
-    expect(Object.keys(kakaoConfigFromEnv({})).sort()).toEqual(["callbackHosts", "enabled", "secret"]);
+    // botId 는 KAKAO_BOT_ID (선택, 부르는 봇의 확인). 답의 모양을 고르는 키는 없다
+    expect(Object.keys(kakaoConfigFromEnv({})).sort()).toEqual(["botId", "callbackHosts", "enabled", "secret"]);
   });
 });

@@ -19,12 +19,19 @@ const DEFAULT_CALLBACK_HOSTS = ["bot-api.kakao.com"];
 export const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_DEADLINE_MS = 4000;
 export const CALLBACK_POST_TIMEOUT_MS = 10_000;
+/** 카카오의 발화 글자 수 위. 넘으면 AI 에 보내지 않고 정해진 답 (상담 연결) */
+export const MAX_UTTERANCE_CHARS = 1000;
+/**
+ * 카카오 스킬의 몸 읽기 시간. 카카오는 5초 안에 답을 받아야 하므로, 몸을 3초에 다 못 보내는 상대는 카카오가 아니다.
+ * (BODY_READ_TIMEOUT_MS 10초는 다른 곳에서 쓰는 기본값)
+ */
+export const KAKAO_BODY_READ_TIMEOUT_MS = 3000;
 
 /**
  * 카카오의 자동 답은 faq-only 뿐 (재검수 2 의 코디네이터 판단): AI 는 FAQ 항목 번호만 고르고, 손님에게는 FAQ 의 문장 그대로.
  * AI 가 직접 쓴 답은 관리 화면의 초안(대표님이 읽고 보냄)에만 남긴다.
  */
-export type KakaoConfig = { enabled: boolean; secret: string | null; callbackHosts: string[] };
+export type KakaoConfig = { enabled: boolean; secret: string | null; callbackHosts: string[]; botId?: string | null };
 
 export function kakaoConfigFromEnv(env: Record<string, string | undefined>): KakaoConfig {
   const mode = env.KAKAO_REPLY_MODE?.trim().toLowerCase() ?? "";
@@ -41,6 +48,8 @@ export function kakaoConfigFromEnv(env: Record<string, string | undefined>): Kak
     enabled: env.KAKAO_SKILL_ENABLED?.trim().toLowerCase() === "true",
     secret: secret.length >= 16 ? secret : null,
     callbackHosts: hosts.length ? hosts : DEFAULT_CALLBACK_HOSTS,
+    // 선택: 오픈빌더의 봇 ID. 적으면 몸의 bot.id 가 같을 때만 답한다 (비밀이 새어도 다른 봇에서 부르지 못하게)
+    botId: env.KAKAO_BOT_ID?.trim() || null,
   };
 }
 
@@ -132,7 +141,12 @@ export type KakaoDeps = {
   config: KakaoConfig;
   reply: ReplyDeps;
   limiter: RateLimiter;
+  /** 모두 합친 횟수 (사용자 키를 바꿔 가며 부르는 것 막기). 없으면 보지 않는다 */
+  totalLimiter?: RateLimiter;
   deadlineMs?: number;
+  /** 요청이 닿은 때 (ms). 몸을 읽는 데 쓴 시간도 카카오의 5초에 들어가므로, 남은 시간만 AI 를 기다린다 */
+  startedAt?: number;
+  now?: () => number;
   postCallback?: (url: string, payload: unknown) => Promise<void>;
 };
 export type KakaoResult = { status: number; json?: unknown; background?: Promise<void> };
@@ -149,24 +163,32 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   if (!secretMatches(input.secretHeader, config.secret)) return { status: 401 };
   if (Buffer.byteLength(input.body) > MAX_BODY_BYTES) return { status: 413 };
 
-  let utterance: unknown, callbackUrl: unknown, userId: unknown;
+  let utterance: unknown, callbackUrl: unknown, userId: unknown, botId: unknown;
   try {
-    const req = (JSON.parse(input.body) as { userRequest?: { utterance?: unknown; callbackUrl?: unknown; user?: { id?: unknown } } })?.userRequest;
+    const parsed = JSON.parse(input.body) as { userRequest?: { utterance?: unknown; callbackUrl?: unknown; user?: { id?: unknown } }; bot?: { id?: unknown } };
+    const req = parsed?.userRequest;
     utterance = req?.utterance;
     callbackUrl = req?.callbackUrl;
     userId = req?.user?.id;
+    botId = parsed?.bot?.id;
   } catch {
     return { status: 400 };
   }
   if (typeof utterance !== "string") return { status: 400 };
+  if (config.botId && botId !== config.botId) return { status: 403 };
+  if (utterance.length > MAX_UTTERANCE_CHARS) return { status: 200, json: skillText(HANDOFF_TEXT) };
 
   const who = createHash("sha256").update(`kakao:${typeof userId === "string" ? userId : "anon"}`).digest("hex");
   if (!deps.limiter.take(who).ok) return { status: 200, json: skillText(RATE_LIMITED_TEXT) };
+  if (deps.totalLimiter && !deps.totalLimiter.take("all").ok) return { status: 200, json: skillText(RATE_LIMITED_TEXT) };
 
   const ac = new AbortController();
   const pending = selectFaqReply(utterance, deps.reply, { signal: ac.signal }).catch((): ReplyResult => ({ kind: "error", error: "BAD_RESPONSE" }));
   let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), deps.deadlineMs ?? DEFAULT_DEADLINE_MS)));
+  const now = deps.now ?? Date.now;
+  const spent = deps.startedAt === undefined ? 0 : Math.max(0, now() - deps.startedAt);
+  const wait = Math.max(0, (deps.deadlineMs ?? DEFAULT_DEADLINE_MS) - spent);
+  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), wait)));
   const first = await Promise.race([pending, late]);
   clearTimeout(timer);
   if (first !== "late") return { status: 200, json: skillText(textOf(first)) };

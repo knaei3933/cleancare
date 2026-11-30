@@ -2,7 +2,7 @@
 #   docker compose -f docker-compose.yml -f compose.local-test.yml up -d --build app postgres backup fakeedge
 #   (BACKUP_DIR 는 필수: 시험에서는 저장소 안의 폴더를 준다. 예 BACKUP_DIR=./backups)
 # - cloudflared 는 쓰지 않는다 (토큰 없음. 본체 compose 에도 없다). 대신 fakeedge(Cloudflare 흉내).
-# - app 은 공개 때(compose.public.yml)와 같이: 사내 입구 3330 은 0단·secure 없음, 공개 입구 3331 은 1단 · 손님의 길만.
+# - app 은 공개 때(--profile tunnel + PUBLIC_BASE_URL)와 같이: 사내 입구 3330 은 0단·secure 없음, 공개 입구 3331 은 1단 · 손님의 길만.
 #   fakeedge 는 app 의 공개 입구(app:3331)로 넘긴다. 공개 호스트 이름은 시험용 intake.localtest.invalid
 #   (fakeedge 에 보낼 때 Host 를 이 이름으로).
 # - app 의 사내 입구를 127.0.0.1:3330 에 직접 (e2e.py 용, 10.10.10.3 은 열지 않는다), fakeedge 를 127.0.0.1:3331 에.
@@ -11,9 +11,9 @@ services:
     ports: !override
       - "127.0.0.1:3330:3330"
     environment:
+      PUBLIC_BASE_URL: https://intake.localtest.invalid
       PUBLIC_PORT: "3331"
       PUBLIC_PROXY_HOPS: "1"
-      PUBLIC_HOSTNAME: intake.localtest.invalid
   fakeedge:
     image: node:22.23.5-bookworm-slim
     container_name: cleancare-fakeedge

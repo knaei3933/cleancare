@@ -1,4 +1,6 @@
 export function parsePublicHostname(raw: string | undefined): string | null;
+export function parsePublicBaseUrl(raw: string | undefined): { origin: string; hostname: string } | null;
+export function publicHostnameFromEnv(env: Record<string, string | undefined>): string | null;
 export function isPublicPath(url: string): boolean;
 export function publicGate(
   req: { method?: string; url?: string; host?: string; nextAction?: string | string[] },

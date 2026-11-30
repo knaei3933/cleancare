@@ -7,6 +7,7 @@ backups
 secrets
 # NAS 에서 빌드할 때 deploy/nas/ 아래의 키·백업(개인정보)이 빌드 입력·캐시에 들어가지 않게 (REVIEW-nas L4)
 **/secrets
+**/secrets-tunnel
 **/backups
 **/*.dump
 screenshots

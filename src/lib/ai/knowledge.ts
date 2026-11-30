@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { normalizeText } from "./normalize";
-import { parsePublicHostname } from "../public-entry.mjs";
+import { publicHostnameFromEnv } from "../public-entry.mjs";
 
 /** 대표님이 고치는 FAQ 파일. AI_FAQ_FILE 로 바꿀 수 있다 (기본: <앱 폴더>/content/ai/faq-ko.md) */
 export function faqPathFromEnv(env: Record<string, string | undefined>, cwd: string): string {
@@ -64,13 +64,13 @@ function publicHttpsOrigin(raw: string): string | null {
 }
 
 /**
- * 신청서(손님 화면)의 주소: PUBLIC_HOSTNAME → https://<이름>/apply, 없으면 https 의 APP_BASE_URL 의 origin + /apply (경로는 버린다, L2).
+ * 신청서(손님 화면)의 주소: PUBLIC_BASE_URL (또는 예전 이름 PUBLIC_HOSTNAME) → https://<이름>/apply, 없으면 https 의 APP_BASE_URL 의 origin + /apply (경로는 버린다, L2).
  * http·손님이 열 수 없는 주소(사내 10.10.10.3 등)·깨진 값은 쓰지 않고 null (던지지 않는다. 값은 로그에 남기지 않는다).
  */
 export function applyUrlFromEnv(env: Record<string, string | undefined>): string | null {
   let host: string | null = null;
   try {
-    host = parsePublicHostname(env.PUBLIC_HOSTNAME);
+    host = publicHostnameFromEnv(env);
   } catch {
     host = null;
   }

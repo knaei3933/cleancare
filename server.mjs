@@ -1,6 +1,7 @@
 // 커스텀 서버: 요청을 보낸 곳(IP)을 소켓 주소와 입구의 단수로 정해 앱에 넘긴다 (src/lib/entry-server.mjs).
 //   사내 입구 PORT          : TRUSTED_PROXY_HOPS (NAS 는 0 = X-Forwarded-For 를 믿지 않음). 관리 화면 포함 전부
-//   공개 입구 PUBLIC_PORT   : 적었을 때만 연다. PUBLIC_HOSTNAME + 손님의 길만 (나머지 404), 단수 PUBLIC_PROXY_HOPS (기본 1)
+//   공개 입구 PUBLIC_PORT   : 적었을 때만 연다. PUBLIC_BASE_URL 의 이름 + 손님의 길만 (나머지 404), 단수 PUBLIC_PROXY_HOPS (기본 1)
+//   공개 주소는 PUBLIC_BASE_URL (https 만, 예전 이름 PUBLIC_HOSTNAME)
 // 사용: npm run build && npm start   (HOST·PORT 로 바꿀 수 있음, 기본 127.0.0.1:3471)
 import http from "node:http";
 import { readFileSync } from "node:fs";

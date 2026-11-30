@@ -8,7 +8,7 @@ import path from "node:path";
  * NAS(UGREEN) 용 compose (deploy/nas) 의 약속을 `docker compose config` 로 풀어서 확인한다.
  * - 이름·네트워크·볼륨은 cleancare- 로 시작 (NAS 의 다른 컨테이너와 부딪치지 않게)
  * - 지금은 사내 전용: app 만 NAS 의 사내 주소 10.10.10.3:3330 에 연다 (공개 도메인 없음). TRUSTED_PROXY_HOPS=0, ADMIN_COOKIE_SECURE=false
- * - 공개할 때만 compose.public.yml 을 덧씌운다: 호스트 포트 없음, cloudflared 1단 (TRUSTED_PROXY_HOPS=1), secure 쿠키
+ * - 공개할 때만 --profile tunnel + PUBLIC_BASE_URL: cloudflared 가 뜨고 app 의 공개 입구 3331 (호스트 포트 없음, cloudflared 1단). 토큰은 파일
  * - 이미지는 linux/amd64 (UGREEN DXP4800 Plus = Intel x86). 시험용 덧씌우기는 127.0.0.1 만
  * - 보관 기간 기본 5년 (1825일), 포트 3330
  * 이 테스트는 docker CLI 가 필요하다 (.env 는 읽지 않는다: 빈 --env-file 을 준다).
@@ -17,7 +17,6 @@ const root = path.resolve(import.meta.dirname, "..");
 const nasDir = path.join(root, "deploy", "nas");
 const composeFile = path.join(nasDir, "docker-compose.yml");
 const localTestFile = path.join(nasDir, "compose.local-test.yml");
-const publicFile = path.join(nasDir, "compose.public.yml");
 const NAS_IP = "10.10.10.3";
 const tmp = mkdtempSync(path.join(tmpdir(), "cleancare-nas-compose-"));
 const emptyEnv = path.join(tmp, "empty.env");
@@ -31,8 +30,8 @@ const REQUIRED = {
   // 시험용 자리 (저장소 안). NAS 에서는 클린케어 전용 공유 폴더 CleanCareClaening 안의 경로 (REVIEW-cancel M1)
   BACKUP_DIR: path.join(nasDir, "backups"),
 };
-/** 공개용 덧씌우기에서만 필요 */
-const PUBLIC_REQUIRED = { CLOUDFLARE_TUNNEL_TOKEN: "dummy-token", PUBLIC_HOSTNAME: "apply.example.jp" };
+/** 공개(--profile tunnel)할 때 */
+const PUBLIC_ENV = { PUBLIC_BASE_URL: "https://apply.example.jp" };
 
 type Svc = {
   container_name?: string;
@@ -51,31 +50,34 @@ type Config = {
   volumes?: Record<string, { name: string }>;
 };
 
-function config(extraEnv: Record<string, string> = {}, files = [composeFile]): Config {
-  const args = ["compose", "--env-file", emptyEnv, ...files.flatMap((f) => ["-f", f]), "config", "--format", "json"];
+function config(extraEnv: Record<string, string> = {}, files = [composeFile], profiles: string[] = []): Config {
+  const args = ["compose", "--env-file", emptyEnv, ...files.flatMap((f) => ["-f", f]), ...profiles.flatMap((p) => ["--profile", p]), "config", "--format", "json"];
   const out = execFileSync("docker", args, {
     cwd: tmp,
-    env: { NODE_ENV: "test", PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? tmp, ...REQUIRED, ...PUBLIC_REQUIRED, ...extraEnv },
+    env: { NODE_ENV: "test", PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? tmp, ...REQUIRED, ...extraEnv },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
   return JSON.parse(out) as Config;
 }
+/** 공개할 때의 모양 (--profile tunnel + PUBLIC_BASE_URL) */
+const tunnel = (extraEnv: Record<string, string> = {}) => config({ ...PUBLIC_ENV, ...extraEnv }, [composeFile], ["tunnel"]);
 
 describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
   const c = config();
 
-  it("app · postgres · backup 만 있다 (cloudflared 는 공개할 때의 compose.public.yml 에, Caddy 는 없다)", () => {
+  it("평소에는 app · postgres · backup 만 뜬다 (cloudflared 는 --profile tunnel 일 때만, Caddy 는 없다)", () => {
     expect(Object.keys(c.services).sort()).toEqual(["app", "backup", "postgres"]);
+    expect(Object.keys(tunnel().services).sort()).toEqual(["app", "backup", "cloudflared", "postgres"]);
   });
 
   it("이미지는 모두 linux/amd64 (UGREEN DXP4800 Plus = Intel x86)", () => {
     for (const [k, s] of Object.entries(c.services)) expect(s.platform, k).toBe("linux/amd64");
   });
 
-  it("Cloudflare 토큰이 없어도 뜬다 (공개하지 않는 지금은 필요 없음)", () => {
-    expect(() => config({ CLOUDFLARE_TUNNEL_TOKEN: "" })).not.toThrow();
-    expect(readFileSync(composeFile, "utf8")).not.toMatch(/CLOUDFLARE_TUNNEL_TOKEN/);
+  it("Cloudflare 토큰이 없어도 뜬다 (공개하지 않는 지금은 필요 없음). 토큰은 환경 변수로 받지 않는다", () => {
+    expect(() => config()).not.toThrow();
+    expect(readFileSync(composeFile, "utf8")).not.toMatch(/CLOUDFLARE_TUNNEL_TOKEN|TUNNEL_TOKEN:/);
   });
 
   it("프로젝트·컨테이너·네트워크·볼륨 이름이 모두 cleancare- 로 시작", () => {
@@ -97,7 +99,7 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     const pgNets = Object.keys(c.services.postgres.networks ?? {});
     expect(pgNets.length).toBe(1);
     expect(nets[pgNets[0]].internal).toBe(true);
-    expect(Object.keys(config({}, [composeFile, publicFile]).services.cloudflared.networks ?? {})).not.toContain(pgNets[0]);
+    expect(Object.keys(tunnel().services.cloudflared.networks ?? {})).not.toContain(pgNets[0]);
     expect(Object.keys(c.services.backup.networks ?? {})).toEqual(pgNets);
   });
 
@@ -149,54 +151,71 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     expect(s.PGPASSWORD).toBe("other");
   });
 
-  it("공개용 덧씌우기 (compose.public.yml): 사내 포트 10.10.10.3:3330 은 그대로 (관리 화면은 사내에서), 사내 입구는 TRUSTED_PROXY_HOPS=0·ADMIN_COOKIE_SECURE=false 그대로", () => {
-    const p = config({}, [composeFile, publicFile]);
-    expect(Object.keys(p.services).sort()).toEqual(["app", "backup", "cloudflared", "postgres"]);
+  it("공개할 때 (--profile tunnel): 사내 포트 10.10.10.3:3330 은 그대로 (관리 화면은 사내에서), 사내 입구는 TRUSTED_PROXY_HOPS=0·ADMIN_COOKIE_SECURE=false 그대로", () => {
+    const p = tunnel();
     expect(p.services.app.ports).toEqual([expect.objectContaining({ host_ip: NAS_IP, published: "3330", target: 3330 })]);
     for (const k of ["backup", "cloudflared", "postgres"]) expect(p.services[k].ports ?? [], k).toEqual([]);
     expect(p.services.app.environment?.TRUSTED_PROXY_HOPS).toBe("0");
     expect(p.services.app.environment?.ADMIN_COOKIE_SECURE).toBe("false");
     expect(p.services.cloudflared.platform).toBe("linux/amd64");
-    expect(() => config({ CLOUDFLARE_TUNNEL_TOKEN: "" }, [composeFile, publicFile])).toThrow();
+    expect(p.services.cloudflared.container_name).toBe("cleancare-cloudflared");
+    expect(p.services.cloudflared.profiles).toEqual(["tunnel"]);
   });
 
-  it("공개 입구: app 의 PUBLIC_PORT=3331 (호스트에는 열지 않음, cloudflared 1단 = PUBLIC_PROXY_HOPS=1), PUBLIC_HOSTNAME 은 꼭 적는다", () => {
-    const p = config({ PUBLIC_HOSTNAME: "apply.example.jp" }, [composeFile, publicFile]);
-    const e = p.services.app.environment ?? {};
+  it("공개 입구: PUBLIC_BASE_URL 을 적을 때만 app 의 PUBLIC_PORT=3331 (호스트에는 열지 않음, cloudflared 1단 = PUBLIC_PROXY_HOPS=1)", () => {
+    const off = c.services.app.environment ?? {};
+    expect(off.PUBLIC_BASE_URL).toBe("");
+    expect(off.PUBLIC_PORT).toBe("");
+    const e = tunnel().services.app.environment ?? {};
+    expect(e.PUBLIC_BASE_URL).toBe("https://apply.example.jp");
     expect(e.PUBLIC_PORT).toBe("3331");
     expect(e.PUBLIC_PROXY_HOPS).toBe("1");
-    expect(e.PUBLIC_HOSTNAME).toBe("apply.example.jp");
-    expect((p.services.app.ports ?? []).some((x) => x.target === 3331)).toBe(false);
-    expect(() => config({ PUBLIC_HOSTNAME: "" }, [composeFile, publicFile])).toThrow();
-    expect(readFileSync(publicFile, "utf8")).not.toMatch(/!reset|!override/);
+    expect((tunnel().services.app.ports ?? []).some((x) => x.target === 3331)).toBe(false);
   });
 
-  it("REVIEW-public L6: 3331 은 어디에도 내지 않는다 (compose.public.yml 에 ports·expose 가 없고, 풀어 쓴 설정에도 3331 을 여는 줄이 없다)", () => {
-    const text = readFileSync(publicFile, "utf8");
-    expect(text).not.toMatch(/^\s*(ports|expose)\s*:/m);
-    const p = config({}, [composeFile, publicFile]);
-    for (const [k, s] of Object.entries(p.services)) {
+  it("REVIEW-public L6: 3331 은 어디에도 내지 않는다 (ports·expose 에 3331 이 없고, 풀어 쓴 설정에도 3331 을 여는 줄이 없다)", () => {
+    const text = readFileSync(composeFile, "utf8");
+    expect(text).not.toMatch(/^\s*expose\s*:/m);
+    expect(text).not.toMatch(/- "?[^\n]*:3331"?$/m);
+    for (const [k, s] of Object.entries(tunnel().services)) {
       expect((s.ports ?? []).map((x) => x.target), k).not.toContain(3331);
       expect(((s as { expose?: string[] }).expose ?? []).map(String), k).not.toContain("3331");
     }
   });
 
-  it("cloudflared: 토큰은 환경 변수 이름으로만 (파일에 값이 없다), 앱 쪽 네트워크에 있다", () => {
-    const p = config({}, [composeFile, publicFile]);
-    const cf = p.services.cloudflared;
+  it("cloudflared: 토큰은 파일에서 (--token-file + compose 의 secrets). 환경 변수·compose 에 값이 없다. 앱 쪽 네트워크에만", () => {
+    const p = tunnel({ TUNNEL_TOKEN_FILE: path.join(tmp, "tok") });
+    const cf = p.services.cloudflared as Svc & { secrets?: { source: string; target?: string }[] };
     expect(cf.image).toMatch(/^cloudflare\/cloudflared:\d{4}\.\d+\.\d+$/);
-    expect(cf.command).toEqual(["tunnel", "--no-autoupdate", "run"]);
-    expect(cf.environment?.TUNNEL_TOKEN).toBe(PUBLIC_REQUIRED.CLOUDFLARE_TUNNEL_TOKEN);
-    const text = readFileSync(publicFile, "utf8");
-    expect(text).toContain("${CLOUDFLARE_TUNNEL_TOKEN:?");
-    const appNets = Object.keys(p.services.app.networks ?? {});
-    expect(Object.keys(cf.networks ?? {}).some((n) => appNets.includes(n))).toBe(true);
+    expect(cf.command).toEqual(["tunnel", "--no-autoupdate", "run", "--token-file", "/run/secrets/cloudflared_tunnel_token"]);
+    expect(cf.environment ?? {}).toEqual({});
+    expect(cf.secrets?.map((x) => x.source)).toEqual(["cloudflared_tunnel_token"]);
+    const sec = (p as Config & { secrets?: Record<string, { file?: string }> }).secrets ?? {};
+    expect(sec.cloudflared_tunnel_token?.file).toBe(path.join(tmp, "tok"));
+    // 기본 자리는 app 이 보는 secrets 폴더(/run/intake-secrets)와 다른 곳, git 에서 빠진다
+    const def = (tunnel() as Config & { secrets?: Record<string, { file?: string }> }).secrets?.cloudflared_tunnel_token?.file ?? "";
+    expect(def).toBe(path.join(nasDir, "secrets-tunnel", "cloudflared-token"));
+    expect(readFileSync(path.join(root, ".gitignore"), "utf8").split("\n")).toContain("secrets-tunnel/");
+    expect(readFileSync(path.join(root, ".dockerignore"), "utf8")).toMatch(/secrets-tunnel/);
+    // app 은 토큰 파일을 보지 못한다 (secrets 를 받지 않는다)
+    expect((p.services.app as { secrets?: unknown[] }).secrets).toBeUndefined();
+    expect(Object.keys(cf.networks ?? {})).toEqual(["edge"]);
+    expect(Object.keys(p.services.app.networks ?? {})).toContain("edge");
+  });
+
+  it("cloudflared: 권한을 버린다 (cap_drop ALL · no-new-privileges), 호스트 이름 공간·특권 없음", () => {
+    const cf = tunnel().services.cloudflared as Svc & { cap_drop?: string[]; cap_add?: string[]; security_opt?: string[]; privileged?: boolean; network_mode?: string; volumes?: unknown[] };
+    expect(cf.cap_drop).toEqual(["ALL"]);
+    expect(cf.cap_add).toBeUndefined();
+    expect(cf.security_opt).toEqual(["no-new-privileges:true"]);
+    expect(cf.privileged ?? false).toBe(false);
+    expect(cf.network_mode).toBeUndefined();
+    expect(cf.volumes ?? []).toEqual([]);
   });
 
   it("BACKUP_DIR 가 없으면 compose config 가 거절한다 (적는 것을 잊고 엉뚱한 곳에 백업하지 않게, REVIEW-cancel M1)", () => {
-    for (const files of [[composeFile], [composeFile, publicFile]]) {
-      expect(() => config({ BACKUP_DIR: "" }, files), files.join(",")).toThrow(/CleanCareClaening/);
-    }
+    expect(() => config({ BACKUP_DIR: "" })).toThrow(/CleanCareClaening/);
+    expect(() => config({ ...PUBLIC_ENV, BACKUP_DIR: "" }, [composeFile], ["tunnel"])).toThrow(/CleanCareClaening/);
     const text = readFileSync(composeFile, "utf8");
     expect(text).toContain("${BACKUP_DIR:?");
     expect(text).not.toMatch(/\$\{BACKUP_DIR:-/);
@@ -221,8 +240,8 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
   });
 
   it("비밀 값에 기본값이 없다 (REVIEW-nas L2): PASSWORD·TOKEN·HASH·SECRET 의 ${X:-값} 금지 (다른 변수로 넘기는 것만)", () => {
-    const text = [composeFile, publicFile].map((f) => readFileSync(f, "utf8")).join("\n");
-    const secretName = (n: string) => n.split("_").some((p) => ["PASSWORD", "TOKEN", "HASH", "SECRET", "KEY"].includes(p));
+    const text = readFileSync(composeFile, "utf8");
+    const secretName = (n: string) => !/_FILE$/.test(n) && n.split("_").some((p) => ["PASSWORD", "TOKEN", "HASH", "SECRET", "KEY"].includes(p));
     const bad = [...text.matchAll(/\$\{([A-Z0-9_]+):?-([^}$]+)\}/g)].filter((m) => secretName(m[1])).map((m) => m[0]);
     expect(bad).toEqual([]);
     // 풀어 놓은 값도 넘긴 값 그대로 (어디서도 다른 값이 끼어들지 않음)
@@ -232,7 +251,7 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
   });
 
   it("비밀 값은 반드시 ${X:?…} (빈 기본값 ${X:-}·${X-} 도 금지, 다른 변수로 넘기는 ${X:-${Y…}} 만 허용) (REVIEW-nas R4)", () => {
-    const text = [composeFile, publicFile].map((f) => readFileSync(f, "utf8")).join("\n");
+    const text = readFileSync(composeFile, "utf8");
     const secretName = (n: string) =>
       !/_(FILE|DIR|URL)$/.test(n) && n.split("_").some((p) => ["PASSWORD", "TOKEN", "HASH", "SECRET", "KEY"].includes(p));
     // 없어도 되는 비밀 (비어 있으면 앱이 닫힌 쪽으로 동작): KAKAO_SKILL_SECRET 이 비면 /api/kakao/skill 은 404,
@@ -284,7 +303,7 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
   });
 
   it("본문(시험용 compose 도)에 호스트 이름 공간(: host)을 쓰는 줄이 없다 (REVIEW-nas 재검수 2 S3)", () => {
-    for (const f of [composeFile, path.join(nasDir, "compose.local-test.yml"), publicFile]) {
+    for (const f of [composeFile, path.join(nasDir, "compose.local-test.yml")]) {
       const text = readFileSync(f, "utf8");
       expect(text, f).not.toMatch(/^\s*(pid|ipc|userns_mode|uts|network_mode|cgroup)\s*:\s*["']?host\b/m);
       expect(text, f).not.toMatch(/^\s*userns_mode\s*:/m);
@@ -296,7 +315,6 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     expect(text).not.toMatch(/^\s*(network_mode|privileged)\s*:/m);
     expect(text.match(/^\s*ports\s*:/gm) ?? []).toHaveLength(1);
     expect(text).toContain(`- "${NAS_IP}:3330:3330"`);
-    expect(readFileSync(publicFile, "utf8")).not.toMatch(/^\s*(network_mode|privileged)\s*:/m);
     for (const [k, s] of Object.entries(c.services)) expect((s as { network_mode?: string }).network_mode, k).toBeUndefined();
   });
 
@@ -309,7 +327,7 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
 
   it(".env.example 에 compose 가 읽는 이름이 모두 있고, 값은 비어 있다", () => {
     const names = new Set(
-      [composeFile, publicFile].flatMap((f) => [...readFileSync(f, "utf8").matchAll(/\$\{([A-Z_][A-Z0-9_]*)/g)].map((m) => m[1])),
+      [composeFile].flatMap((f) => [...readFileSync(f, "utf8").matchAll(/\$\{([A-Z_][A-Z0-9_]*)/g)].map((m) => m[1])),
     );
     const lines = readFileSync(path.join(nasDir, ".env.example"), "utf8").split("\n");
     const entries = lines.filter((l) => /^[A-Z_][A-Z0-9_]*=/.test(l));
@@ -354,13 +372,15 @@ describe("시험용 덧씌우기 (compose.local-test.yml)", () => {
     expect(e.ADMIN_COOKIE_SECURE).toBe("false");
     expect(e.PUBLIC_PORT).toBe("3331");
     expect(e.PUBLIC_PROXY_HOPS).toBe("1");
-    expect(e.PUBLIC_HOSTNAME).toMatch(/\.invalid$/);
+    expect(e.PUBLIC_BASE_URL).toMatch(/^https:\/\/[^/]+\.invalid$/);
     expect((t.services.app.ports ?? []).some((p) => p.host_ip === NAS_IP)).toBe(false);
   });
 });
 
-describe("NAS 의 문서 (deploy/nas/README-ko.md)", () => {
+describe("NAS 의 문서 (deploy/nas/README-ko.md · TUNNEL.md)", () => {
   const readme = readFileSync(path.join(nasDir, "README-ko.md"), "utf8");
+  // 공개할 때 대표님이 할 일은 TUNNEL.md 한 곳에 (README-ko 4장은 그리로 가리킨다)
+  const tunnelDoc = readFileSync(path.join(root, "TUNNEL.md"), "utf8");
   it("NAS 기종·사내 주소·amd64, 공개 도메인 없음", () => {
     expect(readme).toContain("DXP4800 Plus");
     expect(readme).toContain(`http://${NAS_IP}:3330`);
@@ -382,12 +402,31 @@ describe("NAS 의 문서 (deploy/nas/README-ko.md)", () => {
     expect(readme).not.toMatch(/공개할 때는[^\n]*true/);
   });
 
-  it("4장(공개할 때): 대표님이 할 일만 번호로 — Cloudflare 계정·도메인, 터널, 토큰은 .env, 카카오 스킬 URL", () => {
+  it("README-ko 4장은 TUNNEL.md 를 가리킨다 (옛 compose.public.yml·CLOUDFLARE_TUNNEL_TOKEN 은 어디에도 없다)", () => {
     const sec = readme.slice(readme.indexOf("## 4."), readme.indexOf("## 5."));
-    expect(sec).toMatch(/Cloudflare 계정/);
+    expect(sec).toContain("TUNNEL.md");
+    expect(sec).toContain("--profile tunnel");
+    for (const t of [readme, tunnelDoc]) {
+      expect(t).not.toContain("compose.public.yml");
+      expect(t).not.toContain("CLOUDFLARE_TUNNEL_TOKEN");
+    }
+  });
+
+  it("TUNNEL.md: 대표님이 할 일은 두 가지만 (토큰 파일을 NAS 에 · 오픈빌더). 터널·DNS 는 작업자, 다른 터널의 컨테이너는 건드리지 않는다", () => {
+    const owner = tunnelDoc.slice(tunnelDoc.indexOf("## 대표님이 할 일"), tunnelDoc.indexOf("## 작업자가 할 일"));
+    expect(owner.match(/^### /gm) ?? []).toHaveLength(2);
+    expect(owner).toContain("secrets-tunnel/cloudflared-token");
+    expect(owner).toMatch(/오픈빌더/);
+    expect(owner).toContain("x-cleancare-skill-secret");
+    expect(owner).not.toMatch(/Create a tunnel|DNS|docker compose --profile/);
+    expect(tunnelDoc).toContain("nas-chatbot-cloudflared-existing");
+    expect(tunnelDoc).toMatch(/터널 `cleancare`/);
+    const sec = tunnelDoc;
     expect(sec).toMatch(/도메인/);
-    expect(sec).toContain("CLOUDFLARE_TUNNEL_TOKEN");
-    expect(sec).toContain("PUBLIC_HOSTNAME");
+    expect(sec).toContain("secrets-tunnel/cloudflared-token");
+    expect(sec).toContain("PUBLIC_BASE_URL");
+    expect(sec).toContain("--profile tunnel");
+    expect(sec).not.toContain("compose.public.yml");
     expect(sec).toContain(".env");
     expect(sec).toContain("cleancare-app:3331");
     expect(sec).toContain("/api/kakao/skill");
@@ -396,16 +435,16 @@ describe("NAS 의 문서 (deploy/nas/README-ko.md)", () => {
     expect(sec).toContain(INGRESS_PATH);
   });
 
-  it("REVIEW-public L4: 4장에 손님마다 따로 세는지 진짜로 확인하는 단계 (휴대폰 두 대, 6번째에 막히고 다른 휴대폰은 됨)", () => {
-    const sec = readme.slice(readme.indexOf("## 4."), readme.indexOf("## 5."));
+  it("REVIEW-public L4: TUNNEL.md 에 손님마다 따로 세는지 진짜로 확인하는 단계 (휴대폰 두 대, 6번째에 막히고 다른 휴대폰은 됨)", () => {
+    const sec = tunnelDoc;
     expect(sec).toMatch(/휴대폰 두 대/);
     expect(sec).toMatch(/6번째/);
     expect(sec).toMatch(/짧은 시간에 신청이 너무 많습니다/);
     expect(sec).toContain("PUBLIC_PROXY_HOPS");
   });
 
-  it("REVIEW-public L6: 4장에 NAS 의 Docker 판(28 이상)을 확인하는 한 줄", () => {
-    const sec = readme.slice(readme.indexOf("## 4."), readme.indexOf("## 5."));
+  it("REVIEW-public L6: TUNNEL.md 에 NAS 의 Docker 판(28 이상)을 확인하는 한 줄", () => {
+    const sec = tunnelDoc;
     expect(sec).toMatch(/docker version/);
     expect(sec).toMatch(/28/);
   });

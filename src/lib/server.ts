@@ -9,6 +9,7 @@ import { calendarConfigFromEnv } from "./calendar/config";
 import { GoogleCalendarGateway, oauthRefreshTokenProvider, serviceAccountTokenProvider } from "./calendar/google";
 import type { CalendarGateway } from "./calendar/types";
 import { loadOptions } from "./config";
+import { withSubmitLimit } from "./rate-settings";
 import { buildConsentDocs, consentSettingsFromEnv, type ConsentDocs } from "./consent";
 import { validateAiEnv } from "./ai/runtime";
 import { validateCookieEnv } from "./cookie";
@@ -56,7 +57,7 @@ async function build(): Promise<Ctx> {
   validateCookieEnv(process.env); // ADMIN_COOKIE_SECURE 가 true/false 가 아니면 멈춘다
   const settings = consentSettingsFromEnv(process.env); // 보관 기간 값이 이상하면 여기서 시작을 멈춘다
   const consent = buildConsentDocs(settings);
-  const svc = new ApplicationService(db, calendar, loadOptions(), undefined, { consent, retention: settings.retention });
+  const svc = new ApplicationService(db, calendar, withSubmitLimit(loadOptions(), process.env), undefined, { consent, retention: settings.retention });
   await svc.migrateLegacyTimeSlots();
   // 보관 기간 (RETENTION_DAYS_*): 설정했을 때만. 시작할 때 한 번, 그 뒤 1시간마다.
   if (settings.retention.doneDays !== null || settings.retention.closedDays !== null) {

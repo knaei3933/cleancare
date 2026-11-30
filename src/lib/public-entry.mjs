@@ -31,6 +31,41 @@ export function parsePublicHostname(/** @type {string | undefined} */ raw) {
   return v;
 }
 
+/**
+ * PUBLIC_BASE_URL: 공개 주소 (https 만). 예 https://apply.example.jp
+ * - https:// + 이름만. 포트·경로(끝의 / 하나는 됨)·쿼리·#·아이디·비밀번호는 시작을 멈춘다. IP 주소도 안 된다.
+ * - 비면 null (= 공개하지 않음. 지금까지와 같다). 값은 메시지에 넣지 않는다.
+ * @returns {{ origin: string, hostname: string } | null}
+ */
+export function parsePublicBaseUrl(/** @type {string | undefined} */ raw) {
+  const v = (raw ?? "").trim();
+  if (v === "") return null;
+  const bad = () => new Error("PUBLIC_BASE_URL 은 https://<이름> 만 적습니다 (예 https://apply.example.jp, http · 포트 · 경로 없이)");
+  // URL 이 풀기 전에 모양부터 본다 (URL 은 \ 를 / 로, 대문자 스킴을 소문자로 바꿔 받아 주므로)
+  if (!/^https:\/\/[^/?#@\\:]+\/?$/.test(v)) throw bad();
+  let u;
+  try {
+    u = new URL(v);
+  } catch {
+    throw bad();
+  }
+  const host = u.hostname.toLowerCase();
+  if (u.protocol !== "https:" || u.port !== "" || !HOST_RE.test(host) || /(^|\.)(\d+|0x[0-9a-f]+)$/.test(host)) throw bad();
+  return { origin: `https://${host}`, hostname: host };
+}
+
+/**
+ * 공개 주소의 이름. PUBLIC_BASE_URL (새 이름) 을 먼저, 없으면 PUBLIC_HOSTNAME (예전 이름). 둘 다 적었는데 다르면 시작을 멈춘다.
+ * @param {Record<string, string | undefined>} env
+ * @returns {string | null}
+ */
+export function publicHostnameFromEnv(env) {
+  const base = parsePublicBaseUrl(env.PUBLIC_BASE_URL);
+  const legacy = parsePublicHostname(env.PUBLIC_HOSTNAME);
+  if (base && legacy && base.hostname !== legacy) throw new Error("PUBLIC_BASE_URL 과 PUBLIC_HOSTNAME 의 이름이 다릅니다 (하나만 적습니다)");
+  return base?.hostname ?? legacy;
+}
+
 /** Host 헤더에서 이름만 (소문자, 포트·끝의 점 없이) */
 function hostName(/** @type {string | undefined} */ host) {
   const h = (host ?? "").trim().toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "");
@@ -99,11 +134,11 @@ export function customerActionIds(manifest) {
 }
 
 /**
- * 관리 화면(사내 주소)에서 만든 손님 링크의 앞부분. 공개했으면 https://<PUBLIC_HOSTNAME>, 아니면 null (화면의 주소를 쓴다).
+ * 관리 화면(사내 주소)에서 만든 손님 링크의 앞부분. 공개했으면 https://<PUBLIC_BASE_URL 의 이름>, 아니면 null (화면의 주소를 쓴다).
  * @param {Record<string, string | undefined>} env
  * @returns {string | null}
  */
 export function customerLinkOrigin(env) {
-  const h = parsePublicHostname(env.PUBLIC_HOSTNAME);
+  const h = publicHostnameFromEnv(env);
   return h ? `https://${h}` : null;
 }

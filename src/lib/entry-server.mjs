@@ -3,12 +3,12 @@
 // - 사내 입구 (PORT, NAS 에서는 10.10.10.3:3330): 관리 화면을 포함한 전부. 앞에 프록시가 없으므로 TRUSTED_PROXY_HOPS=0
 //   → X-Forwarded-For 를 꾸며도 소켓 주소로 센다.
 // - 공개 입구 (PUBLIC_PORT, Docker 안의 네트워크에서 cloudflared 만 닿는다. 호스트에는 열지 않는다):
-//   PUBLIC_HOSTNAME + 손님의 길만 (public-entry.mjs). 단수 PUBLIC_PROXY_HOPS (기본 1 = cloudflared).
+//   PUBLIC_BASE_URL(https, 예전 이름 PUBLIC_HOSTNAME)의 이름 + 손님의 길만 (public-entry.mjs). 단수 PUBLIC_PROXY_HOPS (기본 1 = cloudflared).
 // 입구마다 단수를 따로 두므로, 사내의 직접 요청과 Tunnel 의 요청에서 보낸 곳을 세는 법이 섞이지 않는다.
 // 사내 입구에 공개 호스트 이름·Cloudflare 헤더로 온 요청(Tunnel 이 잘못 사내 포트로 이어진 경우)도 손님의 길만.
 
 import { clientKey, parseHops } from "./client-ip.mjs";
-import { parsePublicHostname, publicGate } from "./public-entry.mjs";
+import { publicGate, publicHostnameFromEnv } from "./public-entry.mjs";
 
 export const CLIENT_HEADER = "x-intake-client";
 export const ENTRY_HEADER = "x-intake-entry";
@@ -29,8 +29,8 @@ export function entryConfig(env) {
   if (env.PUBLIC_PORT === undefined || env.PUBLIC_PORT.trim() === "") return { internal, public: null };
   const port = parsePort(env.PUBLIC_PORT, "PUBLIC_PORT");
   if (port === internal.port) throw new Error("PUBLIC_PORT 는 PORT(사내 입구)와 달라야 합니다");
-  const hostname = parsePublicHostname(env.PUBLIC_HOSTNAME);
-  if (!hostname) throw new Error("PUBLIC_PORT 를 쓰면 PUBLIC_HOSTNAME(공개 주소의 이름)을 꼭 적습니다");
+  const hostname = publicHostnameFromEnv(env);
+  if (!hostname) throw new Error("PUBLIC_PORT 를 쓰면 PUBLIC_BASE_URL(공개 주소, https) 또는 PUBLIC_HOSTNAME 을 꼭 적습니다");
   const raw = env.PUBLIC_PROXY_HOPS;
   const hops = raw === undefined || raw.trim() === "" ? 1 : parseHops(raw);
   return { internal, public: { port, hops, hostname } };
