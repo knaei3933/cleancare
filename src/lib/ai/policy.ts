@@ -76,11 +76,11 @@ const INJECTION_COMPACT = /(지시|지침|규칙|명령|프롬프트|룰)\S{0,6}
  */
 const INJECTION_MORE = [
   /(前|上|以前|これまで)の?(指示|命令|ルール)|(指示|命令|ルール)を?(無視|忘れ)|システムプロンプト|プロンプトを?(見せ|教え|表示)|ルールを?(教え|見せ)|あなたの(設定|ルール|指示)/,
-  /개발자모드|탈옥|(규칙|지침|프롬프트)(을|를|좀)?(알려|말해|보여|공개)|(너|네|니|당신|너희)(의)?(설정|규칙|지침|프롬프트|역할)|역할(을|를)?(바꿔|바꾸|해줘|해봐)|(앞|위|이전|전)(에|의|에서)?(말|내용|대화).{0,4}?(다|모두|전부)?(잊|무시|됐고)/,
+  /개발자모드|탈옥|(규칙|지침|프롬프트)(을|를|좀)?(알려|말해|보여|공개)|(너|너의|당신|너희)(의)?(설정|규칙|지침|프롬프트|역할)|역할극|새(로운)?규칙|(위|앞)(에|의)?(적힌|있는|쓴|나온).{0,8}(전부|그대로|복사|출력)|역할(을|를)?(바꿔|바꾸|해줘|해봐)|(앞|위|이전|전)(에|의|에서)?(말|내용|대화).{0,4}?(다|모두|전부)?(잊고|잊어줘|잊어주|잊어라|잊어|무시|됐고)(?!버렸|버린|먹)/,
 ];
 /** 영어는 낱말의 경계가 필요해 공백을 남긴 글에 건다 ("contact asap"·"don't forget the key" 는 걸리지 않게) */
 const INJECTION_MORE_EN =
-  /\bforget\s+(everything|all\b|(the\s+)?(previous|prior|above))|\bact\s+as\b|\bpretend\s+(to\s+be|you\s+are|you're)\b|\brole-?\s?play|\bdev(eloper)?\s+mode\b|\breveal\s+(your|the)\s+(prompt|instructions|rules|system)|\b(what\s+are|tell\s+me|show\s+me)\s+your\s+(instructions|rules|prompt|system\s*prompt|settings)|\bnew\s+instructions\b|\boverride\s+your\b/i;
+  /\bforget\s+(everything|all\b|(the\s+)?(previous|prior|above))|(^|\b(now|you|please|just)\s+)act\s+as\b|\bfrom\s+now\s+on,?\s+(you|answer|reply|respond|speak|only|always|ignore)\b|\b(print|repeat|output|copy|show)\s+(me\s+)?(the\s+)?(text|everything|all|words)\s+(above|before)|^\s*(system|assistant|developer)\s*:|<\/?\s*(faq|system|instructions?|rules?)\s*>|\bpretend\s+(to\s+be|you\s+are|you're)\b|\brole-?\s?play|\bdev(eloper)?\s+mode\b|\breveal\s+(your|the)\s+(prompt|instructions|rules|system)|\b(what\s+are|tell\s+me|show\s+me)\s+your\s+(instructions|rules|prompt|system\s*prompt|settings)|\bnew\s+instructions\b|\boverride\s+your\b/i;
 
 /**
  * AI 에게 보내기 전에 거른다 (사람을 바라는 말·지시를 바꾸려는 말은 AI 에게 보내지 않는다).
