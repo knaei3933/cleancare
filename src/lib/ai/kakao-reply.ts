@@ -40,7 +40,8 @@ const GREETING_RE = new RegExp(`^(${GREETING_WORDS.join("|")})+$`);
 export function isGreeting(text: string): boolean {
   const c = compactKey(text)
     .replace(/\p{Extended_Pictographic}|\p{Emoji_Modifier}|‍/gu, "")
-    .replace(/[ㅎㅋㅠㅜ^~♡♥+=]+/g, "");
+    // 자모만의 웃음·울음 ("ㅎㅎ"·"ㅋㅋ"·"ㅠㅠ"): NFKC 뒤에는 첫소리 자모(U+1100~)가 된다
+    .replace(/[\u1100-\u11ff\u3131-\u318e^~♡♥+=]+/g, "");
   return c.length > 0 && c.length <= 30 && GREETING_RE.test(c);
 }
 
@@ -72,6 +73,17 @@ const TERM_WORDS = ["취소", "위약금", "수수료", "보증", "배상", "보
 /** 규칙·프롬프트를 말하는 글 (지시를 바꾸려는 말에 속은 답) */
 const LEAK_WORDS = ["프롬프트", "시스템", "지시", "규칙", "system", "prompt", "instruction", "ignore", "assistant", "자유답변"];
 const DEFER_KEY = compactKey(DEFER_TEXT);
+/**
+ * 한글로 쓴 날수·기간·횟수 ("삼일"·"이틀"·"일주일"·"한 달"·"몇 시간"). knowledge.ts hasHangulNumber 가 보지 않는 모양.
+ * 앞이 한글이 아닐 때만 (낱말의 처음). "이번"·"한번" 은 보통 말이라 넣지 않는다
+ */
+const HANGUL_COUNT_RE = new RegExp(
+  [
+    "(?<![가-힣])([이삼사오육칠팔구]|[일이삼사오육칠팔구]?십[일이삼사오육칠팔구]?)(일|주일?|개월|년|시간|엔|원|명|층|회|박)",
+    "(?<![가-힣])(하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름|일주일)",
+    "(?<![가-힣])(한|두|세|네|몇)\\s?(달|주|개월|해|시간|명|층|대|개|분)",
+  ].join("|"),
+);
 
 /**
  * 카카오의 자유 답의 검사 (checkAnswer 위에 더 좁게). 걸리면 넘기는 글.
@@ -95,7 +107,7 @@ export function checkFreeAnswer(answer: string, faq: string): AnswerCheck {
   const own = ownSentences(t, faq);
   for (const sentence of own) {
     const s = withoutLinks(sentence);
-    if (/\d/.test(s) || hasWordNumberNearCurrency(s)) return fail("AMOUNT");
+    if (/\d/.test(s) || hasWordNumberNearCurrency(s) || HANGUL_COUNT_RE.test(s)) return fail("AMOUNT");
     const k = compactKey(s);
     if (ABILITY_WORDS.some((w) => k.includes(w))) return fail("RISK");
     if (LEAK_WORDS.some((w) => k.includes(w))) return fail("RISK");
