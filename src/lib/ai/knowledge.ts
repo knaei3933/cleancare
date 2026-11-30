@@ -19,30 +19,54 @@ export function faqForPrompt(faq: string): string {
   return faq.replace(/<!--[\s\S]*?-->/g, "").trim();
 }
 
-/** FAQ 안의 신청서 주소 자리. 손으로 주소를 적지 않고 설정에서 채운다 (fillFaq) */
+/** FAQ 안의 신청서 링크 자리. 손으로 주소를 적지 않고 설정에서 채운다 (fillFaq). 한 문장으로 바뀐다 */
 export const APPLY_URL_MARK = "{{APPLY_URL}}";
-/** 손님이 열 수 있는 공개 주소가 없을 때 주소 대신 넣는 글 */
-export const APPLY_URL_FALLBACK = "카카오톡 채팅으로 신청서 링크를 보내 드립니다.";
-/** 문의하기: 카카오톡 채널 채팅 (고정) */
-export const KAKAO_CHAT_URL = "http://pf.kakao.com/_cYxleX/chat";
+/** 빈칸·대소문자가 달라도 같은 자리로 본다 (REVIEW-faqlink L4: "{{ APPLY_URL }}") */
+const APPLY_URL_MARK_RE = /\{\{\s*APPLY_URL\s*\}\}/gi;
+/** 바꾸고도 남은 "{{…}}" (잘못 적은 자리). 이 줄은 손님에게 내보내지 않는다 */
+export const LEFTOVER_MARK_RE = /\{\{[^{}]*\}\}/;
+/** 손님이 열 수 있는 https 공개 주소가 없을 때 자리에 넣는 문장 */
+export const APPLY_URL_FALLBACK = "신청서 링크는 카카오톡 채팅으로 보내 드립니다.";
+/** 주소가 있을 때 자리에 넣는 문장 (주소 뒤를 띄어 써서 링크가 조사와 붙지 않게) */
+export const applyUrlSentence = (url: string) => `신청서는 ${url} 에서 적어 주세요.`;
+/** 문의하기: 카카오톡 채널 채팅 (고정, REVIEW-faqlink L5: https) */
+export const KAKAO_CHAT_URL = "https://pf.kakao.com/_cYxleX/chat";
 
-/** 손님이 밖에서 열 수 없는 이름 (사내·자기 IP, localhost, 점 없는 이름, .local 등) */
+/** 밖에서 쓸 수 없는 이름의 끝 (RFC 6761·8375 의 특별한 이름과 사내에서 흔한 것) */
+const INTERNAL_TLD_RE = /\.(local|lan|internal|home|localdomain|localhost|arpa|invalid|test|example)$/;
+
+/** 손님이 밖에서 열 수 없는 이름. host 는 URL 이 정리한 hostname (0x0a.0.0.3 → 10.0.0.3) */
 function isInternalHost(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (!h.includes(".") && !h.includes(":")) return true; // "nas"·"localhost"
-  if (/\.(local|lan|internal|home|localdomain|localhost)$/.test(h)) return true;
+  if (INTERNAL_TLD_RE.test(h)) return true;
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
   if (v4) {
     const [a, b] = [Number(v4[1]), Number(v4[2])];
     return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
   }
-  if (h.includes(":")) return h === "::1" || h === "::" || /^(fc|fd|fe8|fe9|fea|feb)/.test(h);
+  if (h.includes(":")) {
+    // REVIEW-faqlink L1: IPv4 를 안에 가진 IPv6 (::ffff:10.10.10.3 → [::ffff:a0a:a03]) 는 모두 쓰지 않는다
+    return h === "::1" || h === "::" || h.startsWith("::ffff:") || /^(fc|fd|fe8|fe9|fea|feb)/.test(h);
+  }
   return false;
 }
 
+/** URL 로 읽어 https·사용자 정보 없음·밖에서 열 수 있는 이름일 때만 (REVIEW-faqlink M1: http 는 쓰지 않는다) */
+function publicHttpsOrigin(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" || u.username || u.password || isInternalHost(u.hostname)) return null;
+  return u.origin;
+}
+
 /**
- * 신청서(손님 화면)의 주소: PUBLIC_HOSTNAME → https://<이름>/apply, 없으면 APP_BASE_URL + /apply.
- * 손님이 열 수 없는 주소(사내 10.10.10.3 등)·깨진 값은 쓰지 않고 null (던지지 않는다. 값은 로그에 남기지 않는다).
+ * 신청서(손님 화면)의 주소: PUBLIC_HOSTNAME → https://<이름>/apply, 없으면 https 의 APP_BASE_URL 의 origin + /apply (경로는 버린다, L2).
+ * http·손님이 열 수 없는 주소(사내 10.10.10.3 등)·깨진 값은 쓰지 않고 null (던지지 않는다. 값은 로그에 남기지 않는다).
  */
 export function applyUrlFromEnv(env: Record<string, string | undefined>): string | null {
   let host: string | null = null;
@@ -51,27 +75,27 @@ export function applyUrlFromEnv(env: Record<string, string | undefined>): string
   } catch {
     host = null;
   }
-  if (host && !isInternalHost(host)) return `https://${host}/apply`;
+  // PUBLIC_HOSTNAME 은 이름만: 마지막 마디가 숫자뿐이면 IP 의 모양 (0x0a.0.0.3·1.2.3.4) 이므로 쓰지 않는다 (L1)
+  if (host && !/(^|\.)(\d+|0x[0-9a-f]+)$/.test(host)) {
+    const origin = publicHttpsOrigin(`https://${host}`);
+    if (origin) return `${origin}/apply`;
+  }
 
   const raw = env.APP_BASE_URL?.trim();
   if (!raw) return null;
-  let u: URL;
-  try {
-    u = new URL(raw);
-  } catch {
-    return null;
-  }
-  if ((u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password || isInternalHost(u.hostname)) return null;
-  return `${u.origin}${u.pathname.replace(/\/+$/, "")}/apply`;
+  const origin = publicHttpsOrigin(raw);
+  return origin ? `${origin}/apply` : null;
 }
 
-/** FAQ 의 {{APPLY_URL}} 을 주소로 (없으면 카카오톡 채팅 안내 글로). AI·카카오 자동 답에 가기 전에 부른다 */
+/** FAQ 의 {{APPLY_URL}} 을 한 문장으로 (주소가 없으면 카카오톡 채팅 안내 문장). AI·카카오 자동 답에 가기 전에 부른다 */
 export function fillFaq(faq: string, applyUrl: string | null): string {
-  return faq.split(APPLY_URL_MARK).join(applyUrl ?? APPLY_URL_FALLBACK);
+  const sentence = applyUrl ? applyUrlSentence(applyUrl) : APPLY_URL_FALLBACK;
+  return faq.replace(APPLY_URL_MARK_RE, () => sentence);
 }
 
 const MULT: Record<string, number> = { 만: 10000, 万: 10000, 천: 1000, 千: 1000, 백: 100, 百: 100 };
-const LINK_RE = /(?:https?|hxxps?):\/\/[^\s<>"')\]]+/gi;
+// 한글(조사 "에서"·"으로" 등)이 오면 링크는 거기서 끝난다 (REVIEW-faqlink L3. 한글 경로는 %-인코딩으로 적는다)
+const LINK_RE = /(?:https?|hxxps?):\/\/[^\s<>"')\]\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]+/gi;
 const DOMAIN_RE = /(?<![a-z0-9@._-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9](?![a-z0-9-])/gi;
 
 /** 글 속의 링크 (FAQ 에 있는 링크만 말할 수 있다) */
@@ -160,7 +184,7 @@ function faqLines(faq: string): string[] {
     .map((l) => /^\s*[-*]\s+(.+)$/.exec(l)?.[1])
     .filter((l): l is string => !!l)
     .map((l) => normalizeText(l))
-    .filter((l) => l && !/\(여기에[^)]*\)/.test(l));
+    .filter((l) => l && !/\(여기에[^)]*\)/.test(l) && !LEFTOVER_MARK_RE.test(l));
 }
 
 const EN_NUM = "zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|dozen";

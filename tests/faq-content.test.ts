@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { faqEntries, selectFaqReply, SELECT_MARKER } from "../src/lib/ai/faq-select";
-import { allowedAmounts, amountMentions, faqForPrompt, KAKAO_CHAT_URL, WORD_NUMBER, findDomains, findLinks, numberTokens } from "../src/lib/ai/knowledge";
+import { allowedAmounts, amountMentions, APPLY_URL_FALLBACK, faqForPrompt, fillFaq, KAKAO_CHAT_URL, WORD_NUMBER, findDomains, findLinks, numberTokens } from "../src/lib/ai/knowledge";
 import { draftForAdmin } from "../src/lib/ai/draft";
 import { answerIssues, checkAnswer, HANDOFF_TEXT, JUDGE_MARKER } from "../src/lib/ai/policy";
 import { RateLimiter } from "../src/lib/ai/rate-limit";
@@ -12,7 +12,8 @@ import { isJudge, startFakeLlm, type FakeRequest } from "./fake-llm";
  * 저장소의 content/ai/faq-ko.md (실제 요금·서비스. 출처는 REPORT-faq.md).
  * faq-only 에서는 고른 한 줄이 그대로 손님에게 가므로, 한 줄 한 줄이 그대로 내보낼 수 있는 답이어야 한다.
  */
-const FAQ = readFileSync(path.resolve(import.meta.dirname, "..", "content/ai/faq-ko.md"), "utf8");
+// 손님에게 가는 모양으로 ({{APPLY_URL}} 을 바꾼 뒤. 공개 주소가 있을 때는 tests/faq-link.test.ts)
+const FAQ = fillFaq(readFileSync(path.resolve(import.meta.dirname, "..", "content/ai/faq-ko.md"), "utf8"), null);
 const ENTRIES = faqEntries(FAQ);
 const NOTE = "세금 별도이며 시기·지역·층수·옵션 등 조건에 따라 달라질 수 있어, 최종 금액은 상담으로 확정됩니다.";
 
@@ -24,10 +25,10 @@ describe("faq-ko.md 의 항목 (faq-only 로 그대로 나가는 줄)", () => {
   it("신청서 링크·개인 정보·상담 가능 시간·문의하기 줄 밖의 모든 답이 세금·시기·지역·층수·옵션·상담 확정의 한 문장으로 끝난다", () => {
     const without = ENTRIES.filter((e) => !e.endsWith(NOTE));
     expect(without).toEqual([
-      "입주 신청은 신청서로 받습니다: {{APPLY_URL}}",
+      `입주 신청은 신청서로 받습니다. ${APPLY_URL_FALLBACK}`,
       "주소·연락처 같은 개인 정보는 채팅이 아니라 신청서에 적어 주세요.",
-      "상담 가능 시간: 평일 10:00~19:00 (일본 시간)입니다. 그 밖의 시간에 보낸 문의는 다음 평일에 답변드립니다.",
-      `문의하기: 카카오톡 채팅 ${KAKAO_CHAT_URL} 으로 보내 주세요.`,
+      "상담 가능 시간은 평일 10:00~19:00(일본 시간)입니다. 그 밖의 시간(주말·일본 공휴일 포함)에 보내신 문의는 다음 상담 가능 시간에 답변드립니다.",
+      `문의는 카카오톡 채팅(${KAKAO_CHAT_URL})으로 보내 주세요.`,
     ]);
   });
 

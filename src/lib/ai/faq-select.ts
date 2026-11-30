@@ -1,4 +1,4 @@
-import { faqForPrompt } from "./knowledge";
+import { faqForPrompt, LEFTOVER_MARK_RE } from "./knowledge";
 import { chatCompletion, LlmError } from "./llm";
 import { normalizeText } from "./normalize";
 import { checkAnswer, HANDOFF_TEXT, screenInput } from "./policy";
@@ -7,14 +7,14 @@ import { REPLY_DEADLINE_MS, type ReplyDeps, type ReplyResult } from "./reply";
 /** 고르기 요청의 system 앞머리 (테스트의 가짜 서버가 이것으로 알아본다) */
 export const SELECT_MARKER = "[선택]";
 
-/** FAQ 의 목록 항목("- …")만, 빈칸("(여기에 …)")은 뺀다 */
+/** FAQ 의 목록 항목("- …")만, 빈칸("(여기에 …)")·바꾸지 못한 자리("{{…}}", REVIEW-faqlink L4)는 뺀다 */
 export function faqEntries(faq: string): string[] {
   return faqForPrompt(faq)
     .split("\n")
     .map((l) => /^\s*[-*]\s+(.+)$/.exec(l)?.[1])
     .filter((l): l is string => !!l)
     .map((l) => normalizeText(l))
-    .filter((l) => l && !/\(여기에[^)]*\)/.test(l));
+    .filter((l) => l && !/\(여기에[^)]*\)/.test(l) && !LEFTOVER_MARK_RE.test(l));
 }
 
 /**

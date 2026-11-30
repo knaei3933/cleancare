@@ -161,7 +161,7 @@ export function answerIssues(answer: string, faq: string): AnswerIssue[] {
     if (found.length) out.push({ reason, found: [...new Set(found)].slice(0, 10) });
   };
   if (t.length > MAX_ANSWER_CHARS) add("TOO_LONG", [`${t.length}자`]);
-  add("PLACEHOLDER", t.match(/\(여기에[^)]*\)/g) ?? []);
+  add("PLACEHOLDER", t.match(/\(여기에[^)]*\)|\{\{[^{}]*\}\}/g) ?? []);
 
   const faqBody = faqForPrompt(faq);
   const faqKeys = faqSentenceKeys(faqBody);
