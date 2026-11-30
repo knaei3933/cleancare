@@ -75,7 +75,7 @@ const REJECTS_REASONING_EFFORT = new Set<string>();
 export async function chatCompletion(
   cfg: LlmConfig,
   messages: ChatMessage[],
-  opts: { signal?: AbortSignal } = {},
+  opts: { signal?: AbortSignal; maxTokens?: number } = {},
 ): Promise<string> {
   const timeout = AbortSignal.timeout(cfg.timeoutMs);
   const signal = opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout;
@@ -90,7 +90,7 @@ export async function chatCompletion(
           model: cfg.model,
           messages,
           temperature: 0.2,
-          max_tokens: cfg.maxTokens ?? DEFAULT_MAX_TOKENS,
+          max_tokens: opts.maxTokens ?? cfg.maxTokens ?? DEFAULT_MAX_TOKENS,
           stream: false,
           ...(withReasoningOff ? { reasoning_effort: "none" } : {}),
         }),
