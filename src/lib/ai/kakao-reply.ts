@@ -443,7 +443,29 @@ export function withFaqNumbers(answer: string, lines: string[]): string | null {
     if (last < 0) return null;
     out.splice(last, 1);
   }
+  // REVIEW-kakao-loosen M1: 남은 AI 의 문장이 넣은 값을 다른 품목·조건으로 옮기는 모양이면 바꾸지 않는다 (→ FAQ_FALLBACK)
+  if (out.filter(own).some((s) => carriesPrice(s, lines[0]))) return null;
   return out.some(own) ? out.join(" ") : null;
+}
+
+/**
+ * REVIEW-kakao-loosen M1: 값을 이어받는 말 (compactKey). "세미더블침대도 마찬가지예요"·"비제휴부동산 고객도 이 금액으로"·"냉장고 쪽이 가장 저렴해요"
+ */
+const CARRY_RE = /마찬가지|동일|같|똑같|그렇|역시|또한|이금액|그금액|해당금액|위금액|이가격|그가격|해당가격|이요금|그요금|이조건|그조건|정도|가장|제일|저렴|싸|비싸|이득|착하|혜택|최저|최고|비슷|만큼|보다|낮|높|차이|그대로|단계|이것|그것|이걸|그걸|이렇|이대로/;
+/** 낱말 끝의 토씨 "도" ("세미더블침대도 ~"·"2년도 ~"·"고객도 ~"). 낱말 안의 "도"(도난·정도)는 빼고, 빈칸이나 문장 끝 앞의 것만 */
+const ALSO_RE = /[가-힣A-Za-z0-9)]도(?=\s|[.!?。,]|$)/;
+/** 품목·조건의 이름 (고른 첫 줄에 없는 것을 말하면 값을 옮기는 것으로 본다). 가전·가구 같은 큰 이름은 넣지 않는다 */
+const ITEM_NAMES = [
+  ...GEN_SERVICE_NOUNS,
+  "싱글", "세미더블", "더블", "매트리스", "토퍼", "전기담요", "쿨매트", "tv", "튜너레스", "스마트", "실링라이트", "수납장", "행거", "세탁봉", "건조대", "카펫", "러그",
+  "청소기", "선풍기", "히터", "전기포트", "드라이기", "멀티탭", "공유기", "서큘레이터", "가습기", "제습기", "오븐", "전자레인지", "의자", "방석", "급수호스", "엘보", "바닥보호",
+  "제휴", "비제휴", "후기", "시외", "계단", "엘리베이터", "주차", "긴급", "연장", "중고",
+];
+function carriesPrice(sentence: string, line: string): boolean {
+  const plain = normalizeText(withoutLinks(sentence));
+  const k = compactKey(plain);
+  const lineKey = compactKey(line);
+  return CARRY_RE.test(k) || ALSO_RE.test(plain) || ITEM_NAMES.some((w) => k.includes(w) && !lineKey.includes(w));
 }
 
 /**
