@@ -361,7 +361,7 @@ export type KakaoReplyLog = {
   ms: number;
   pick?: FaqPick;
   status?: number;
-  /** FAQ_FALLBACK 의 까닭 (정해진 코드: AMOUNT·RISK·DEADLINE·TIMEOUT·AI_HANDOFF 등) */
+  /** FAQ_FALLBACK 의 까닭 (정해진 코드: AMOUNT·RISK·DEADLINE·TIMEOUT·AI_HANDOFF 등), 자유 답을 다시 쓰게 한 까닭 (RETRY_<코드>) */
   cause?: string;
 };
 /**

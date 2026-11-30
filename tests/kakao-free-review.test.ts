@@ -133,7 +133,7 @@ describe("REVIEW M2 의 판정 (11/30 밤부터 답의 호출 하나에 합쳤�
     const r = await kakaoReply("외국인도 이용할 수 있나요?", { llm: { baseUrl: f.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, faq: () => FAQ });
     expect(r).toEqual({ kind: "handoff", text: HANDOFF_TEXT, reason: "JUDGE" });
     expect(sys(f.requests.find((q) => isJudge(q))!)).toBe(buildFreeJudgePrompt());
-    expect(f.requests).toHaveLength(3); // 고르기 1 + 답 1 + 판정 1
+    expect(f.requests).toHaveLength(5); // 고르기 1 + 답 1 + 판정 1 + (feat/kakao-free-gen) 다시 쓰기 1 + 판정 1
   });
 
   it("전체 45초 + 콜백 POST 10초 = 55초 (카카오의 1분에 5초 남는다)", () => {

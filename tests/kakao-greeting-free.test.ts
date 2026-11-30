@@ -145,7 +145,8 @@ describe("FAQ 에 없는 물음 → AI 의 자유 답 (FREE)", () => {
     const read = logs();
     const r = await ask(deps(f.baseUrl).d, "궁금한 게 있어요");
     expect(textOf(r)).toBe(HANDOFF_TEXT);
-    expect(replyLine(read())).toEqual([`kakao skill: reply kind=handoff reason=${reason} path=sync ms=# faq=0 ai=number`]);
+    // feat/kakao-free-gen: 걸리면 한 번 다시 쓰게 한다. 이 가짜 AI 는 다시 써도 같은 답이라 넘긴다 (cause=RETRY_<첫 까닭>)
+    expect(replyLine(read())).toEqual([`kakao skill: reply kind=handoff reason=${reason} path=sync ms=# cause=RETRY_${reason.replace(/^FREE_/, "")} faq=0 ai=number`]);
   });
 
   it("FAQ 의 문장을 그대로 옮긴 금액은 간다", async () => {
