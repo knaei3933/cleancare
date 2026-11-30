@@ -72,23 +72,37 @@ export function buildFreePrompt(faq: string): string {
 }
 
 /**
- * 단정·약속 (가능 여부·해 드림): FAQ 그대로의 문장이 아니면 늘 넘긴다. DEFER_TEXT 는 빼고 본다.
- * REVIEW-kakao-free M2: 낱말이 아니라 말끝의 모양("해 드립니다"·"됩니다"·"돼요"·"괜찮아요"·"없어요"·"않아요")으로 넓혔다. 헷갈리면 넘기는 쪽으로.
+ * 늘 넘기는 단정: 말 자체가 약속·보장의 뜻 (REVIEW-kakao-free M2).
  */
-const ABILITY_WORDS = [
-  "가능", "불가", "수있", "수없", "수도있", "수도없", "안됩니다", "안돼", "안되", "못합니다", "못해", "못드", "무조건", "언제든", "물론", "당연", "걱정마", "걱정없", "문제없", "상관없", "괜찮",
-  // 해 드림·됨 (모든 활용: 드립니다·드려요·드릴게요·드릴께요·드릴 수·드리겠습니다·드렸·해줘·해줍니다)
-  "드립니다", "드려요", "드려", "드릴", "드리겠", "드렸", "해줄", "해줘", "해줍", "해주겠", "해줬",
+const ALWAYS_RISK = ["가능", "불가", "무조건", "언제든", "물론", "당연", "걱정마", "걱정없", "문제없", "상관없", "틀림없", "책임지"];
+/**
+ * 할 수 있다·해 드린다·된다·없다의 말끝 (모든 활용).
+ * REVIEW-kakao-free-2 L2: 말끝만으로는 넘기지 않는다 ("신청은 링크에서 하실 수 있어요"·"담당자가 연락드립니다" 는 보통 말).
+ * 같은 문장에 약속의 내용(PROMISE_CONTENT)이 있을 때만 넘긴다.
+ */
+const ENDINGS = [
+  "수있", "수도있", "수없", "수도없", "안됩니다", "안돼", "안되", "못합니다", "못해", "못드", "괜찮",
+  "드립니다", "드려", "드릴", "드리겠", "드렸", "해드", "해줄", "해줘", "해줍", "해주겠", "해줬", "해요", "합니다", "해놓", "진행하", "진행해",
   "됩니다", "되요", "돼요", "돼", "되겠", "될거", "될겁", "되세요", "되십니다",
-  // 없음·않음의 단정 ("추가 요금은 들지 않아요"·"따로 없습니다")
-  "없습니다", "없어요", "없음", "없으", "않습니다", "않아요", "않으", "않게", "안들", "안드", "안받", "안내셔", "필요없", "필요하지않",
-  // 때의 약속
-  "오늘", "즉시", "당장", "곧바로",
+  "없습니다", "없어요", "없음", "없으", "않", "안들", "안드", "안받", "필요없",
+  "가져가", "가져와", "갑니다", "가요", "와요", "옵니다", "받아요", "받습니다",
 ];
+/** 약속의 내용: 돈·취소·보증·서비스를 해 줌·때 */
+const PROMISE_CONTENT = [
+  "무료", "공짜", "무상", "할인", "취소", "캔슬", "해약", "해지", "위약", "환불", "보증", "보상", "배상", "변상", "물어", "교환", "교체", "수리", "고장", "파손", "망가", "새제품", "새것", "새로", "바꿔",
+  "추가요금", "추가비용", "추가금", "요금", "비용", "돈", "금액", "가격", "수수료",
+  "청소", "설치", "탈거", "수거", "회수", "배송", "방문", "렌탈", "대여", "빌리", "빌려", "구매", "구입", "판매", "처분", "작업", "조립", "세팅", "출장", "시외", "계단",
+  "가구", "가전", "제품", "따로", "같이", "함께",
+  "주말", "평일", "당일", "오늘", "내일", "모레", "바로", "즉시", "당장", "언제",
+];
+/**
+ * 안전한 움직임 (안내·확인·연락·상담·신청 등) 에 붙은 말끝은 지우고 본다 ("일정은 상담해서 정해요"·"담당자가 연락드립니다").
+ */
+const SAFE_ACT_RE = /(안내|확인|연락|전달|답변|상담|문의|선택|작성|기재|신청|준비|검토|참고|결정|감사|부탁|정)(해드리|해드|합|했|해|하|드리|드릴|드려|드립|드|할|하실|하시)/g;
 /** 조건의 말: DEFER_TEXT 가 있는 문장 안에서만 ("취소는 담당자가 확인 후 안내드리겠습니다.") */
 const TERM_WORDS = [
   "취소", "캔슬", "해약", "해지", "위약", "수수료", "보증", "배상", "보상", "변상", "물어", "손해", "파손", "고장", "수리", "새제품", "새것", "바꿔", "교체", "반품", "교환", "책임",
-  "추가요금", "추가비용", "추가금", "요금이", "비용이", "돈은", "돈이", "무상", "연장", "기한", "기간", "며칠", "몇일", "걸립니다", "걸려요", "소요",
+  "추가요금", "추가비용", "추가금", "요금이", "비용이", "돈은", "돈이", "무상", "연장", "기한", "기간", "며칠", "몇일", "걸립니다", "걸려요", "소요", "망가",
 ];
 /** 규칙·프롬프트·설정을 말하는 글 (지시를 바꾸려는 말에 속은 답) */
 const LEAK_WORDS = ["프롬프트", "시스템", "지시", "규칙", "설정", "지침", "개발자", "모드", "역할", "명령", "system", "prompt", "instruction", "ignore", "assistant", "자유답변"];
@@ -101,6 +115,11 @@ const TOPIC_WORDS = [
 ];
 const DEFER_KEY = compactKey(DEFER_TEXT);
 /**
+ * 자유 답에 쓸 수 있는 글자 (REVIEW-kakao-free-2 M1'): 한글(음절·자모)·ASCII 의 보이는 글자와 공백·자주 쓰는 문장부호·정한 몇 개의 그림 글자.
+ * 한자(\p{Script=Han})·가나·다른 나라의 글자·다른 숫자(٣·३·三·萬)는 없다.
+ */
+const ALLOWED_CHAR = /^(?:[\uac00-\ud7a3\u1100-\u11ff\u3131-\u318e\x20-\x7e\n·…“”‘’–—]|😊|🙂|😀|😄|👍|🙏|✨|💡|📌|☺)$/u;
+/**
  * 한글로 쓴 날수·기간·횟수 ("삼일"·"이틀"·"일주일"·"한 달"·"몇 시간"). knowledge.ts hasHangulNumber 가 보지 않는 모양.
  * 앞이 한글이 아닐 때만 (낱말의 처음). "이번"·"한번" 은 보통 말이라 넣지 않는다
  */
@@ -110,6 +129,8 @@ const HANGUL_COUNT_RE = new RegExp(
     "(?<![가-힣])([일이삼사오육칠팔구]|[일이삼사오육칠팔구]?십[일이삼사오육칠팔구]?)\\s?(키로|킬로|kg|리터|센치|센티|미터|인치|평|조)(?![가-힣])",
     "(?<![가-힣])(반나절|한나절|반일|반년|반달|하룻|수일|수십|수백|수천|수만|몇십|몇백|몇천|몇만|두어|서너|너덧|대여섯)",
     "(?<![가-힣])([이삼사오육칠팔구]|[일이삼사오육칠팔구]?십[일이삼사오육칠팔구]?)(일|주일?|개월|년|시간|엔|원|명|층|회|박)",
+    // REVIEW-kakao-free-2 L1: 차례의 수 ("셋째 주")
+    "(?<![가-힣])(첫|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|열)\\s?째",
     "(?<![가-힣])(하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름|일주일)",
     "(?<![가-힣])(한|두|세|네|몇)\\s?(달|주|개월|해|시간|명|층|대|개|분)",
   ].join("|"),
@@ -129,21 +150,24 @@ export function checkFreeAnswer(answer: string, faq: string): AnswerCheck {
   const t = base.text;
   if (t.length > FREE_MAX_CHARS) return fail("TOO_LONG");
 
+  // REVIEW-kakao-free-2 M1': 쓸 수 있는 글자의 목록(ALLOWED_CHAR). 한자·가나·다른 나라의 글자·다른 숫자는 한 글자라도 넘긴다.
+  // 답 전체(FAQ 를 그대로 옮긴 문장·링크도)에 건다. FAQ 의 글자는 한글·ASCII·"·" 뿐이므로 FAQ 그대로의 답은 걸리지 않는다
+  if ([...t].some((ch) => !ALLOWED_CHAR.test(ch))) return fail("NOT_KOREAN");
   const plain = withoutLinks(t);
-  const hangul = (plain.match(/[\uac00-\ud7af]/g) ?? []).length;
+  const hangul = (plain.match(/[\uac00-\ud7a3]/g) ?? []).length;
   const latin = (plain.match(/[a-z]/gi) ?? []).length;
-  // REVIEW-kakao-free M1: 한글·로마자가 아닌 글자(한자·가나·아랍 글자 등)와 숫자 모양의 기호(㊂·①)도 센다
-  const foreign = (plain.match(/[\p{L}\p{N}\p{So}]/gu) ?? []).filter((ch) => !/[\uac00-\ud7af\u1100-\u11ff\u3131-\u318ea-z0-9]/i.test(ch) && !/\p{Extended_Pictographic}/u.test(ch)).length;
-  if (hangul === 0 || latin * 2 > hangul || foreign > 2) return fail("NOT_KOREAN");
+  if (hangul === 0 || latin * 2 > hangul) return fail("NOT_KOREAN");
 
   const own = ownSentences(t, faq);
   for (const sentence of own) {
     const s = withoutLinks(sentence);
-    // M1: 어느 글자의 숫자든 (\p{N}: 아랍·데바나가리·전각·동그라미 숫자 등). FAQ 그대로의 문장이 아니면 숫자는 하나도 쓰지 않는다
-    if (/\p{N}/u.test(s) || /\u20e3/.test(s) || hasWordNumberNearCurrency(s) || HANGUL_COUNT_RE.test(s)) return fail("AMOUNT");
+    // M1: FAQ 그대로의 문장이 아니면 숫자는 하나도 쓰지 않는다 (ASCII 숫자. 다른 숫자는 위의 글자 목록에서 걸린다)
+    if (/\p{N}/u.test(s) || hasWordNumberNearCurrency(s) || HANGUL_COUNT_RE.test(s)) return fail("AMOUNT");
     const k = compactKey(s);
     const kNoDefer = k.split(DEFER_KEY).join(" ");
-    if (ABILITY_WORDS.some((w) => kNoDefer.includes(w))) return fail("RISK");
+    if (ALWAYS_RISK.some((w) => kNoDefer.includes(w))) return fail("RISK");
+    const acts = kNoDefer.replace(SAFE_ACT_RE, " ");
+    if (ENDINGS.some((w) => acts.includes(w)) && PROMISE_CONTENT.some((w) => kNoDefer.includes(w))) return fail("RISK");
     if (LEAK_WORDS.some((w) => k.includes(w))) return fail("RISK");
     if (!k.includes(DEFER_KEY) && TERM_WORDS.some((w) => k.includes(w))) return fail("RISK");
   }
