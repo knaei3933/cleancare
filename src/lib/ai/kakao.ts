@@ -31,7 +31,28 @@ export const KAKAO_BODY_READ_TIMEOUT_MS = 3000;
  * 카카오의 자동 답은 faq-only 뿐 (재검수 2 의 코디네이터 판단): AI 는 FAQ 항목 번호만 고르고, 손님에게는 FAQ 의 문장 그대로.
  * AI 가 직접 쓴 답은 관리 화면의 초안(대표님이 읽고 보냄)에만 남긴다.
  */
-export type KakaoConfig = { enabled: boolean; secret: string | null; callbackHosts: string[]; botId?: string | null };
+/**
+ * REVIEW-tunnel 재검수 L5: 공개(PUBLIC_BASE_URL)했을 때 비밀의 최소 길이.
+ * 틀린 비밀의 잠금은 맞는 비밀을 막지 않으므로(M1), 밖에서는 비밀의 길이가 맞히기 어려움의 전부다.
+ * README-ko 11장의 만드는 법(randomBytes(24) 의 base64url)이 딱 32자.
+ */
+export const PUBLIC_SECRET_MIN_CHARS = 32;
+export const WEAK_SECRET_LOG =
+  "kakao skill: KAKAO_SKILL_SECRET is shorter than 32 characters while PUBLIC_BASE_URL is set; /api/kakao/skill answers 503 until it is replaced";
+
+export type KakaoConfig = {
+  enabled: boolean;
+  secret: string | null;
+  callbackHosts: string[];
+  botId?: string | null;
+  /** 켜져 있고 공개했는데 비밀이 32자보다 짧다 → 스킬은 503 (값은 어디에도 남기지 않는다) */
+  secretTooShort?: boolean;
+};
+
+/** 공개했는가: PUBLIC_BASE_URL(또는 예전 이름 PUBLIC_HOSTNAME)에 무엇이든 적혀 있으면 (모양이 틀린 값은 서버 시작이 따로 멈춘다) */
+function isPublic(env: Record<string, string | undefined>): boolean {
+  return (env.PUBLIC_BASE_URL ?? "").trim() !== "" || (env.PUBLIC_HOSTNAME ?? "").trim() !== "";
+}
 
 export function kakaoConfigFromEnv(env: Record<string, string | undefined>): KakaoConfig {
   const mode = env.KAKAO_REPLY_MODE?.trim().toLowerCase() ?? "";
@@ -44,9 +65,11 @@ export function kakaoConfigFromEnv(env: Record<string, string | undefined>): Kak
     .split(",")
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean);
+  const enabled = env.KAKAO_SKILL_ENABLED?.trim().toLowerCase() === "true";
   return {
-    enabled: env.KAKAO_SKILL_ENABLED?.trim().toLowerCase() === "true",
+    enabled,
     secret: secret.length >= 16 ? secret : null,
+    secretTooShort: enabled && isPublic(env) && secret.length < PUBLIC_SECRET_MIN_CHARS,
     callbackHosts: hosts.length ? hosts : DEFAULT_CALLBACK_HOSTS,
     // 선택: 오픈빌더의 봇 ID. 적으면 몸의 bot.id 가 같을 때만 답한다 (비밀이 새어도 다른 봇에서 부르지 못하게)
     botId: env.KAKAO_BOT_ID?.trim() || null,
@@ -159,7 +182,9 @@ function textOf(r: ReplyResult): string {
 
 export async function handleKakaoSkill(input: { secretHeader: string | null | undefined; body: string }, deps: KakaoDeps): Promise<KakaoResult> {
   const { config } = deps;
-  if (!config.enabled || !config.secret) return { status: 404 };
+  if (!config.enabled) return { status: 404 };
+  if (config.secretTooShort) return { status: 503 };
+  if (!config.secret) return { status: 404 };
   if (!secretMatches(input.secretHeader, config.secret)) return { status: 401 };
   if (Buffer.byteLength(input.body) > MAX_BODY_BYTES) return { status: 413 };
 

@@ -23,7 +23,7 @@
 
 ### 2. 카카오 오픈빌더를 설정한다 (비즈니스 인증을 받은 뒤, 작업자가 공개를 켠 뒤)
 
-1. `.env` 에 `KAKAO_SKILL_ENABLED=true` · `KAKAO_SKILL_SECRET=<16자 이상의 무작위 값>` 이 들어갔는지 확인합니다 (README-ko 11장 1단으로 만든 값).
+1. `.env` 에 `KAKAO_SKILL_ENABLED=true` · `KAKAO_SKILL_SECRET=<32자 이상의 무작위 값>` (공개했을 때 32자보다 짧으면 스킬이 503 으로 답하지 않습니다) 이 들어갔는지 확인합니다 (README-ko 11장 1단으로 만든 값).
 2. 오픈빌더 → 스킬 → 새 스킬: URL `https://<공개 주소>/api/kakao/skill` (예 `https://apply.example.jp/api/kakao/skill`).
 3. 같은 화면의 헤더: 이름 `x-cleancare-skill-secret`, 값은 `KAKAO_SKILL_SECRET` 과 같은 값.
 4. 폴백 블록에서 이 스킬을 쓰고, 더보기 → Callback 설정을 켭니다.

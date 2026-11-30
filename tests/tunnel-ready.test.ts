@@ -351,3 +351,67 @@ describe("보내기 횟수 제한의 설정 (rate-settings)", () => {
     expect(() => rateSettingsFromEnv({ [k]: v })).toThrow(new RegExp(k));
   });
 });
+
+// ── REVIEW-tunnel 재검수 L5: 공개했을 때 비밀은 32자 이상
+describe("공개했을 때 카카오 스킬의 비밀은 32자 이상", () => {
+  const S31 = "a".repeat(31);
+  const S32 = "b".repeat(32);
+  const on = { KAKAO_SKILL_ENABLED: "true", PUBLIC_BASE_URL: "https://apply.example.jp" };
+
+  it("공개 + 32자 미만 (16자 이상이어도) → secretTooShort. 32자면 아님. 공개하지 않았으면 지금과 같다 (16자 이상)", () => {
+    expect(kakaoConfigFromEnv({ ...on, KAKAO_SKILL_SECRET: S31 }).secretTooShort).toBe(true);
+    expect(kakaoConfigFromEnv({ ...on, KAKAO_SKILL_SECRET: "" }).secretTooShort).toBe(true);
+    expect(kakaoConfigFromEnv({ KAKAO_SKILL_ENABLED: "true", PUBLIC_HOSTNAME: HOST, KAKAO_SKILL_SECRET: S31 }).secretTooShort).toBe(true);
+    expect(kakaoConfigFromEnv({ ...on, KAKAO_SKILL_SECRET: S32 }).secretTooShort).toBe(false);
+    expect(kakaoConfigFromEnv({ KAKAO_SKILL_ENABLED: "true", KAKAO_SKILL_SECRET: SECRET }).secretTooShort).toBe(false);
+    // 꺼져 있으면 보지 않는다 (404 그대로)
+    expect(kakaoConfigFromEnv({ PUBLIC_BASE_URL: "https://apply.example.jp", KAKAO_SKILL_SECRET: S31 }).secretTooShort).toBe(false);
+  });
+
+  it("시작할 때 이름만 로그에 (값은 남기지 않는다). 시작은 멈추지 않는다", async () => {
+    const { validateAiEnv } = await import("../src/lib/ai/runtime");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(() => validateAiEnv({ ...on, KAKAO_SKILL_SECRET: S31 })).not.toThrow();
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes("KAKAO_SKILL_SECRET") && l.includes("32") && l.includes("503"))).toBe(true);
+    expect(lines.join("\n")).not.toContain(S31);
+    warn.mockClear();
+    validateAiEnv({ ...on, KAKAO_SKILL_SECRET: S32 });
+    validateAiEnv({ KAKAO_SKILL_ENABLED: "true", KAKAO_SKILL_SECRET: S31 });
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes("KAKAO_SKILL_SECRET"))).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it("route: 공개 + 짧은 비밀은 맞는 비밀로 불러도 503 (비교하지 않는다). 32자면 200, 꺼져 있으면 404", async () => {
+    const g = globalThis as { __aiLimiters?: unknown };
+    delete g.__aiLimiters;
+    vi.stubEnv("LLM_BASE_URL", "");
+    vi.stubEnv("KAKAO_SKILL_ENABLED", "true");
+    vi.stubEnv("PUBLIC_BASE_URL", "https://apply.example.jp");
+    const { POST } = await import("../app/api/kakao/skill/route");
+    const call = (secret: string) =>
+      POST(new Request("http://127.0.0.1/api/kakao/skill", { method: "POST", headers: { "content-type": "application/json", [SECRET_HEADER]: secret, "x-intake-client": "203.0.113.30" }, body: body("상담원 연결") }));
+    try {
+      vi.stubEnv("KAKAO_SKILL_SECRET", S31);
+      for (const s of [S31, "wrong"]) {
+        const r = await call(s);
+        expect(r.status).toBe(503);
+        expect(await r.text()).toBe("");
+      }
+      vi.stubEnv("KAKAO_SKILL_SECRET", "");
+      expect((await call("")).status).toBe(503);
+      vi.stubEnv("KAKAO_SKILL_SECRET", S32);
+      expect((await call(S32)).status).toBe(200);
+      vi.stubEnv("KAKAO_SKILL_ENABLED", "false");
+      expect((await call(S32)).status).toBe(404);
+    } finally {
+      delete g.__aiLimiters;
+    }
+  });
+
+  it("handleKakaoSkill 도 같다 (secretTooShort 면 503, AI 를 부르지 않는다)", async () => {
+    const { fake, d } = await deps(() => ({ content: "1" }), { config: { enabled: true, secret: SECRET, callbackHosts: ["bot-api.kakao.com"], secretTooShort: true } });
+    expect((await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?") }, d)).status).toBe(503);
+    expect(fake.requests.length).toBe(0);
+  });
+});

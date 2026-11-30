@@ -13,7 +13,13 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request): Promise<Response> {
   const startedAt = Date.now();
   const rt = aiRuntime();
-  if (!rt.kakao.enabled || !rt.kakao.secret) return new Response(null, { status: 404 });
+  if (!rt.kakao.enabled) return new Response(null, { status: 404 });
+  // REVIEW-tunnel 재검수 L5: 공개했는데 비밀이 32자보다 짧으면 비교도 하지 않고 503 (시작할 때 로그에 이름만)
+  if (rt.kakao.secretTooShort) {
+    await req.body?.cancel().catch(() => {});
+    return new Response(null, { status: 503, headers: { "cache-control": "no-store" } });
+  }
+  if (!rt.kakao.secret) return new Response(null, { status: 404 });
   // REVIEW-tunnel M1: 비밀을 먼저 비교한다 (시간이 일정한 비교라 싸다). 맞으면 잠금을 보지 않는다.
   // 카카오의 스킬 호출은 모든 봇이 같은 카카오 서버(같은 출구 IP)에서 오므로, 다른 봇이 틀린 비밀로 두드려도
   // 진짜 손님의 답은 막히지 않아야 한다. 잠금은 틀린 쪽만: 너무 많이 틀린 곳은 401 대신 429 (로그도 남기지 않는다).

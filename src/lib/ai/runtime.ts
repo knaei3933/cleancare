@@ -1,5 +1,5 @@
 import { applyUrlFromEnv, faqPathFromEnv, fillFaq, loadFaq } from "./knowledge";
-import { kakaoConfigFromEnv, type KakaoConfig } from "./kakao";
+import { kakaoConfigFromEnv, WEAK_SECRET_LOG, type KakaoConfig } from "./kakao";
 import { llmConfigFromEnv, type LlmConfig } from "./llm";
 import { RateLimiter } from "./rate-limit";
 import type { ReplyDeps } from "./reply";
@@ -15,7 +15,8 @@ export const KAKAO_PER_MINUTE = 6;
  * KAKAO_REPLY_MODE (faq-only 만)와 LLM_* (주소·시간·생각·글자 수). 값은 메시지에 넣지 않는다.
  */
 export function validateAiEnv(env: Record<string, string | undefined> = process.env): void {
-  kakaoConfigFromEnv(env);
+  // 재검수 L5: 공개했는데 비밀이 짧으면 시작은 멈추지 않고(신청서·관리 화면은 그대로) 스킬만 503. 로그에는 이름만
+  if (kakaoConfigFromEnv(env).secretTooShort) console.warn(WEAK_SECRET_LOG);
   llmConfigFromEnv(env); // 直し 5 T2: LLM_BASE_URL·LLM_TIMEOUT_MS·LLM_REASONING·LLM_MAX_TOKENS
   rateSettingsFromEnv(env); // SUBMIT_LIMIT_* · KAKAO_RATE_* · KAKAO_AUTH_FAIL_*
 }

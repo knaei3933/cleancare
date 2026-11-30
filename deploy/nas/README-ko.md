@@ -161,7 +161,7 @@ AI 는 `content/ai/faq-ko.md` 에 적힌 것만 답합니다. 예약 확정·할
 
 지금은 꺼져 있습니다 (`/api/kakao/skill` 은 404). 비즈니스 인증 채널·비즈앱이 준비되고, 4장(공개)을 한 뒤에만 켭니다 (카카오는 사내 주소에 들어올 수 없습니다).
 
-1. 긴 무작위 값을 만듭니다 (16자 이상): `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`.
+1. 긴 무작위 값을 만듭니다 (공개했을 때는 **32자 이상**. 짧으면 `/api/kakao/skill` 이 503 이고 로그에 `KAKAO_SKILL_SECRET is shorter than 32 characters` 가 나옵니다. 아래 명령이 32자를 만듭니다): `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`.
 2. `.env` 에 `KAKAO_SKILL_ENABLED=true` · `KAKAO_SKILL_SECRET=<1의 값>` 을 적고 `docker compose up -d`.
 3. 오픈빌더 → 스킬 → 새 스킬: URL `<PUBLIC_BASE_URL>/api/kakao/skill` (예 `https://apply.example.jp/api/kakao/skill`).
 4. 같은 화면의 헤더 값에 이름 `x-cleancare-skill-secret`, 값 `<1의 값>` 을 넣습니다.
