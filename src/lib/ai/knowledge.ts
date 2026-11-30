@@ -276,7 +276,8 @@ export function amountMentions(text: string, faq: string): AmountMention[] {
  * FAQ 의 금액·시간은 숫자로 적으므로, 이런 수는 늘 FAQ 밖으로 본다.
  */
 export function hasHangulNumber(text: string): boolean {
-  const c = normalizeText(text).replace(/\s+/g, "");
+  // feat/kakao-gen-loosen: "다만 시외…" 의 "다만" 은 수가 아니다 ("다만시외" 가 "만+시" 로 걸렸다)
+  const c = normalizeText(text).replace(/\s+/g, "").replace(/다만/g, "다_");
   return (
     /(?<![\d.])[일이삼사오육칠팔구]?[십백천만][일이삼사오육칠팔구십백천만]*(엔|원|円|정도|쯤|시|일|분|명|개|번|살|년|월|달|주|프로|퍼센트)/.test(c) ||
     /(한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두|스물|스무|서른|마흔|쉰)(시|시간|날|달)/.test(c)

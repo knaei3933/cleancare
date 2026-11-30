@@ -240,8 +240,10 @@ describe("REVIEW-kakao-gen-2 L2: FAQ 대로의 말 바꾸기 20 가지 중 돈·
  [line("TV 렌탈"), "TV 렌탈 요금에는 NHK 수신료가 들어가지 않아요. 스마트TV 요금은 상담으로 안내합니다."],
 ];
   it("예의 수", () => expect(C20.length).toBe(20));
-  // REVIEW-kakao-gen-3 M1 뒤: 돈·취소의 말(취소·무료·요금·금액·비용)이 있는 말 바꾸기 5 가지(1·8·13·17·20번)는 FAQ 의 문장으로 돌아간다. 15/20 이 지난다
-  const MONEY_PARAPHRASE = new Set([0, 7, 12, 16, 19]);
+  // REVIEW-kakao-gen-3 M1 뒤: 돈·취소의 말(취소·무료·요금·금액·비용)이 있는 말 바꾸기 5 가지(1·8·13·17·20번)는 FAQ 의 문장으로 돌아갔다.
+  // feat/kakao-gen-loosen: 값을 안내하는 말(요금·금액·비용)뿐이고 안내·확인·상담의 말이 있는 8·13·17번은 판정에 맡긴다 (17번의 "없어" 는 고른 줄의 "정해진 표가 없어" 그대로).
+  // 취소·무료의 1번, 고른 줄과 다른 "수신료가 들어가지 않아요" 의 20번은 지금처럼 돌아간다. 18/20 이 지난다
+  const MONEY_PARAPHRASE = new Set([0, 19]);
   it.each(C20.map((c, i) => [i, ...c] as const))("%i", (i, picked, answer) =>
     expect(checkFaqGenAnswer(answer, FAQ, [picked]).ok).toBe(!MONEY_PARAPHRASE.has(i)),
   );
