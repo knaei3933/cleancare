@@ -1,4 +1,4 @@
-import { handleKakaoSkill, KAKAO_BODY_READ_TIMEOUT_MS, MAX_BODY_BYTES, readBodyLimited, SECRET_HEADER, secretMatches } from "@/src/lib/ai/kakao";
+import { handleKakaoSkill, KAKAO_BODY_READ_TIMEOUT_MS, logAuthFailLocked, logReject, MAX_BODY_BYTES, readBodyLimited, SECRET_HEADER, secretMatches } from "@/src/lib/ai/kakao";
 import { aiRuntime } from "@/src/lib/ai/runtime";
 
 /**
@@ -22,20 +22,27 @@ export async function POST(req: Request): Promise<Response> {
   if (!rt.kakao.secret) return new Response(null, { status: 404 });
   // REVIEW-tunnel M1: 비밀을 먼저 비교한다 (시간이 일정한 비교라 싸다). 맞으면 잠금을 보지 않는다.
   // 카카오의 스킬 호출은 모든 봇이 같은 카카오 서버(같은 출구 IP)에서 오므로, 다른 봇이 틀린 비밀로 두드려도
-  // 진짜 손님의 답은 막히지 않아야 한다. 잠금은 틀린 쪽만: 너무 많이 틀린 곳은 401 대신 429 (로그도 남기지 않는다).
+  // 진짜 손님의 답은 막히지 않아야 한다. 잠금은 틀린 쪽만: 너무 많이 틀린 곳은 401 대신 429 (로그는 이유만, 1분에 한 줄까지).
   if (!secretMatches(req.headers.get(SECRET_HEADER), rt.kakao.secret)) {
     const source = req.headers.get("x-intake-client") ?? "unknown";
     await req.body?.cancel().catch(() => {});
-    if (!rt.limiters.kakaoAuthFail.take(source).ok) return new Response(null, { status: 429, headers: { "retry-after": "600" } });
+    if (!rt.limiters.kakaoAuthFail.take(source).ok) {
+      logAuthFailLocked(); // 이유의 종류만, 1분에 한 줄까지 (보낸 곳·값은 남기지 않는다)
+      return new Response(null, { status: 429, headers: { "retry-after": "600" } });
+    }
     console.warn("kakao skill: wrong secret"); // 보낸 곳·값은 남기지 않는다
     return new Response(null, { status: 401 });
   }
   if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+    logReject("body_too_large", 413);
     await req.body?.cancel().catch(() => {});
     return new Response(null, { status: 413 });
   }
   const read = await readBodyLimited(req.body, MAX_BODY_BYTES, KAKAO_BODY_READ_TIMEOUT_MS);
-  if (!read.ok) return new Response(null, { status: read.status });
+  if (!read.ok) {
+    if (read.status === 413) logReject("body_too_large", 413);
+    return new Response(null, { status: read.status });
+  }
   const r = await handleKakaoSkill(
     { secretHeader: req.headers.get(SECRET_HEADER), body: read.text },
     { config: rt.kakao, reply: rt.reply, limiter: rt.limiters.kakao, totalLimiter: rt.limiters.kakaoTotal, startedAt },

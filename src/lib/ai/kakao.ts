@@ -72,8 +72,80 @@ export function kakaoConfigFromEnv(env: Record<string, string | undefined>): Kak
     secretTooShort: enabled && isPublic(env) && secret.length < PUBLIC_SECRET_MIN_CHARS,
     callbackHosts: hosts.length ? hosts : DEFAULT_CALLBACK_HOSTS,
     // 선택: 오픈빌더의 봇 ID. 적으면 몸의 bot.id 가 같을 때만 답한다 (비밀이 새어도 다른 봇에서 부르지 못하게)
-    botId: env.KAKAO_BOT_ID?.trim() || null,
+    // 오픈빌더 화면의 ID(24자리 16진)를 그대로 적어도 되게, 몸의 bot.id 와 같은 모양으로 맞춘다 (normalizeBotId)
+    botId: normalizeBotId(env.KAKAO_BOT_ID),
   };
+}
+
+/**
+ * bot.id 를 같은 모양으로: 앞뒤 공백을 지우고 끝의 "!" 를 뗀다 (카카오가 몸에 보내는 bot.id 는 화면의 ID 끝에 "!" 가 붙는 등 모양이 다르다).
+ * 문자열이 아니거나 남는 것이 없으면 null.
+ */
+export function normalizeBotId(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const t = v.trim().replace(/!+$/, "").trim();
+  return t || null;
+}
+
+/** 몸의 bot.id 와 설정의 봇 ID 가 같은가 (둘 다 normalizeBotId 한 뒤에 비교. 설정이 없으면 늘 false) */
+export function botIdMatches(given: unknown, expected: string | null | undefined): boolean {
+  const a = normalizeBotId(given);
+  const b = normalizeBotId(expected);
+  return a !== null && b !== null && a === b;
+}
+
+/** 로그용: bot.id 의 모양만 (길이와 끝 글자의 종류). 값 자체는 남기지 않는다 */
+export function botIdShape(v: unknown): string {
+  if (v === undefined || v === null) return "missing";
+  if (typeof v !== "string") return `type=${typeof v}`;
+  const last = v.at(-1);
+  const kind =
+    last === undefined ? "none"
+    : last === "!" ? "bang"
+    : /[0-9]/.test(last) ? "digit"
+    : /[a-f]/i.test(last) ? "hex-letter"
+    : /[a-z]/i.test(last) ? "letter"
+    : /\s/.test(last) ? "space"
+    : "other";
+  return `len=${v.length} last=${kind}`;
+}
+
+export type RejectReason =
+  | "bot_id_mismatch"
+  | "rate_limited_user"
+  | "rate_limited_total"
+  | "auth_fail_locked"
+  | "body_too_large"
+  | "bad_json"
+  | "no_utterance";
+
+/**
+ * 거절의 한 줄 로그: 이유의 종류와 상태(+ 정해진 모양의 detail)만.
+ * 몸·발화·사용자 키·헤더의 값·보낸 곳(IP)은 넣지 않는다 (detail 은 이 파일·route 가 만든 고정 모양만 넘긴다).
+ */
+export function logReject(reason: RejectReason, status: number, detail?: string): void {
+  console.warn(`kakao skill: rejected ${reason} status=${status}${detail ? ` (${detail})` : ""}`);
+}
+
+/**
+ * 비밀을 계속 틀려 잠근 곳의 429 는 밖의 누구나 끝없이 만들 수 있으므로, 로그는 1분에 한 줄까지 (그 사이의 수는 다음 줄에).
+ */
+export const LOCK_LOG_EVERY_MS = 60_000;
+const lockLog = { at: Number.NEGATIVE_INFINITY, suppressed: 0 };
+export function logAuthFailLocked(now: number = Date.now()): void {
+  if (now - lockLog.at < LOCK_LOG_EVERY_MS) {
+    lockLog.suppressed++;
+    return;
+  }
+  const detail = lockLog.suppressed ? `${lockLog.suppressed} more since the last line` : undefined;
+  lockLog.at = now;
+  lockLog.suppressed = 0;
+  logReject("auth_fail_locked", 429, detail);
+}
+/** 테스트용: 429 로그의 간격을 처음으로 */
+export function resetAuthFailLockLog(): void {
+  lockLog.at = Number.NEGATIVE_INFINITY;
+  lockLog.suppressed = 0;
 }
 
 /** 길이와 상관없이 시간이 일정한 비교 (두 값의 SHA-256 을 비교) */
@@ -186,7 +258,10 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   if (config.secretTooShort) return { status: 503 };
   if (!config.secret) return { status: 404 };
   if (!secretMatches(input.secretHeader, config.secret)) return { status: 401 };
-  if (Buffer.byteLength(input.body) > MAX_BODY_BYTES) return { status: 413 };
+  if (Buffer.byteLength(input.body) > MAX_BODY_BYTES) {
+    logReject("body_too_large", 413);
+    return { status: 413 };
+  }
 
   let utterance: unknown, callbackUrl: unknown, userId: unknown, botId: unknown;
   try {
@@ -197,15 +272,30 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
     userId = req?.user?.id;
     botId = parsed?.bot?.id;
   } catch {
+    logReject("bad_json", 400);
     return { status: 400 };
   }
-  if (typeof utterance !== "string") return { status: 400 };
-  if (config.botId && botId !== config.botId) return { status: 403 };
+  if (typeof utterance !== "string") {
+    logReject("no_utterance", 400);
+    return { status: 400 };
+  }
+  if (config.botId && !botIdMatches(botId, config.botId)) {
+    // 값은 남기지 않는다. 모양(길이·끝 글자의 종류)만: KAKAO_BOT_ID 를 맞추는 데 쓴다
+    logReject("bot_id_mismatch", 403, `bot.id ${botIdShape(botId)}; KAKAO_BOT_ID ${botIdShape(config.botId)}`);
+    return { status: 403 };
+  }
   if (utterance.length > MAX_UTTERANCE_CHARS) return { status: 200, json: skillText(HANDOFF_TEXT) };
 
   const who = createHash("sha256").update(`kakao:${typeof userId === "string" ? userId : "anon"}`).digest("hex");
-  if (!deps.limiter.take(who).ok) return { status: 200, json: skillText(RATE_LIMITED_TEXT) };
-  if (deps.totalLimiter && !deps.totalLimiter.take("all").ok) return { status: 200, json: skillText(RATE_LIMITED_TEXT) };
+  // 횟수 제한은 카카오에 200 + 기다려 달라는 글로 답한다 (로그의 status 는 실제로 돌려준 200)
+  if (!deps.limiter.take(who).ok) {
+    logReject("rate_limited_user", 200);
+    return { status: 200, json: skillText(RATE_LIMITED_TEXT) };
+  }
+  if (deps.totalLimiter && !deps.totalLimiter.take("all").ok) {
+    logReject("rate_limited_total", 200);
+    return { status: 200, json: skillText(RATE_LIMITED_TEXT) };
+  }
 
   const ac = new AbortController();
   const pending = selectFaqReply(utterance, deps.reply, { signal: ac.signal }).catch((): ReplyResult => ({ kind: "error", error: "BAD_RESPONSE" }));

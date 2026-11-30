@@ -27,7 +27,7 @@
 2. 오픈빌더 → 스킬 → 새 스킬: URL `https://<공개 주소>/api/kakao/skill` (예 `https://apply.example.jp/api/kakao/skill`).
 3. 같은 화면의 헤더: 이름 `x-cleancare-skill-secret`, 값은 `KAKAO_SKILL_SECRET` 과 같은 값.
 4. 폴백 블록에서 이 스킬을 쓰고, 더보기 → Callback 설정을 켭니다.
-5. (선택) 봇 ID 를 `.env` 의 `KAKAO_BOT_ID` 에 넣습니다: 그 봇에서 온 요청만 답합니다.
+5. (선택) 봇 ID 를 `.env` 의 `KAKAO_BOT_ID` 에 넣습니다: 그 봇에서 온 요청만 답합니다. 오픈빌더 화면의 ID(24자리)를 그대로 넣으면 됩니다 (카카오가 보내는 `bot.id` 끝의 `!`·앞뒤 공백은 앱이 떼고 비교합니다). 맞지 않으면 403 이고, 로그에 `kakao skill: rejected bot_id_mismatch status=403 (bot.id len=… last=…; KAKAO_BOT_ID len=… last=…)` 한 줄이 남습니다 (값은 남기지 않고 길이·끝 글자의 종류만).
 6. 카카오톡에서 질문을 하나 보내 답이 오는지 봅니다. 자세한 것은 `deploy/nas/README-ko.md` 11장.
 
 ## 작업자가 할 일 (참고: 대표님은 하지 않아도 됩니다)

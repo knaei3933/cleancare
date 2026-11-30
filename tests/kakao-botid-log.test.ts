@@ -1,0 +1,250 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import {
+  botIdMatches,
+  botIdShape,
+  handleKakaoSkill,
+  kakaoConfigFromEnv,
+  logAuthFailLocked,
+  LOCK_LOG_EVERY_MS,
+  normalizeBotId,
+  resetAuthFailLockLog,
+  SECRET_HEADER,
+  type KakaoDeps,
+} from "../src/lib/ai/kakao";
+import { faqEntries, selectFaqReply, SELECT_MARKER } from "../src/lib/ai/faq-select";
+import { fillFaq } from "../src/lib/ai/knowledge";
+import { HANDOFF_TEXT, screenInput } from "../src/lib/ai/policy";
+import { RateLimiter } from "../src/lib/ai/rate-limit";
+import { startFakeLlm, type FakeReply } from "./fake-llm";
+
+/** 가상의 값만 (실제 카카오의 봇 ID·손님 값이 아님) */
+const SECRET = "test-only-skill-secret-0123456789";
+const SCREEN_ID = "0123456789abcdef01234567"; // 오픈빌더 화면의 모양 (24자리 16진)
+const OTHER_ID = "fedcba9876543210fedcba98";
+const USER_KEY = "secret-user-key-4242";
+const UTTER = "로그금지발화 요금?";
+const FAQ = "## 요금\n- 기본 청소는 15,000엔입니다.\n";
+
+const closers: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const c of closers.splice(0)) await c();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+function logs() {
+  const spies = (["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m));
+  return () => spies.flatMap((s) => s.mock.calls.map((c) => c.map(String).join(" ")));
+}
+
+function body(botId: unknown, utterance: string = UTTER) {
+  return JSON.stringify({ userRequest: { utterance, user: { id: USER_KEY } }, bot: { id: botId } });
+}
+
+async function deps(over: Partial<KakaoDeps> = {}, reply: () => FakeReply = () => ({ content: "1" })) {
+  const fake = await startFakeLlm(() => reply());
+  closers.push(fake.close);
+  const d: KakaoDeps = {
+    config: { enabled: true, secret: SECRET, callbackHosts: ["bot-api.kakao.com"], botId: SCREEN_ID },
+    reply: { llm: { baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 5000 }, faq: () => FAQ },
+    limiter: new RateLimiter(100, 60_000),
+    deadlineMs: 3000,
+    ...over,
+  };
+  return { d, fake };
+}
+const simple = (text: string) => ({ version: "2.0", template: { outputs: [{ simpleText: { text } }] } });
+
+describe("bot.id 의 맞추기 (앞뒤 공백·끝의 ! 를 뗀 뒤 비교)", () => {
+  it.each([
+    [SCREEN_ID, SCREEN_ID, true],
+    [`${SCREEN_ID}!`, SCREEN_ID, true], // 카카오가 끝에 ! 를 붙여 보낸다
+    [SCREEN_ID, `${SCREEN_ID}!`, true], // 설정 쪽에 ! 를 붙여 적어도
+    [`  ${SCREEN_ID}!  `, ` ${SCREEN_ID} `, true],
+    [`${SCREEN_ID}!!`, SCREEN_ID, true],
+    [OTHER_ID, SCREEN_ID, false],
+    [`${OTHER_ID}!`, SCREEN_ID, false],
+    [`${SCREEN_ID}x`, SCREEN_ID, false],
+    [SCREEN_ID.toUpperCase(), SCREEN_ID, false], // 대소문자는 그대로 비교 (모양을 맞추는 것은 공백·! 뿐)
+    ["!", "!", false], // 남는 것이 없으면 맞지 않는다
+    ["", SCREEN_ID, false],
+    [undefined, SCREEN_ID, false],
+    [123, SCREEN_ID, false],
+    [SCREEN_ID, null, false],
+  ])("%j vs %j → %s", (given, expected, ok) => {
+    expect(botIdMatches(given, expected as string | null)).toBe(ok);
+  });
+
+  it("normalizeBotId: 공백·끝의 ! 만 뗀다", () => {
+    expect(normalizeBotId(` ${SCREEN_ID}! `)).toBe(SCREEN_ID);
+    expect(normalizeBotId(`ab!cd!`)).toBe("ab!cd");
+    expect(normalizeBotId("  ")).toBeNull();
+    expect(normalizeBotId(5)).toBeNull();
+  });
+
+  it("KAKAO_BOT_ID 는 같은 모양으로 읽는다 (비우면 확인하지 않는다)", () => {
+    const base = { KAKAO_SKILL_ENABLED: "true", KAKAO_SKILL_SECRET: SECRET };
+    expect(kakaoConfigFromEnv({ ...base, KAKAO_BOT_ID: ` ${SCREEN_ID}! ` }).botId).toBe(SCREEN_ID);
+    expect(kakaoConfigFromEnv({ ...base, KAKAO_BOT_ID: "" }).botId).toBeNull();
+    expect(kakaoConfigFromEnv({ ...base, KAKAO_BOT_ID: "!" }).botId).toBeNull();
+    expect(kakaoConfigFromEnv(base).botId).toBeNull();
+  });
+
+  it("화면의 ID 를 설정하고 카카오가 끝에 ! 를 붙여 보내도 답한다", async () => {
+    const { d } = await deps();
+    const r = await handleKakaoSkill({ secretHeader: SECRET, body: body(`${SCREEN_ID}!`) }, d);
+    expect(r).toEqual({ status: 200, json: simple("기본 청소는 15,000엔입니다.") });
+    const r2 = await handleKakaoSkill({ secretHeader: SECRET, body: body(SCREEN_ID) }, d);
+    expect(r2.status).toBe(200);
+  });
+
+  it.each([[OTHER_ID], [`${OTHER_ID}!`], [undefined], [42]])("다른 bot.id (%j) 는 이제까지처럼 403 (AI 를 부르지 않는다)", async (id) => {
+    const { d, fake } = await deps();
+    const r = await handleKakaoSkill({ secretHeader: SECRET, body: body(id) }, d);
+    expect(r).toEqual({ status: 403 });
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it("KAKAO_BOT_ID 가 없으면 bot.id 를 보지 않는다", async () => {
+    const { d } = await deps({ config: { enabled: true, secret: SECRET, callbackHosts: ["bot-api.kakao.com"], botId: null } });
+    expect((await handleKakaoSkill({ secretHeader: SECRET, body: body(OTHER_ID) }, d)).status).toBe(200);
+  });
+});
+
+describe("botIdShape (로그용: 길이와 끝 글자의 종류만)", () => {
+  it.each([
+    [`${SCREEN_ID}!`, "len=25 last=bang"],
+    [SCREEN_ID, "len=24 last=digit"],
+    ["abcdef", "len=6 last=hex-letter"],
+    ["abcxyz", "len=6 last=letter"],
+    ["ab ", "len=3 last=space"],
+    ["ab한", "len=3 last=other"],
+    ["", "len=0 last=none"],
+    [undefined, "missing"],
+    [null, "missing"],
+    [7, "type=number"],
+    [{ id: SCREEN_ID }, "type=object"],
+  ])("%j → %s", (v, shape) => {
+    expect(botIdShape(v)).toBe(shape);
+  });
+});
+
+describe("거절의 한 줄 로그 (이유·모양만. 몸·발화·사용자 키·헤더의 값·IP 는 없다)", () => {
+  beforeEach(() => resetAuthFailLockLog());
+  const NEVER = new RegExp([SCREEN_ID, OTHER_ID, USER_KEY, "로그금지발화", SECRET, "203\\.0\\.113"].join("|"));
+
+  it("403 bot.id 가 다름: 한 줄, 모양만", async () => {
+    const read = logs();
+    const { d } = await deps();
+    await handleKakaoSkill({ secretHeader: SECRET, body: body(`${OTHER_ID}!`) }, d);
+    const out = read();
+    expect(out).toEqual(["kakao skill: rejected bot_id_mismatch status=403 (bot.id len=25 last=bang; KAKAO_BOT_ID len=24 last=digit)"]);
+    expect(out.join("\n")).not.toMatch(NEVER);
+  });
+
+  it("400: 읽을 수 없는 몸·발화가 없는 몸", async () => {
+    const read = logs();
+    const { d } = await deps();
+    expect((await handleKakaoSkill({ secretHeader: SECRET, body: `{"userRequest": ${USER_KEY} 로그금지발화` }, d)).status).toBe(400);
+    expect((await handleKakaoSkill({ secretHeader: SECRET, body: JSON.stringify({ userRequest: { user: { id: USER_KEY } }, bot: { id: SCREEN_ID } }) }, d)).status).toBe(400);
+    const out = read();
+    expect(out).toEqual(["kakao skill: rejected bad_json status=400", "kakao skill: rejected no_utterance status=400"]);
+    expect(out.join("\n")).not.toMatch(NEVER);
+  });
+
+  it("413: 몸이 너무 큼", async () => {
+    const read = logs();
+    const { d } = await deps();
+    const big = JSON.stringify({ userRequest: { utterance: `로그금지발화${"x".repeat(70_000)}`, user: { id: USER_KEY } } });
+    expect((await handleKakaoSkill({ secretHeader: SECRET, body: big }, d)).status).toBe(413);
+    const out = read();
+    expect(out).toEqual(["kakao skill: rejected body_too_large status=413"]);
+    expect(out.join("\n")).not.toMatch(NEVER);
+  });
+
+  it("횟수 제한 (손님마다·모두 합친 것): 이유만, 사용자 키·그 해시도 없다", async () => {
+    const read = logs();
+    const { d } = await deps({ limiter: new RateLimiter(1, 60_000), totalLimiter: new RateLimiter(1, 60_000) });
+    await handleKakaoSkill({ secretHeader: SECRET, body: body(SCREEN_ID) }, d);
+    await handleKakaoSkill({ secretHeader: SECRET, body: body(SCREEN_ID) }, d); // 같은 손님 → 손님마다의 제한
+    const other = JSON.stringify({ userRequest: { utterance: UTTER, user: { id: "secret-user-key-other" } }, bot: { id: SCREEN_ID } });
+    await handleKakaoSkill({ secretHeader: SECRET, body: other }, d); // 다른 손님 → 모두 합친 제한
+    const out = read();
+    expect(out).toEqual(["kakao skill: rejected rate_limited_user status=200", "kakao skill: rejected rate_limited_total status=200"]);
+    expect(out.join("\n")).not.toMatch(NEVER);
+    expect(out.join("\n")).not.toMatch(/[0-9a-f]{64}|secret-user-key/);
+  });
+
+  it("429 (비밀을 계속 틀린 곳): 1분에 한 줄까지, 그 사이의 수는 다음 줄에", () => {
+    const read = logs();
+    logAuthFailLocked(1_000);
+    logAuthFailLocked(2_000);
+    logAuthFailLocked(3_000);
+    logAuthFailLocked(1_000 + LOCK_LOG_EVERY_MS);
+    expect(read()).toEqual(["kakao skill: rejected auth_fail_locked status=429", "kakao skill: rejected auth_fail_locked status=429 (2 more since the last line)"]);
+  });
+
+  it("route: 429·413 의 줄에 IP·비밀·몸이 없다", async () => {
+    const g = globalThis as { __aiLimiters?: unknown };
+    delete g.__aiLimiters;
+    vi.stubEnv("KAKAO_SKILL_ENABLED", "true");
+    vi.stubEnv("KAKAO_SKILL_SECRET", SECRET);
+    vi.stubEnv("KAKAO_AUTH_FAIL_PER_10_MINUTES", "1");
+    vi.stubEnv("LLM_BASE_URL", "");
+    const { POST } = await import("../app/api/kakao/skill/route");
+    const wrong = "wrong-secret-value-zzzz-0000";
+    const req = (secret: string, extra: Record<string, string> = {}) =>
+      new Request("http://127.0.0.1/api/kakao/skill", {
+        method: "POST",
+        headers: { "content-type": "application/json", [SECRET_HEADER]: secret, "x-intake-client": "203.0.113.9", ...extra },
+        body: body(SCREEN_ID),
+      });
+    const read = logs();
+    try {
+      expect((await POST(req(wrong))).status).toBe(401);
+      expect((await POST(req(wrong))).status).toBe(429);
+      expect((await POST(req(SECRET, { "content-length": String(10 * 1024 * 1024) }))).status).toBe(413);
+    } finally {
+      delete g.__aiLimiters;
+    }
+    const out = read();
+    expect(out).toEqual(["kakao skill: wrong secret", "kakao skill: rejected auth_fail_locked status=429", "kakao skill: rejected body_too_large status=413"]);
+    expect(out.join("\n")).not.toMatch(NEVER);
+    expect(out.join("\n")).not.toContain(wrong);
+  });
+});
+
+/**
+ * 「가격이 얼마예요?」 가 담당자에게 넘어가는 길 (REPORT-kakao-fix.md 3장).
+ * 거르기는 지나고, AI 가 고를 항목이 없으면(0) 넘긴다. 맞는 항목을 고르면 그 줄이 그대로 나간다.
+ */
+describe("가격의 물음 (faq-only)", () => {
+  const REPO_FAQ = fillFaq(readFileSync(path.resolve(import.meta.dirname, "..", "content/ai/faq-ko.md"), "utf8"), null);
+
+  it("거르기(사람·지시 바꾸기)에는 걸리지 않는다", () => {
+    for (const q of ["가격이 얼마예요?", "가격 얼마예요", "요금이 어떻게 되나요?", "얼마예요?"]) expect(screenInput(q)).toEqual({ kind: "ok" });
+  });
+
+  it("AI 가 0(맞는 항목 없음)을 고르면 넘기는 글 (NO_MATCH), 번호를 고르면 그 항목 그대로", async () => {
+    let pick = "0";
+    const fake = await startFakeLlm((r) => {
+      expect(r.body.messages[0].content.startsWith(SELECT_MARKER)).toBe(true);
+      return { content: pick };
+    });
+    closers.push(fake.close);
+    const d = { llm: { baseUrl: fake.baseUrl, model: "m", apiKey: null, timeoutMs: 5000 }, faq: () => REPO_FAQ };
+    expect(await selectFaqReply("가격이 얼마예요?", d)).toEqual({ kind: "handoff", text: HANDOFF_TEXT, reason: "NO_MATCH" });
+    const entries = faqEntries(REPO_FAQ);
+    const i = entries.findIndex((e) => e.startsWith("가전렌탈 1년의 안내 기준 금액은"));
+    pick = String(i + 1);
+    expect(await selectFaqReply("가격이 얼마예요?", d)).toEqual({ kind: "answer", text: entries[i] });
+  });
+
+  it("저장소의 FAQ 에는 「품목을 말하지 않은 가격」 에 답하는 항목(요금 전체의 안내)이 없다", () => {
+    // 항목마다 한 품목의 금액이다. 그래서 고르기의 지시(확실하지 않으면 0)로는 0 이 맞는 답이 된다
+    const overview = faqEntries(REPO_FAQ).filter((e) => /품목|서비스마다|어떤 서비스/.test(e) && /얼마|금액/.test(e));
+    expect(overview).toEqual([]);
+  });
+});
