@@ -18,6 +18,7 @@
 6. 작업자에게 "놓았다" 고만 알립니다 (토큰 값은 보내지 않습니다. `cat` 으로 다시 띄우지 않습니다).
 
 - `secrets/`(앱이 읽는 폴더)에는 두지 않습니다. 앱은 이 토큰을 볼 필요가 없습니다.
+- `.env` 에 `CLOUDFLARE_TUNNEL_TOKEN=` 이라는 옛 줄이 보여도 **비워 둡니다** (쓰이지 않는 옛 이름. 토큰은 이 파일에만).
 - 이미 도는 다른 터널의 컨테이너 `nas-chatbot-cloudflared-existing` 과 그 파일에는 손대지 않습니다 (이 앱의 것은 `cleancare-cloudflared`).
 
 ### 2. 카카오 오픈빌더를 설정한다 (비즈니스 인증을 받은 뒤, 작업자가 공개를 켠 뒤)
@@ -39,9 +40,17 @@ Cloudflare 계정·도메인은 이미 있습니다. 터널 `cleancare` 의 작�
 3. NAS 의 SSH 에서 `docker version --format '{{.Server.Version}}'` 이 **28 이상**인지 봅니다 (옛 Docker 는 사무실 PC 가 공개 입구 3331 에 바로 닿을 수 있습니다). 낮으면 멈춥니다.
 4. `deploy/nas/.env` 에 `PUBLIC_BASE_URL=https://<공개 이름>` (https 만, 경로 없이) 과 `COMPOSE_PROFILES=tunnel`. `APP_BASE_URL` 은 그대로 (관리 화면 링크는 사내 주소).
 5. `cd <저장소>/deploy/nas && docker compose --profile tunnel up -d`
+   - 바로 `docker logs cleancare-cloudflared 2>&1 | grep -c "Registered tunnel connection"` 이 1 이상인지 봅니다 (토큰은 로그에 나오지 않습니다). 0 이고 `token` 이나 `permission denied` 가 보이면 토큰 파일의 주인(65532)·권한(400)·`PUBLIC_BASE_URL` 을 확인합니다.
+   - `PUBLIC_BASE_URL` 이 비어 있으면 cloudflared 는 토큰 파일을 찾지 못해 연결하지 않습니다 (일부러. 앱도 그때는 Cloudflare 헤더로 온 요청을 모두 404).
 6. 확인 (하나라도 다르면 `docker compose stop cloudflared`):
    - 터널이 "Healthy". 휴대폰(Wi-Fi 끄고 LTE)에서 `/apply` 가 열리고 `/admin` 은 404. 사무실 PC 에서 `http://10.10.10.3:3330/admin` 에 로그인됨.
    - 손님마다 따로 세는지 (`PUBLIC_PROXY_HOPS` 확인, 처음 한 번): 휴대폰 두 대(둘 다 LTE). A 로 시험 신청을 6번 보내면 6번째에 "짧은 시간에 신청이 너무 많습니다", 바로 B 로 보낸 1번은 됩니다. 시험 신청은 관리 화면에서 거절해 둡니다.
+
+## 터널의 설정을 지키는 사람 (작업자)
+
+- 이 터널(`cleancare`)의 Public hostname 은 **위의 하나만**, Service 는 **`cleancare-app:3331` 만**. 다른 hostname · 다른 Service · Private network(WARP) 를 더하지 않습니다.
+  cloudflared 는 NAS 의 LAN(사무실 PC·AI 의 PC 등)에도 닿을 수 있어서, 대시보드에서 hostname 을 하나 더하면 그 서비스가 밖에 나갑니다.
+- 그래서 Cloudflare 계정은 2단계 인증을 켜고, 대시보드에 들어갈 수 있는 사람을 작업자로 줄입니다. 바꿀 때는 이 문서의 Path 한 줄과 같은지 다시 봅니다.
 
 ## 멈출 때 · 토큰이 샐 때
 

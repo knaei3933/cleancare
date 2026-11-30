@@ -7,6 +7,7 @@
 // 입구마다 단수를 따로 두므로, 사내의 직접 요청과 Tunnel 의 요청에서 보낸 곳을 세는 법이 섞이지 않는다.
 // 사내 입구에 공개 호스트 이름·Cloudflare 헤더로 온 요청(Tunnel 이 잘못 사내 포트로 이어진 경우)도 손님의 길만.
 
+import { isIP } from "node:net";
 import { clientKey, parseHops } from "./client-ip.mjs";
 import { publicGate, publicHostnameFromEnv } from "./public-entry.mjs";
 
@@ -36,10 +37,29 @@ export function entryConfig(env) {
   return { internal, public: { port, hops, hostname } };
 }
 
-/** @param {import("node:http").IncomingMessage} req @param {string} hostname */
+/** @param {import("node:http").IncomingMessage} req @param {string | null} hostname 공개 이름 (공개 설정이 없으면 null: 헤더만 본다) */
 function cameThroughCloudflare(req, hostname) {
   const h = (req.headers.host ?? "").trim().toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "");
-  return h === hostname || req.headers["cf-connecting-ip"] !== undefined || req.headers["cf-ray"] !== undefined;
+  return (hostname !== null && h === hostname) || req.headers["cf-connecting-ip"] !== undefined || req.headers["cf-ray"] !== undefined;
+}
+
+let warnedNoClientHeader = false;
+
+/**
+ * REVIEW-tunnel L1: 공개 입구의 손님 주소. Cloudflare 가 늘 다시 쓰는 Cf-Connecting-Ip 를 먼저 (IP 의 모양일 때만),
+ * 없으면 X-Forwarded-For 를 단수로. 둘 다 없으면 소켓(= cloudflared) 이라 모든 손님이 한 곳으로 세어지므로, 한 번 경고한다.
+ * 사내 입구에서는 Cf-Connecting-Ip 를 보지 않는다 (사내에서는 누구나 붙일 수 있다).
+ * @param {import("node:http").IncomingMessage} req @param {number} hops
+ */
+function publicClientKey(req, hops) {
+  const cf = req.headers["cf-connecting-ip"];
+  const v = typeof cf === "string" ? cf.trim() : "";
+  if (isIP(v)) return clientKey(undefined, v, 0);
+  if (req.headers["x-forwarded-for"] === undefined && !warnedNoClientHeader) {
+    warnedNoClientHeader = true;
+    console.warn("public entry: no Cf-Connecting-Ip / X-Forwarded-For (all customers are counted as one source; check Cloudflare's visitor IP header settings)");
+  }
+  return clientKey(req.headers["x-forwarded-for"], req.socket.remoteAddress, hops);
 }
 
 /**
@@ -51,7 +71,9 @@ export function makeEntryHandler(handle, opts) {
   return (/** @type {import("node:http").IncomingMessage} */ req, /** @type {import("node:http").ServerResponse} */ res) => {
     delete req.headers[CLIENT_HEADER];
     delete req.headers[ENTRY_HEADER];
-    const gated = kind === "public" || (publicCfg !== null && cameThroughCloudflare(req, publicCfg.hostname));
+    // REVIEW-tunnel M2: 공개 설정(PUBLIC_BASE_URL)이 없어도 Cloudflare 의 헤더로 온 요청은 막는다 (publicCfg 가 없으면 아래에서 모두 404).
+    // 터널을 PUBLIC_BASE_URL 없이 세우고 Service 를 3330 으로 잘못 이어도 관리 화면이 밖에 나가지 않게 (안전한 쪽으로)
+    const gated = kind === "public" || cameThroughCloudflare(req, publicCfg?.hostname ?? null);
     if (gated) {
       const ok =
         publicCfg !== null &&
@@ -63,7 +85,7 @@ export function makeEntryHandler(handle, opts) {
       }
     }
     // IPv6 는 /64 로 묶은 값 (REVIEW-nas M3)
-    req.headers[CLIENT_HEADER] = clientKey(req.headers["x-forwarded-for"], req.socket.remoteAddress, hops);
+    req.headers[CLIENT_HEADER] = kind === "public" ? publicClientKey(req, hops) : clientKey(req.headers["x-forwarded-for"], req.socket.remoteAddress, hops);
     req.headers[ENTRY_HEADER] = gated ? "public" : "internal";
     handle(req, res);
   };

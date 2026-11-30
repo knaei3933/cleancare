@@ -154,7 +154,9 @@ services:
     restart: unless-stopped
     depends_on:
       - app
-    command: ["tunnel", "--no-autoupdate", "run", "--token-file", "/run/secrets/cloudflared_tunnel_token"]
+    # REVIEW-tunnel M2: PUBLIC_BASE_URL 이 비면 토큰 파일의 이름이 비어(/run/secrets/ = 폴더) cloudflared 는 연결하지 않는다.
+    # ("꼭 적기" 표시인 :? 는 profile 이 꺼져 있어도 compose 전체를 멈추므로 쓰지 않는다). 앱 쪽도 같은 경우에 Cloudflare 헤더의 요청을 모두 404.
+    command: ["tunnel", "--no-autoupdate", "run", "--token-file", "/run/secrets/${PUBLIC_BASE_URL:+cloudflared_tunnel_token}"]
     secrets:
       - cloudflared_tunnel_token
     cap_drop: ["ALL"]

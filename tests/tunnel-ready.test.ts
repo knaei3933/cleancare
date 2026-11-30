@@ -174,6 +174,61 @@ describe("헤더 꾸미기로 관리 화면에 들어갈 수 없다", () => {
   });
 });
 
+// ── REVIEW-tunnel M2: PUBLIC_BASE_URL 없이 터널을 세우고 Service 를 사내 입구(3330)로 잘못 이은 경우
+describe("공개 설정이 없을 때 (publicCfg null): Cloudflare 헤더로 온 요청은 모두 404", () => {
+  let port = 0;
+  beforeAll(async () => {
+    port = await listen(makeEntryHandler(fakeNext, { kind: "internal", hops: 0, publicCfg: null }));
+  });
+  it("Cf-Connecting-Ip·Cf-Ray 가 있으면 관리 화면도 손님의 길도 404 (Next 에 닿지 않는다)", async () => {
+    for (const h of [{ "cf-connecting-ip": "203.0.113.9", host: HOST }, { "cf-ray": "0000-NRT" }, { "CF-Connecting-IP": "203.0.113.9" }] as Record<string, string>[]) {
+      for (const p of ["/admin", "/admin/login", "/apply", "/api/kakao/skill"]) {
+        const r = await send(port, "GET", p, h);
+        expect(r.status, `${p} ${JSON.stringify(h)}`).toBe(404);
+        expect(r.nextCalled).toBe(false);
+      }
+    }
+  });
+  it("Cloudflare 헤더가 없는 사내 요청은 지금과 같다 (관리 화면 포함)", async () => {
+    for (const p of ["/admin/login", "/apply"]) {
+      const r = await send(port, "GET", p, { host: "10.10.10.3:3330" });
+      expect(r.status, p).toBe(200);
+      expect(r.seen?.entry).toBe("internal");
+    }
+  });
+});
+
+// ── REVIEW-tunnel L1: 공개 입구의 손님 주소는 Cf-Connecting-Ip 를 먼저
+describe("공개 입구의 손님 주소", () => {
+  it("Cf-Connecting-Ip 가 IP 면 그것 (X-Forwarded-For 를 꾸며도, 없어도)", async () => {
+    for (const h of [
+      { "cf-connecting-ip": "198.51.100.20", "x-forwarded-for": "6.6.6.6, 7.7.7.7" },
+      { "cf-connecting-ip": "198.51.100.20" },
+    ] as Record<string, string>[]) {
+      const r = await send(publicPort, "GET", "/apply", { host: HOST, ...h });
+      expect(r.seen?.client, JSON.stringify(h)).toBe("198.51.100.20");
+    }
+    const v6 = await send(publicPort, "GET", "/apply", { host: HOST, "cf-connecting-ip": "2001:db8:1:2:3:4:5:6" });
+    expect(v6.seen?.client).toBe("2001:db8:1:2::/64");
+  });
+  it("Cf-Connecting-Ip 가 IP 의 모양이 아니면 쓰지 않고 X-Forwarded-For 의 오른쪽 끝", async () => {
+    const r = await send(publicPort, "GET", "/apply", { host: HOST, "cf-connecting-ip": "evil, 1.2.3.4", "x-forwarded-for": "6.6.6.6, 7.7.7.7" });
+    expect(r.seen?.client).toBe("7.7.7.7");
+  });
+  it("둘 다 없으면 소켓 주소 (한 번 경고: 모든 손님이 한 곳으로 세어진다)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const r = await send(publicPort, "GET", "/apply", { host: HOST });
+    expect(r.seen?.client).toBe("127.0.0.1");
+    await send(publicPort, "GET", "/apply", { host: HOST });
+    expect(warn.mock.calls.filter((c) => String(c[0]).startsWith("public entry: no Cf-Connecting-Ip")).length).toBeLessThanOrEqual(1);
+    warn.mockRestore();
+  });
+  it("사내 입구에서는 Cf-Connecting-Ip 로 보낸 곳을 바꾸지 못한다 (소켓 주소 그대로)", async () => {
+    const r = await send(internalPort, "GET", "/apply", { host: HOST, "cf-connecting-ip": "198.51.100.20" });
+    expect(r.seen?.client).toBe("127.0.0.1");
+  });
+});
+
 // ── 카카오 스킬
 const SECRET = "test-only-skill-secret-0123456789";
 const FAQ = "## 요금\n- 기본 청소는 15,000엔입니다.\n";
@@ -245,7 +300,7 @@ describe("카카오 스킬 (밖에서 오는 것을 전제로)", () => {
 });
 
 describe("/api/kakao/skill: 비밀을 계속 틀리는 곳은 잠근다", () => {
-  it("같은 곳(x-intake-client)에서 KAKAO_AUTH_FAIL_PER_10_MINUTES 번 틀리면 맞는 비밀도 429. 다른 곳은 그대로", async () => {
+  it("REVIEW-tunnel M1: 같은 곳에서 KAKAO_AUTH_FAIL_PER_10_MINUTES 번 넘게 틀리면 틀린 요청만 429. 맞는 비밀은 같은 곳(카카오의 공통 출구)이라도 통과", async () => {
     const g = globalThis as { __aiLimiters?: unknown };
     delete g.__aiLimiters;
     vi.stubEnv("KAKAO_SKILL_ENABLED", "true");
@@ -262,8 +317,11 @@ describe("/api/kakao/skill: 비밀을 계속 틀리는 곳은 잠근다", () => 
     try {
       for (let i = 0; i < 3; i++) expect((await POST(req("wrong-secret-wrong-secret", "203.0.113.7"))).status).toBe(401);
       expect((await POST(req("wrong-secret-wrong-secret", "203.0.113.7"))).status).toBe(429);
-      expect((await POST(req(SECRET, "203.0.113.7"))).status).toBe(429);
-      expect((await POST(req(SECRET, "203.0.113.8"))).status).toBe(200);
+      // 다른 봇이 카카오 서버를 거쳐 틀린 비밀로 두드려도, 진짜 오픈빌더(맞는 비밀)의 손님 질문은 답한다
+      expect((await POST(req(SECRET, "203.0.113.7"))).status).toBe(200);
+      expect((await POST(req("wrong-secret-wrong-secret", "203.0.113.7"))).status).toBe(429);
+      expect((await POST(req(SECRET, "203.0.113.7"))).status).toBe(200);
+      expect((await POST(req("wrong-secret-wrong-secret", "203.0.113.8"))).status).toBe(401);
     } finally {
       delete g.__aiLimiters;
     }

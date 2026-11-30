@@ -188,6 +188,10 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     const cf = p.services.cloudflared as Svc & { secrets?: { source: string; target?: string }[] };
     expect(cf.image).toMatch(/^cloudflare\/cloudflared:\d{4}\.\d+\.\d+$/);
     expect(cf.command).toEqual(["tunnel", "--no-autoupdate", "run", "--token-file", "/run/secrets/cloudflared_tunnel_token"]);
+    // REVIEW-tunnel M2: PUBLIC_BASE_URL 이 비면 토큰 파일의 이름이 비어 연결하지 않는다 (compose 는 멈추지 않는다: 평소의 up 을 깨지 않게)
+    const noBase = config({ PUBLIC_BASE_URL: "" }, [composeFile], ["tunnel"]).services.cloudflared;
+    expect(noBase.command).toEqual(["tunnel", "--no-autoupdate", "run", "--token-file", "/run/secrets/"]);
+    expect(() => config({ PUBLIC_BASE_URL: "" })).not.toThrow();
     expect(cf.environment ?? {}).toEqual({});
     expect(cf.secrets?.map((x) => x.source)).toEqual(["cloudflared_tunnel_token"]);
     const sec = (p as Config & { secrets?: Record<string, { file?: string }> }).secrets ?? {};
@@ -406,10 +410,12 @@ describe("NAS 의 문서 (deploy/nas/README-ko.md · TUNNEL.md)", () => {
     const sec = readme.slice(readme.indexOf("## 4."), readme.indexOf("## 5."));
     expect(sec).toContain("TUNNEL.md");
     expect(sec).toContain("--profile tunnel");
-    for (const t of [readme, tunnelDoc]) {
-      expect(t).not.toContain("compose.public.yml");
-      expect(t).not.toContain("CLOUDFLARE_TUNNEL_TOKEN");
-    }
+    for (const t of [readme, tunnelDoc]) expect(t).not.toContain("compose.public.yml");
+    expect(readme).not.toContain("CLOUDFLARE_TUNNEL_TOKEN");
+    // REVIEW-tunnel L3: TUNNEL.md 는 .env 에 남은 옛 줄을 "비워 둔다" 고만 말한다 (토큰을 적게 하지 않는다)
+    const old = tunnelDoc.split("\n").filter((l) => l.includes("CLOUDFLARE_TUNNEL_TOKEN"));
+    expect(old).toHaveLength(1);
+    expect(old[0]).toMatch(/비워 둡니다/);
   });
 
   it("TUNNEL.md: 대표님이 할 일은 두 가지만 (토큰 파일을 NAS 에 · 오픈빌더). 터널·DNS 는 작업자, 다른 터널의 컨테이너는 건드리지 않는다", () => {
