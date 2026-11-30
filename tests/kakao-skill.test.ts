@@ -190,7 +190,7 @@ describe("handleKakaoSkill", () => {
     const r = await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?") }, d);
     expect(r.status).toBe(200);
     expect(JSON.stringify(r.json)).toContain("잠시 후");
-    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests).toHaveLength(4); // 2 번 × (고르기 1 + FAQ 답 1). 이 가짜 AI 의 답 "1" 은 FAQ 에 없는 숫자라 FAQ 의 문장 그대로 (FAQ_FALLBACK)
     // 다른 손님은 따로
     expect((await handleKakaoSkill({ secretHeader: SECRET, body: body("요금?", { userId: "test-user-key-2" }) }, d)).json).toEqual(simple("기본 청소는 15,000엔입니다."));
   });

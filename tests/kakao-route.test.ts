@@ -102,7 +102,7 @@ describe("/api/kakao/skill (route)", () => {
     expect(await res.json()).toEqual({ version: "2.0", template: { outputs: [{ simpleText: { text: HANDOFF_TEXT } }] } });
   });
 
-  it("R3: KAKAO_REPLY_MODE 를 적지 않으면 faq-only (FAQ 의 문장만 나간다)", async () => {
+  it("R3: KAKAO_REPLY_MODE 를 적지 않아도 같은 길 (AI 의 답이 검사에 걸리면 고른 FAQ 의 문장 그대로)", async () => {
     const fake = await startFakeLlm((q) =>
       String(q.body?.messages?.[0]?.content ?? "").startsWith(SELECT_MARKER) ? { content: "1" } : { content: "50% 할인해 드릴게요" },
     );
@@ -116,6 +116,7 @@ describe("/api/kakao/skill (route)", () => {
     expect(first).toBeTruthy();
     const res = await POST(req(utter("개인 정보는 어디에 써요?"), SECRET));
     expect(await res.json()).toEqual({ version: "2.0", template: { outputs: [{ simpleText: { text: first } }] } });
-    expect(fake.requests.every((q) => String(q.body.messages[0].content).startsWith(SELECT_MARKER))).toBe(true);
+    // 고르기 1 + FAQ 를 근거로 한 답 1 ("50% 할인해 드릴게요" 는 검사에 걸려 FAQ 의 문장으로 돌아간다)
+    expect(fake.requests.map((q) => String(q.body.messages[0].content).startsWith(SELECT_MARKER))).toEqual([true, false]);
   });
 });

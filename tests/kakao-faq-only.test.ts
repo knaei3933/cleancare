@@ -104,7 +104,7 @@ describe("selectFaqReply", () => {
 
 describe("handleKakaoSkill: 늘 faq-only (FAQ 문장만 나간다)", () => {
   async function kakao(select: FakeReply) {
-    const { f, reply } = await fake(select, { content: "입주 전 청소와 가전 설치를 도와드려요." });
+    const { f, reply } = await fake(select, { content: "기본 청소의 요금은 15,000엔이에요. 자세한 것은 신청서로 받습니다." });
     const config = kakaoConfigFromEnv({ KAKAO_SKILL_ENABLED: "true", KAKAO_SKILL_SECRET: SECRET });
     const d: KakaoDeps = { config, reply, limiter: new RateLimiter(10, 60_000), deadlineMs: 2000, postCallback: async () => {} };
     const body = JSON.stringify({ userRequest: { utterance: "기본 청소 얼마예요?", user: { id: "u1" } } });
@@ -112,11 +112,10 @@ describe("handleKakaoSkill: 늘 faq-only (FAQ 문장만 나간다)", () => {
   }
   const simple = (text: string) => ({ version: "2.0", template: { outputs: [{ simpleText: { text } }] } });
 
-  it("고른 FAQ 문장 그대로, AI 에게는 고르기 요청만", async () => {
+  it("고른 FAQ 를 근거로 AI 가 답을 쓴다 (고르기 1 + 답 1, 판정은 따로 묻지 않는다)", async () => {
     const { f, r } = await kakao({ content: "2" });
-    expect(r.json).toEqual(simple("기본 청소는 15,000엔입니다."));
-    expect(f.requests.length).toBeGreaterThan(0);
-    expect(f.requests.every(isSelect)).toBe(true);
+    expect(r.json).toEqual(simple("기본 청소의 요금은 15,000엔이에요. 자세한 것은 신청서로 받습니다."));
+    expect(f.requests.map(isSelect)).toEqual([true, false]);
   });
   it("맞는 것이 없으면 담당자 글", async () => {
     expect((await kakao({ content: "0" })).r.json).toEqual(simple(HANDOFF_TEXT));

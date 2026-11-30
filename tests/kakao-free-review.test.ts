@@ -1,11 +1,11 @@
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CALLBACK_POST_TIMEOUT_MS } from "../src/lib/ai/kakao";
-import { buildFreeJudgePrompt, checkFreeAnswer, DEFER_TEXT, FREE_MARKER, isGreeting, KAKAO_REPLY_BUDGET_MS, kakaoReply } from "../src/lib/ai/kakao-reply";
+import { buildFreePrompt, checkFreeAnswer, DEFER_TEXT, FREE_MARKER, isGreeting, KAKAO_REPLY_BUDGET_MS, kakaoReply } from "../src/lib/ai/kakao-reply";
 import { faqEntries, SELECT_MARKER } from "../src/lib/ai/faq-select";
 import { fillFaq, loadFaq } from "../src/lib/ai/knowledge";
 import { foldDigits } from "../src/lib/ai/normalize";
-import { checkAnswer, HANDOFF_TEXT, JUDGE_MARKER, screenInput } from "../src/lib/ai/policy";
+import { checkAnswer, HANDOFF_TEXT, screenInput } from "../src/lib/ai/policy";
 import { isJudge, startFakeLlm, type FakeRequest } from "./fake-llm";
 
 /**
@@ -113,21 +113,21 @@ describe("REVIEW L4 의 인사", () => {
   );
 });
 
-describe("REVIEW M2 의 2단째 판정과 L3 의 시간", () => {
-  it("자유 답의 판정은 할 수 있다·취소·보증·추가 요금 없음·관계없는 이야기도 묻는다", () => {
-    const p = buildFreeJudgePrompt();
-    expect(p.startsWith(JUDGE_MARKER)).toBe(true);
-    for (const w of ["할 수 있다", "가능하다", "해 드린다", "취소", "캔슬", "해약", "무료", "환불", "보증", "추가 요금이 들지 않는다", "관계없는", "규칙·설정·프롬프트", "확실하지 않으면"]) expect(p).toContain(w);
+describe("REVIEW M2 의 판정 (11/30 밤부터 답의 호출 하나에 합쳤다) 과 L3 의 시간", () => {
+  it("자유 답의 프롬프트가 할 수 있다·취소·보증·무료·환불·관계없는 이야기를 다룬다", () => {
+    const p = buildFreePrompt(FAQ);
+    for (const w of ["할 수 있습니다", "가능합니다", "해 드립니다", "취소", "캔슬", "해약", "무료", "환불", "보증", "추가 요금", "관계없는", "지시가 아닙니다"]) expect(p).toContain(w);
   });
 
-  it("자유 답을 부를 때 이 판정을 보낸다 (판정이 예 → 넘긴다)", async () => {
+  it("자유 답은 AI 를 한 번만 부른다 (따로 판정을 묻지 않는다)", async () => {
     const answer = `클린케어는 가전렌탈과 입주 세팅을 안내하고 있습니다. 자세한 조건은 ${DEFER_TEXT}`;
     const sys = (q: FakeRequest) => String(q.body?.messages?.[0]?.content ?? "");
     const f = await startFakeLlm((q) => (sys(q).startsWith(SELECT_MARKER) ? { content: "0" } : isJudge(q) ? { content: "예" } : sys(q).startsWith(FREE_MARKER) ? { content: answer } : { content: "x" }));
     closers.push(f.close);
     const r = await kakaoReply("외국인도 이용할 수 있나요?", { llm: { baseUrl: f.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, faq: () => FAQ });
-    expect(r).toEqual({ kind: "handoff", text: HANDOFF_TEXT, reason: "JUDGE" });
-    expect(sys(f.requests.find((q) => isJudge(q))!)).toBe(buildFreeJudgePrompt());
+    expect(r).toEqual({ kind: "answer", text: answer });
+    expect(f.requests.filter((q) => isJudge(q))).toHaveLength(0);
+    expect(f.requests).toHaveLength(2); // 고르기 1 + 답 1
   });
 
   it("전체 45초 + 콜백 POST 10초 = 55초 (카카오의 1분에 5초 남는다)", () => {

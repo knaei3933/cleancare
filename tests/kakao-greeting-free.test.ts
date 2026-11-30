@@ -89,27 +89,27 @@ describe("인사 (GREETING)", () => {
   });
 });
 
-describe("FAQ 에 맞는 물음 (지금과 같은 답)", () => {
-  it("AI 가 고른 FAQ 의 줄 그대로, 자유 답은 부르지 않는다", async () => {
+describe("FAQ 에 맞는 물음 (11/30 밤부터 AI 가 고른 FAQ 를 근거로 답을 쓴다. 자세한 것은 kakao-generative.test.ts)", () => {
+  it("자유 답은 부르지 않는다. AI 의 답이 걸리면 고른 FAQ 의 줄 그대로", async () => {
     const f = await fakeAi({ content: "1" }, { content: "부르면 안 됨" });
     const read = logs();
     const r = await ask(deps(f.baseUrl).d, "시외도 오나요?");
     expect(textOf(r)).toBe(FAQ_LINE_AREA);
     expect(f.requests.filter(isFree)).toHaveLength(0);
-    expect(replyLine(read())).toEqual(["kakao skill: reply kind=answer reason=FAQ path=sync ms=# faq=1 ai=number"]);
+    expect(replyLine(read())).toEqual(["kakao skill: reply kind=answer reason=FAQ_FALLBACK path=sync ms=# cause=NOT_KOREAN faq=1 ai=number"]);
   });
 });
 
 describe("FAQ 에 없는 물음 → AI 의 자유 답 (FREE)", () => {
   const OK_ANSWER = `클린케어는 오사카를 기본으로 가전렌탈과 입주 세팅을 안내하고 있습니다. 세부 조건은 ${DEFER_TEXT}`;
 
-  it("보통의 답은 그대로 간다 (판정도 거친다)", async () => {
+  it("보통의 답은 그대로 간다 (AI 는 한 번만: 따로 판정을 묻지 않는다)", async () => {
     const f = await fakeAi({ content: "0" }, { content: OK_ANSWER });
     const read = logs();
     const r = await ask(deps(f.baseUrl).d, "외국인도 이용할 수 있나요?");
     expect(textOf(r)).toBe(OK_ANSWER);
     expect(f.requests.filter(isFree)).toHaveLength(1);
-    expect(f.requests.filter((q) => isJudge(q))).toHaveLength(1);
+    expect(f.requests.filter((q) => isJudge(q))).toHaveLength(0);
     expect(replyLine(read())).toEqual(["kakao skill: reply kind=answer reason=FREE path=sync ms=# faq=0 ai=number"]);
   });
 
@@ -155,12 +155,13 @@ describe("FAQ 에 없는 물음 → AI 의 자유 답 (FREE)", () => {
     expect(textOf(r)).toBe(answer);
   });
 
-  it("2단째 판정이 예 → FREE_JUDGE", async () => {
+  it("판정의 요청은 보내지 않는다 (판정이 「예」 라고 할 가짜 AI 라도 답이 간다)", async () => {
     const f = await fakeAi({ content: "0" }, { content: OK_ANSWER }, { content: "예" });
     const read = logs();
     const r = await ask(deps(f.baseUrl).d, "외국인도 이용할 수 있나요?");
-    expect(textOf(r)).toBe(HANDOFF_TEXT);
-    expect(replyLine(read())[0]).toContain("reason=FREE_JUDGE");
+    expect(textOf(r)).toBe(OK_ANSWER);
+    expect(f.requests).toHaveLength(2);
+    expect(replyLine(read())[0]).toContain("reason=FREE ");
   });
 
   it("FAQ 가 비어 있으면(항목 없음) 자유 답을 부르지 않는다", async () => {
