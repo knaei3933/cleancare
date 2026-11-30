@@ -44,7 +44,21 @@ export function isGenericPriceQuestion(text: string): boolean {
  * AI 가 무엇을 쓰든 손님에게 나가는 글은 FAQ 의 문장 또는 넘기는 글뿐이다.
  * 맞는 항목이 없음·번호가 아님·범위 밖 → 넘기는 글 (NO_MATCH). 마감은 REPLY_DEADLINE_MS.
  */
-export async function selectFaqReply(customerText: string, deps: ReplyDeps, opts: { signal?: AbortSignal } = {}): Promise<ReplyResult> {
+/**
+ * 로그용: AI 가 고른 것의 모양만 (손님 글·AI 의 글은 넣지 않는다).
+ * - shape: AI 의 생 답의 모양 (number=숫자뿐·not_number=숫자가 아님·empty=빈 답) 또는 AI 를 부르지 않은 까닭
+ *   (price_overview=가격 안내 줄을 바로·no_entries=FAQ 항목이 없음)
+ * - faq: AI 가 고른 번호 (숫자일 때만, 0·범위 밖 포함)
+ */
+export type FaqPick = { shape: "number" | "not_number" | "empty" | "price_overview" | "no_entries"; faq?: number };
+
+/** opts.onPick: 고르기의 모양을 로그용으로 알려 준다 (돌려주는 값의 모양은 바꾸지 않는다) */
+export async function selectFaqReply(
+  customerText: string,
+  deps: ReplyDeps,
+  opts: { signal?: AbortSignal; onPick?: (pick: FaqPick) => void } = {},
+): Promise<ReplyResult> {
+  const note = (pick: FaqPick) => opts.onPick?.(pick);
   const screen = screenInput(customerText);
   if (screen.kind === "empty" || screen.kind === "too_long") return { kind: "invalid", reason: screen.kind };
   if (screen.kind === "handoff") return { kind: "handoff", text: HANDOFF_TEXT, reason: screen.reason };
@@ -61,7 +75,10 @@ export async function selectFaqReply(customerText: string, deps: ReplyDeps, opts
     }
     if (overview) {
       const checked = checkAnswer(overview, faqText);
-      if (checked.ok) return { kind: "answer", text: checked.text };
+      if (checked.ok) {
+        note({ shape: "price_overview" });
+        return { kind: "answer", text: checked.text };
+      }
     }
   }
   if (!deps.llm) return { kind: "error", error: "NOT_CONFIGURED" };
@@ -73,8 +90,11 @@ export async function selectFaqReply(customerText: string, deps: ReplyDeps, opts
     return { kind: "error", error: "FAQ_MISSING" };
   }
   const entries = faqEntries(faq);
-  const noMatch: ReplyResult = { kind: "handoff", text: HANDOFF_TEXT, reason: "NO_MATCH" };
-  if (entries.length === 0) return noMatch;
+  const noMatch = (pick: FaqPick): ReplyResult => {
+    note(pick);
+    return { kind: "handoff", text: HANDOFF_TEXT, reason: "NO_MATCH" };
+  };
+  if (entries.length === 0) return noMatch({ shape: "no_entries" });
 
   const deadline = AbortSignal.timeout(deps.deadlineMs ?? REPLY_DEADLINE_MS);
   const signal = opts.signal ? AbortSignal.any([deadline, opts.signal]) : deadline;
@@ -99,16 +119,18 @@ export async function selectFaqReply(customerText: string, deps: ReplyDeps, opts
     );
   } catch (e) {
     if (deadline.aborted) return { kind: "handoff", text: HANDOFF_TEXT, reason: "DEADLINE" };
-    if (e instanceof LlmError && e.kind === "BAD_RESPONSE" && e.status === 200) return noMatch; // 빈 답·읽을 수 없는 답 = 번호가 아님
+    if (e instanceof LlmError && e.kind === "BAD_RESPONSE" && e.status === 200) return noMatch({ shape: "empty" }); // 빈 답·읽을 수 없는 답 (로그의 모양은 empty)·읽을 수 없는 답 = 번호가 아님
     if (e instanceof LlmError) return e.status ? { kind: "error", error: e.kind, status: e.status } : { kind: "error", error: e.kind };
     throw e;
   }
 
   // L7: compactKey 는 "-"·"(" 를 지워 "-1"→"1" 이 되었다. 정규화(NFKC·공백 정리)만 한 글이 숫자뿐일 때만 받는다.
   const k = normalizeText(pick);
-  if (!/^\d{1,3}$/.test(k)) return noMatch;
+  if (k === "") return noMatch({ shape: "empty" });
+  if (!/^\d{1,3}$/.test(k)) return noMatch({ shape: "not_number" });
   const n = Number(k);
-  if (n < 1 || n > entries.length) return noMatch;
+  if (n < 1 || n > entries.length) return noMatch({ shape: "number", faq: n });
+  note({ shape: "number", faq: n });
   // FAQ 의 한 줄 그대로이므로 통과해야 한다. 그래도 같은 검사를 거친다 (FAQ 에 잘못 적힌 것까지 내보내지 않게)
   const checked = checkAnswer(entries[n - 1], faq);
   return checked.ok ? { kind: "answer", text: checked.text } : { kind: "handoff", text: checked.text, reason: checked.reason };

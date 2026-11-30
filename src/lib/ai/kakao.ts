@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { HANDOFF_TEXT, MAX_ANSWER_CHARS } from "./policy";
 import type { RateLimiter } from "./rate-limit";
-import { selectFaqReply } from "./faq-select";
+import { selectFaqReply, type FaqPick } from "./faq-select";
 import type { ReplyDeps, ReplyResult } from "./reply";
 
 /**
@@ -342,8 +342,47 @@ export type KakaoResult = { status: number; json?: unknown; background?: Promise
 
 function textOf(r: ReplyResult): string {
   if (r.kind === "answer" || r.kind === "handoff") return fitKakaoText(r.text);
-  if (r.kind === "error") console.error(`kakao skill: llm ${r.error}${r.status ? ` ${r.status}` : ""}`); // 종류만 (내용 없음)
   return HANDOFF_TEXT;
+}
+
+/**
+ * 손님에게 무엇을 왜 돌려주었는가의 한 줄 로그 (카카오에 답할 때마다, 즉시 답·콜백 둘 다).
+ * 넣는 것은 정해진 코드뿐: 종류(answer|handoff|error)·이유의 코드·길(sync|callback)·걸린 ms,
+ * faq-select 를 거쳤으면 AI 가 고른 FAQ 번호와 AI 의 생 답의 모양.
+ * 손님 글·답·AI 의 글·사용자 키·콜백 주소·비밀은 넣지 않는다.
+ */
+export type KakaoReplyLog = {
+  kind: "answer" | "handoff" | "error";
+  reason: string;
+  path: "sync" | "callback";
+  ms: number;
+  pick?: FaqPick;
+  status?: number;
+};
+export function logKakaoReply(l: KakaoReplyLog): void {
+  const parts = [`kakao skill: reply kind=${l.kind} reason=${l.reason} path=${l.path} ms=${Math.max(0, Math.round(l.ms))}`];
+  if (l.status) parts.push(`status=${l.status}`);
+  if (l.pick) {
+    if (l.pick.faq !== undefined) parts.push(`faq=${l.pick.faq}`);
+    parts.push(`ai=${l.pick.shape}`);
+  }
+  const line = parts.join(" ");
+  if (l.kind === "error") console.error(line);
+  else console.log(line);
+}
+
+/** 고르기의 결과 → 로그의 종류·이유. invalid(빈 글·긴 글)는 넘기는 글을 보내므로 handoff */
+function replyLogOf(r: ReplyResult): Pick<KakaoReplyLog, "kind" | "reason" | "status"> {
+  switch (r.kind) {
+    case "answer":
+      return { kind: "answer", reason: "FAQ" };
+    case "handoff":
+      return { kind: "handoff", reason: r.reason };
+    case "invalid":
+      return { kind: "handoff", reason: r.reason === "empty" ? "EMPTY_INPUT" : "INPUT_TOO_LONG" };
+    case "error":
+      return { kind: "error", reason: r.error, status: r.status };
+  }
 }
 
 export async function handleKakaoSkill(input: { secretHeader: string | null | undefined; body: string }, deps: KakaoDeps): Promise<KakaoResult> {
@@ -383,7 +422,13 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
     logReject("bot_id_mismatch", 403, `bot.id ${botIdShape(botId)}`);
     return { status: 403 };
   }
-  if (utterance.length > MAX_UTTERANCE_CHARS) return { status: 200, json: skillText(HANDOFF_TEXT) };
+  const now = deps.now ?? Date.now;
+  const t0 = deps.startedAt ?? now();
+  const elapsed = () => now() - t0;
+  if (utterance.length > MAX_UTTERANCE_CHARS) {
+    logKakaoReply({ kind: "handoff", reason: "UTTERANCE_TOO_LONG", path: "sync", ms: elapsed() });
+    return { status: 200, json: skillText(HANDOFF_TEXT) };
+  }
 
   const who = createHash("sha256").update(`kakao:${typeof userId === "string" ? userId : "anon"}`).digest("hex");
   // 횟수 제한은 카카오에 200 + 기다려 달라는 글로 답한다 (로그의 status 는 실제로 돌려준 200)
@@ -397,27 +442,41 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   }
 
   const ac = new AbortController();
-  const pending = selectFaqReply(utterance, deps.reply, { signal: ac.signal }).catch((): ReplyResult => ({ kind: "error", error: "BAD_RESPONSE" }));
+  // 던져진 오류(생각하지 못한 것)는 넘기는 글로. 로그의 이유는 THROWN (오류의 글은 남기지 않는다)
+  let thrown = false;
+  let pick: FaqPick | undefined;
+  const pending = selectFaqReply(utterance, deps.reply, { signal: ac.signal, onPick: (p) => (pick = p) }).catch((): ReplyResult => {
+    thrown = true;
+    return { kind: "error", error: "BAD_RESPONSE" };
+  });
+  const logOf = (r: ReplyResult) => ({ ...(thrown ? { kind: "error" as const, reason: "THROWN" } : replyLogOf(r)), pick });
   let timer: NodeJS.Timeout | undefined;
-  const now = deps.now ?? Date.now;
   const spent = deps.startedAt === undefined ? 0 : Math.max(0, now() - deps.startedAt);
   const wait = Math.max(0, (deps.deadlineMs ?? DEFAULT_DEADLINE_MS) - spent);
   const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), wait)));
   const first = await Promise.race([pending, late]);
   clearTimeout(timer);
-  if (first !== "late") return { status: 200, json: skillText(textOf(first)) };
+  if (first !== "late") {
+    logKakaoReply({ ...logOf(first), path: "sync", ms: elapsed() });
+    return { status: 200, json: skillText(textOf(first)) };
+  }
 
   if (!isAllowedCallbackUrl(callbackUrl, config.callbackHosts)) {
     ac.abort(); // 기다릴 곳이 없으니 AI 도 멈춘다
     // L1: 호스트만 남긴다 (경로·쿼리에는 콜백 토큰이 있으므로 남기지 않는다). KAKAO_CALLBACK_HOSTS 를 맞추는 데 쓴다.
-    console.warn(callbackUrl === undefined || callbackUrl === null ? "kakao skill: no callbackUrl (check the block's Callback setting)" : `kakao skill: callback not allowed: ${originOnly(callbackUrl)}`);
+    const noUrl = callbackUrl === undefined || callbackUrl === null;
+    console.warn(noUrl ? "kakao skill: no callbackUrl (check the block's Callback setting)" : `kakao skill: callback not allowed: ${originOnly(callbackUrl)}`);
+    logKakaoReply({ kind: "handoff", reason: noUrl ? "LATE_NO_CALLBACK" : "LATE_CALLBACK_NOT_ALLOWED", path: "sync", ms: elapsed() });
     return { status: 200, json: skillText(HANDOFF_TEXT) };
   }
   const url = callbackUrl;
   const host = new URL(url).host;
   const send = deps.postCallback ?? ((u: string, p: unknown) => postToCallback(u, p, config.callbackHosts));
   const background = pending
-    .then((r) => send(url, skillText(textOf(r))))
+    .then((r) => {
+      logKakaoReply({ ...logOf(r), path: "callback", ms: elapsed() });
+      return send(url, skillText(textOf(r)));
+    })
     .then(
       () => console.log(`kakao skill: callback sent to ${host}`),
       // 카카오가 돌려준 status·message 만 (CallbackError). 다른 오류는 종류만. 주소·손님 글·답은 남기지 않는다

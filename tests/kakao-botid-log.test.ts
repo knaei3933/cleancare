@@ -230,7 +230,9 @@ describe("거절의 한 줄 로그 (이유·모양만. 몸·발화·사용자 �
     const other = JSON.stringify({ userRequest: { utterance: UTTER, user: { id: "secret-user-key-other" } }, bot: { id: SCREEN_ID } });
     await handleKakaoSkill({ secretHeader: SECRET, body: other }, d); // 다른 손님 → 모두 합친 제한
     const out = read();
-    expect(out).toEqual(["kakao skill: rejected rate_limited_user status=200", "kakao skill: rejected rate_limited_total status=200"]);
+    // 첫 요청은 보통으로 답한다 → 답의 한 줄 (kakao-reply-log.test.ts). 여기서는 거절의 줄만 본다
+    expect(out.filter((l) => !l.startsWith("kakao skill: reply "))).toEqual(["kakao skill: rejected rate_limited_user status=200", "kakao skill: rejected rate_limited_total status=200"]);
+    expect(out.filter((l) => l.startsWith("kakao skill: reply "))).toHaveLength(1);
     expect(out.join("\n")).not.toMatch(NEVER);
     expect(out.join("\n")).not.toMatch(/[0-9a-f]{64}|secret-user-key/);
   });
@@ -271,7 +273,9 @@ describe("거절의 한 줄 로그 (이유·모양만. 몸·발화·사용자 �
       const b = JSON.stringify({ userRequest: { utterance: UTTER, user: { id: `secret-user-key-${i}` } }, bot: { id: SCREEN_ID } });
       await handleKakaoSkill({ secretHeader: SECRET, body: b }, d);
     }
-    expect(read()).toEqual(["kakao skill: rejected rate_limited_total status=200"]);
+    const out = read();
+    expect(out.filter((l) => !l.startsWith("kakao skill: reply "))).toEqual(["kakao skill: rejected rate_limited_total status=200"]);
+    expect(out.filter((l) => l.startsWith("kakao skill: reply "))).toHaveLength(1); // 처음 한 번만 답했다
   });
 
   it("route: 429·413 의 줄에 IP·비밀·몸이 없다", async () => {
