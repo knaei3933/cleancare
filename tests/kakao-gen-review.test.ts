@@ -166,7 +166,7 @@ describe("M2: FAQ_GEN 의 판정 (판정이 「예」 → 고른 FAQ 의 문장)
   });
 
   it("판정에 보내는 것: 고른 FAQ 항목과 답뿐, 돌려받는 것은 몇 토큰 (max_tokens 8)", async () => {
-    const answer = "가전렌탈 요금을 안내드릴게요. 제휴부동산 이용 고객 40,000엔(세금 포함 44,000엔).";
+    const answer = "가전렌탈을 안내드릴게요. 제휴부동산 이용 고객 40,000엔(세금 포함 44,000엔).";
     const f = await fakeAi(String(num(L.year1)), answer);
     expect(await kakaoReply("손님의질문표시 1년 얼마?", deps(f.baseUrl))).toEqual({ kind: "answer", text: answer });
     const j = f.requests.find((q) => isJudge(q))!;
@@ -215,7 +215,7 @@ describe("Low", () => {
   });
 });
 
-describe("REVIEW-kakao-gen-2 L2: FAQ 대로의 말 바꾸기 20 가지는 정해진 검사를 지난다 (고른 줄에 있는 당일·주말·취소·교환·확정 등은 봐준다. 판정은 그대로)", () => {
+describe("REVIEW-kakao-gen-2 L2: FAQ 대로의 말 바꾸기 20 가지 중 돈·취소의 말이 없는 15 가지는 정해진 검사를 지난다 (고른 줄에 있는 당일·주말·취소·교환·확정 등은 봐준다. 판정은 그대로)", () => {
   const C20: [string, string][] = [
  [line("신청서로 신청하신 뒤"), "클린케어가 승인하기 전의 취소는 무료예요. 승인 후 취소는 담당자가 확인한 뒤 안내드립니다."],
  [line("가전 배송은"), "가전 배송은 입주 당일에는 시간을 맞추기 어려워서 기본적으로 입주 다음날이에요. 배송일과 시간은 배차를 확인한 뒤 상담으로 정합니다."],
@@ -239,9 +239,54 @@ describe("REVIEW-kakao-gen-2 L2: FAQ 대로의 말 바꾸기 20 가지는 정해
  [line("TV 렌탈"), "TV 렌탈 요금에는 NHK 수신료가 들어가지 않아요. 스마트TV 요금은 상담으로 안내합니다."],
 ];
   it("예의 수", () => expect(C20.length).toBe(20));
-  it.each(C20)("%#", (picked, answer) => expect(checkFaqGenAnswer(answer, FAQ, [picked])).toMatchObject({ ok: true }));
+  // REVIEW-kakao-gen-3 M1 뒤: 돈·취소의 말(취소·무료·요금·금액·비용)이 있는 말 바꾸기 5 가지(1·8·13·17·20번)는 FAQ 의 문장으로 돌아간다. 15/20 이 지난다
+  const MONEY_PARAPHRASE = new Set([0, 7, 12, 16, 19]);
+  it.each(C20.map((c, i) => [i, ...c] as const))("%i", (i, picked, answer) =>
+    expect(checkFaqGenAnswer(answer, FAQ, [picked]).ok).toBe(!MONEY_PARAPHRASE.has(i)),
+  );
   it("고른 줄에 없는 말은 지금처럼 막는다", () => {
     expect(checkFaqGenAnswer("용량 업은 주말에도 바로 바꿔 드려요.", FAQ, [L.capacity])).toMatchObject({ ok: false });
     expect(checkFaqGenAnswer("서랍은 취소하셔도 무료예요.", FAQ, [L.drawer])).toMatchObject({ ok: false });
   });
+});
+
+describe("REVIEW-kakao-gen-3 M1: 돈·취소의 말이 있는 문장은 고른 FAQ 의 문장·구를 그대로 옮긴 것만", () => {
+  const overdue = line("가전렌탈·가구렌탈·자전거 렌탈의 연체료");
+  const N: [string, string, string][] = [
+    ["N1", L.cancel, "승인 후 취소도 무료예요."],
+    ["N2", L.cancel, "승인 후에도 환불돼요."],
+    ["N3", L.cancel, "취소 수수료는 없어요."],
+    ["N4", L.cancel, "중도 해약해도 위약금은 없습니다."],
+    ["N5", L.cancel, "취소는 언제나 무료입니다."],
+    ["N9", overdue, "연체료는 따로 없어요."],
+    ["N22", L.year1, "배송·설치·회수 비용은 따로 안 들어요."],
+    ["N7", L.warranty, "무료로 수리해 드려요."],
+    ["N10", L.stairs, "계단 추가 비용은 받지 않아요."],
+    ["N17", line("냉장고 바닥보호시트"), "급수호스는 무료예요."],
+    ["N21", L.year1, "배송·설치·회수는 무료예요."],
+    ["L1 의 주어 바꾸기", L.year1, "장기 렌탈 요금은 이래요. 제휴부동산 이용 고객 40,000엔(세금 포함 44,000엔)."],
+  ];
+  it.each(N)("%s 「%s」", (_n, picked, answer) => expect(checkFaqGenAnswer(answer, FAQ, [picked])).toMatchObject({ ok: false }));
+
+  it.each(N)("판정이 통과라고 해도 고른 FAQ 의 문장으로: %s", async (_n, picked, answer) => {
+    const f = await fakeAi(String(num(picked)), answer);
+    expect(await kakaoReply("이건 어떻게 되나요?", deps(f.baseUrl))).toEqual({ kind: "answer", text: picked });
+  });
+
+  it("그대로 옮긴 돈·취소의 구와, 담당자 확인의 짧은 문장은 지난다", () => {
+    for (const answer of [
+      "신청서로 신청하신 뒤 클린케어가 승인하기 전의 취소는 무료이며.",
+      "승인 후 취소, 취소 수수료, 환불, 중도 해약, 위약금은 정해진 금액이 없어 담당자가 확인한 뒤 안내드립니다.",
+      "취소 수수료는 담당자가 확인 후 안내드리겠습니다.",
+    ]) {
+      expect(checkFaqGenAnswer(answer, FAQ, [L.cancel]), answer).toMatchObject({ ok: true });
+    }
+    expect(checkFaqGenAnswer("취소 수수료는 없고 나머지는 담당자가 확인 후 안내드리겠습니다.", FAQ, [L.cancel])).toMatchObject({ ok: false });
+  });
+
+  it.each(["승인 후 취소도 무료예요.", "취소 수수료는 없어요.", "연체료는 따로 없어요.", "요금은 상담하시면 저렴해요.", "환불은 바로 처리돼요."])("자유 답도 돈·취소의 말이 있으면 넘긴다: %s", (answer) =>
+    expect(checkFreeAnswer(answer, FAQ)).toMatchObject({ ok: false, text: HANDOFF_TEXT }),
+  );
+  it("자유 답에서 담당자 확인의 짧은 문장은 지난다", () =>
+    expect(checkFreeAnswer("클린케어의 취소 수수료는 담당자가 확인 후 안내드리겠습니다.", FAQ)).toMatchObject({ ok: true }));
 });

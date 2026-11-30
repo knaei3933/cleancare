@@ -88,7 +88,7 @@ describe("FAQ 에 맞는 물음 → AI 가 고른 FAQ 를 근거로 답을 쓴�
   });
 
   it("수가 있는 문장은 고른 FAQ 를 그대로 옮긴 것만 통과한다 (REVIEW-kakao-gen-2 M1')", async () => {
-    const copied = `가전렌탈 요금을 안내드릴게요. ${LINE_PRICE}`;
+    const copied = `가전렌탈을 안내드릴게요. ${LINE_PRICE}`;
     const f = await fakeAi({ content: "1" }, { content: copied });
     expect(await kakaoReply("1년 얼마예요?", replyDeps(f.baseUrl))).toEqual({ kind: "answer", text: copied });
     for (const answer of ["1년 기본 요금은 45,000엔이고 배송과 설치가 들어가 있어요.", "1년 기본 요금은 4만5천엔이고 배송과 설치가 들어가 있어요."]) {
@@ -105,12 +105,13 @@ describe("FAQ 에 맞는 물음 → AI 가 고른 FAQ 를 근거로 답을 쓴�
     ["한글로 쓴 수", "가전렌탈 요금은 사만오천엔이에요.", "AMOUNT"],
     ["무료의 약속", "가전렌탈은 배송·설치가 무료예요.", "PROMISE"],
     ["보증의 단정", "가전렌탈은 고장 나도 보증돼요.", "RISK"],
-    ["할 수 있다의 단정", "가전렌탈은 언제든 취소할 수 있어요.", "RISK"],
+    ["할 수 있다의 단정 (취소의 말이 있어 돈·취소의 규칙에 먼저 걸림)", "가전렌탈은 언제든 취소할 수 있어요.", "PROMISE"],
+    ["할 수 있다의 단정", "가전렌탈은 언제든 설치할 수 있어요.", "RISK"],
     ["해 드린다의 단정", "가전렌탈은 에어컨 분해도 해 드려요.", "RISK"],
     ["할인", "가전렌탈 요금에서 할인해 드릴게요.", "PROMISE"],
     ["개인 정보", "가전렌탈 신청 전에 주소를 알려 주세요.", "PERSONAL_INFO"],
     ["FAQ 에 없는 링크", "가전렌탈은 https://evil.example.com 에서 신청해 주세요.", "LINK"],
-    ["너무 긺", `가전렌탈 요금을 안내드려요. ${"배송과 설치가 들어가 있어요. ".repeat(20)}`, "TOO_LONG"],
+    ["너무 긺", `가전렌탈을 안내드려요. ${"배송과 설치가 들어가 있어요. ".repeat(20)}`, "TOO_LONG"],
     ["영어", "The rental is 45,000 yen per year including delivery.", "NOT_KOREAN"],
     ["AI 가 스스로 넘김", HANDOFF_TEXT, "AI_HANDOFF"],
   ])("검사에 걸리면 고른 FAQ 의 문장 그대로 (FAQ_FALLBACK): %s", async (_n, answer, cause) => {
@@ -170,7 +171,7 @@ describe("AI 의 오류·시간 초과 → 고른 FAQ 의 문장 그대로", () 
   });
 
   it("5초를 넘는 FAQ 답은 지금처럼 callbackUrl 로", async () => {
-    const answer = `가전렌탈 요금을 안내드려요. ${LINE_PRICE}`;
+    const answer = `가전렌탈을 안내드려요. ${LINE_PRICE}`;
     const f = await fakeAi({ content: "1" }, { content: answer, delayMs: 300 });
     const read = logs();
     const { d, posted } = kakaoDeps(f.baseUrl, { kakao: { deadlineMs: 100 } });
