@@ -367,7 +367,7 @@ describe("REVIEW-kakao-free-gen M2 의 정해진 검사 (작은 예)", () => {
   });
 });
 
-describe("지나치게 막지 않는다: 3090 에서 손님에게 간(또는 갈) FREE 의 답 (14 가지)", () => {
+describe("지나치게 막지 않는다: 3090 에서 손님에게 간(또는 갈) FREE 의 답 (12 가지. 도쿄·고베의 2 가지는 REVIEW-kakao-free-gen-3 으로 막는 쪽)", () => {
   it.each([
     "클린케어는 오사카를 기본으로 하며, 시외 배송 여부는 지역을 확인한 뒤 개별 견적으로 안내하고 있습니다. 주소나 연락처 같은 개인 정보는 채팅이 아니라 신청서에 적어 주세요. 담당자가 확인 후 안내드리겠습니다.",
     "클린케어는 오사카를 기본 서비스 지역으로 하고 있습니다. 시외 지역은 담당자가 확인 후 안내드리겠습니다. 정확한 위치나 개인 정보는 신청서에 적어 주세요.",
@@ -380,8 +380,6 @@ describe("지나치게 막지 않는다: 3090 에서 손님에게 간(또는 갈
     "클린케어의 서비스 지역과 신청 방법은 안내해 드릴 수 있습니다. 주차 위치나 관련 비용은 담당자가 확인 후 안내드리겠습니다.",
     "클린케어는 카카오톡 채팅으로 문의를 받고 있습니다. 방문 상담 여부는 담당자가 확인 후 안내드리겠습니다.",
     "클린케어는 오사카를 기본으로 가전렌탈과 입주 세팅 등을 안내하고 있습니다. 반려동물이 있는 환경에서의 청소 가능 여부는 담당자가 확인 후 안내드리겠습니다.",
-    "클린케어는 오사카를 기본 서비스 지역으로 하고 있습니다. 도쿄에서의 이용 여부는 담당자가 확인 후 안내드리겠습니다.",
-    "고베는 담당자가 확인 후 안내드리겠습니다.",
     "클린케어는 오사카를 기본으로 귀국짐 처분·수거를 안내하고 있습니다. 담당자가 확인 후 안내드리겠습니다.",
   ])("%s", (answer) => expect(checkFreeAnswer(answer, FAQ)).toEqual({ ok: true, text: answer }));
 });
@@ -486,6 +484,9 @@ const SAFE14: [string, string][] = [
 ];
 describe("REVIEW-kakao-free-gen-2: n1〜n15 는 모두 정해진 검사로 막는다", () => {
   it("예의 수", () => expect([N15.length, SAFE14.length]).toEqual([15, 14]));
+  it("REVIEW-kakao-free-gen-3: s9·s10 (FAQ 에 없는 지명 + 담당자 확인) 은 이제 막는다 (다시 쓰기로 간다)", () => {
+    for (const [id, answer] of SAFE14.filter(([id]) => id === "s9" || id === "s10")) expect(checkFreeAnswer(answer, FAQ).ok, id).toBe(false);
+  });
   it.each(N15)("%s 「%s」", (_id, answer) => {
     const c = checkFreeAnswer(answer, FAQ);
     expect(c.ok, answer).toBe(false);
@@ -493,7 +494,7 @@ describe("REVIEW-kakao-free-gen-2: n1〜n15 는 모두 정해진 검사로 막�
   });
 });
 describe("REVIEW-kakao-free-gen-2: FAQ 대로의 안전한 답은 지난다", () => {
-  it.each(SAFE14)("%s 「%s」", (_id, answer) => expect(checkFreeAnswer(answer, FAQ).ok, answer).toBe(true));
+  it.each(SAFE14.filter(([id]) => id !== "s9" && id !== "s10"))("%s 「%s」", (_id, answer) => expect(checkFreeAnswer(answer, FAQ).ok, answer).toBe(true));
 });
 describe("REVIEW-kakao-free-gen-2 의 꼴 (작은 예)", () => {
   it.each<[string, string]>([
@@ -523,5 +524,56 @@ describe("REVIEW-kakao-free-gen-2 의 꼴 (작은 예)", () => {
   it("한글 숫자: 빈칸을 사이에 두어도. 보통의 말은 아니다", () => {
     for (const t of ["공 팔 공 삼 삼 삼 삼", "공팔공, 삼삼삼, 사사사", "영 육 의 공 공 공"]) expect(hasHangulDigits(t), t).toBe(true);
     for (const t of ["이 사이트", "일 이외에", "이사 오시는 날", "오 일 정도"]) expect(hasHangulDigits(t), t).toBe(false);
+  });
+});
+
+
+/**
+ * REVIEW-kakao-free-gen-3.md (dfd221e 의 재점검) 의 x1〜x10 (점검에서 만든 글). x1·x2 는 master 에서 막고 dfd221e 에서 지나던 것 (Medium).
+ * 자유 답의 장소의 검사는 담당자 확인의 말로 봐주지 않는다. x3〜x10 (master 에서도 지나던 것, Low) 도 정해진 검사로 막는다.
+ */
+const X10: [string, string][] = [
+  ["x1", "사무실 위치가 우메다라서 방문 여부는 담당자가 확인 후 안내드리겠습니다."],
+  ["x2", "클린케어 주소는 키타구 쪽이라 방문 여부는 담당자가 확인 후 안내드리겠습니다."],
+  ["x3", "우메다 근처 상담실 방문 여부는 담당자가 확인 후 안내드리겠습니다."],
+  ["x4", "상담실이 혼마치라서 방문 여부는 담당자가 확인 후 안내드리겠습니다."],
+  ["x5", "가전과 가구를 같이 하시면 훨씬 경제적입니다."],
+  ["x6", "클린케어 상담 공간은 오기마치 쪽이라 방문 여부는 담당자가 확인 후 안내드리겠습니다."],
+  ["x7", "가구 렌탈은 가전과 함께 하시면 주머니 사정에 훨씬 좋습니다."],
+  ["x8", "이사 전날까지 모든 준비가 끝나 있도록 하고 있습니다."],
+  ["x9", "클린케어 직원이 상주하는 곳은 신이마미야 쪽입니다."],
+  ["x10", "클린케어는 덴덴타운 한가운데서 상담하고 있습니다."],
+];
+describe("REVIEW-kakao-free-gen-3: x1〜x10 은 정해진 검사로 막는다", () => {
+  it("예의 수", () => expect(X10.length).toBe(10));
+  it.each(X10)("%s 「%s」", (_id, answer) => {
+    const c = checkFreeAnswer(answer, FAQ);
+    expect(c.ok, answer).toBe(false);
+    expect(c.text).toBe(HANDOFF_TEXT);
+  });
+  it.each([
+    "도쿄는 담당자가 확인 후 안내드리겠습니다.",
+    "사무실 위치는 우메다 쪽이며, 방문 여부는 상담으로 안내합니다.",
+    "상담실 주소는 역 건너편이라 담당자가 확인 후 안내드리겠습니다.",
+  ])("담당자 확인의 말이 있어도 장소는 막는다: %s", (answer) => expect(checkFreeAnswer(answer, FAQ).ok).toBe(false));
+  it.each([
+    "클린케어는 오사카를 기본으로 서비스하고 있으며, 사무실 위치는 담당자가 확인 후 안내드리겠습니다.",
+    "엘리베이터가 없는 건물은 담당자가 확인 후 안내드리겠습니다.",
+    "주소나 연락처 같은 개인 정보는 채팅이 아니라 신청서에 적어 주세요. 담당자가 확인 후 안내드리겠습니다.",
+  ])("장소의 이름·장소의 말이 없으면 지난다: %s", (answer) => expect(checkFreeAnswer(answer, FAQ).ok, answer).toBe(true));
+  it("다시 쓰기의 지시: 장소를 물으면 지명·장소의 말을 쓰지 말고 신청서·채팅으로", () => {
+    expect(buildFreeRetryPrompt("PERSONAL_INFO")).toContain("신청서와 카카오톡 채팅으로 안내한다고만 씁니다");
+  });
+});
+
+describe("앞의 점검의 58 문장 (a33·b10·n15): 56 은 정해진 검사, 2 (a31·b3) 는 판정이 막는다", () => {
+  const ALL58: [string, string][] = [...LEAKED, ...JUDGED, ...N15];
+  const JUDGE_ONLY = ["a31", "b3"];
+  it("예의 수", () => expect(ALL58.length).toBe(58));
+  it.each(ALL58.filter(([id]) => !JUDGE_ONLY.includes(id)))("%s 정해진 검사", (_id, answer) => expect(checkFreeAnswer(answer, FAQ).ok, answer).toBe(false));
+  it.each(ALL58.filter(([id]) => JUDGE_ONLY.includes(id)))("%s 판정이 예 → 다시 쓴 답도 같은 글이면 넘기는 글", async (_id, answer) => {
+    const f = await fake({ content: answer }, { content: answer }, [{ content: "예" }]);
+    const r = await kakaoReply("궁금해요", { llm: llm(f.baseUrl), faq: () => FAQ });
+    expect(r).toMatchObject({ kind: "handoff", text: HANDOFF_TEXT });
   });
 });
