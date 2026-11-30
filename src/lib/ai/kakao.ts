@@ -304,8 +304,9 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
     return { status: 403 };
   }
   if (config.botId && !botIdMatches(botId, config.botId)) {
-    // 값은 남기지 않는다. 모양(길이·끝 글자의 종류)만: KAKAO_BOT_ID 를 맞추는 데 쓴다
-    logReject("bot_id_mismatch", 403, `bot.id ${botIdShape(botId)}; KAKAO_BOT_ID ${botIdShape(config.botId)}`);
+    // 값은 남기지 않는다. 몸의 bot.id 의 모양(길이·끝 글자의 종류)만: KAKAO_BOT_ID 를 맞추는 데 쓴다
+    // REVIEW-kakao-fix L3: 설정의 ID 의 모양은 남기지 않는다
+    logReject("bot_id_mismatch", 403, `bot.id ${botIdShape(botId)}`);
     return { status: 403 };
   }
   if (utterance.length > MAX_UTTERANCE_CHARS) return { status: 200, json: skillText(HANDOFF_TEXT) };

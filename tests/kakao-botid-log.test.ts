@@ -197,7 +197,8 @@ describe("거절의 한 줄 로그 (이유·모양만. 몸·발화·사용자 �
     const { d } = await deps();
     await handleKakaoSkill({ secretHeader: SECRET, body: body(`${OTHER_ID}!`) }, d);
     const out = read();
-    expect(out).toEqual(["kakao skill: rejected bot_id_mismatch status=403 (bot.id len=25 last=bang; KAKAO_BOT_ID len=24 last=digit)"]);
+    expect(out).toEqual(["kakao skill: rejected bot_id_mismatch status=403 (bot.id len=25 last=bang)"]);
+    expect(out.join("\n")).not.toMatch(/KAKAO_BOT_ID|len=24/); // L3: 설정의 ID 의 모양도 남기지 않는다
     expect(out.join("\n")).not.toMatch(NEVER);
   });
 
