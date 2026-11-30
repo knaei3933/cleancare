@@ -13,7 +13,7 @@ export default async function MyPage() {
     <main className="page">
       <header className="masthead">
         <p className="brand">클린케어</p>
-        <h1>내 입주 신청</h1>
+        <h1>내 렌탈 신청</h1>
       </header>
       <MyClient options={options} consent={consent} earliest={earliest} />
     </main>

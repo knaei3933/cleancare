@@ -3,7 +3,7 @@ import type { CalendarEvent, CalendarGateway } from "./calendar/types";
 import { CalendarUnavailableError } from "./calendar/types";
 import { labelOf, type IntakeOptions } from "./config";
 import { hashToken, looksLikeToken, newToken } from "./crypto";
-import { validateApplication, type ApplicationData, type FieldErrors, type RawForm } from "./validation";
+import { validateApplication, withDataDefaults, type ApplicationData, type FieldErrors, type RawForm } from "./validation";
 import { addDays, isIsoDate, todayIn } from "./dates";
 import { buildConsentDocs, CONSENT_FIELDS, type ConsentDocs } from "./consent";
 import { RETENTION_OFF, type RetentionPolicy } from "./retention";
@@ -144,7 +144,7 @@ function toView(r: Row): ApplicationView {
     rejectComment: r.reject_comment,
     rejectedAt: r.rejected_at,
     version: r.version,
-    data: r.data,
+    data: withDataDefaults(r.data),
     approved: r.approved_delivery_date
       ? {
           deliveryDate: r.approved_delivery_date,
@@ -285,7 +285,7 @@ export class ApplicationService {
           to: { privacy: this.consent.privacy.version, calendar: this.consent.calendar.version },
         });
       }
-      const changes = diff(row.data, v.value);
+      const changes = diff(withDataDefaults(row.data), v.value);
       if (Object.keys(changes).length === 0) return { ok: true, id: row.id, changed: false };
       const wasApproved = row.status === "approved";
       await tx.query(
@@ -654,7 +654,7 @@ export class ApplicationService {
       !view.cancelRequested && view.changeRequested ? "※ 고객이 승인 후 내용을 바꿨습니다. 관리 화면에서 다시 승인해 주세요." : null,
       `신청 #${no} (관리 화면: ${base}/admin/${view.id})`,
       `입주일: ${d.moveInDate}`,
-      `주소: ${d.addressJa}`,
+      `주소: ${d.postalCode ? `〒${d.postalCode} ` : ""}${d.addressJa}`,
       `맨션·호실: ${d.buildingNameJa} ${d.roomNumber}`,
       `엘리베이터: ${d.elevator ? "있음" : "없음"}`,
       `인원: ${d.residentsCount}명`,

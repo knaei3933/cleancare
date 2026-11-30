@@ -7,11 +7,16 @@ export type RawForm = Record<string, string | string[] | undefined>;
 export type ApplicationData = {
   moveInDate: string;
   name: string;
+  /** 일본 우편번호 7자리, "123-4567" 꼴로 저장. 예전 신청(이 칸이 생기기 전)은 "" */
+  postalCode: string;
   addressJa: string;
   buildingNameJa: string;
   roomNumber: string;
   elevator: boolean;
   contact: string;
+  /** 어떻게 왔는지: 부동산을 통해(agency) / 부동산 없이 직접(direct). 예전 신청(이 칸이 생기기 전)은 "" */
+  realEstateVia: RealEstateVia | "";
+  /** 이용 부동산의 이름. direct 이면 "" */
   realEstateAgency: string;
   residentsCount: number;
   entryType: string;
@@ -27,7 +32,40 @@ export type ApplicationData = {
   wantsUpgrade: boolean;
   rangeStart: string;
   rangeEnd: string;
+  /** 희망 시간대: 설정 timeSlots 의 id 또는 "any"(어느 쪽이든). 예전 신청(이 칸이 생기기 전)은 "" */
+  preferredTimeSlot: string;
 };
+
+/** 희망 시간대에서 "어느 쪽이든 괜찮아요" */
+export const ANY_TIME_SLOT = "any";
+
+export const REAL_ESTATE_VIA = ["agency", "direct"] as const;
+export type RealEstateVia = (typeof REAL_ESTATE_VIA)[number];
+
+/**
+ * 우편번호를 "123-4567" 꼴로. 전각 숫자·여러 가지 하이픈·〒·빈칸은 받아 준다. 7자리가 아니면 null.
+ */
+export function normalizePostalCode(input: string): string | null {
+  const half = input
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[〒\s\-－ー‐‑–—−]/g, "");
+  return /^\d{7}$/.test(half) ? `${half.slice(0, 3)}-${half.slice(3)}` : null;
+}
+
+/**
+ * DB 에서 읽은 data 에 새 칸의 기본값을 채운다 (이 칸이 생기기 전의 신청은 jsonb 에 키가 없다. 저장된 값은 바꾸지 않는다).
+ * 예전 신청의 이용 부동산: 이름이 있으면 agency, 없으면 "" (기록 없음).
+ */
+export function withDataDefaults(d: ApplicationData): ApplicationData {
+  const old = d as Partial<ApplicationData>;
+  return {
+    ...d,
+    postalCode: old.postalCode ?? "",
+    realEstateAgency: old.realEstateAgency ?? "",
+    realEstateVia: old.realEstateVia ?? (old.realEstateAgency ? "agency" : ""),
+    preferredTimeSlot: old.preferredTimeSlot ?? "",
+  };
+}
 
 export type FieldErrors = Partial<Record<keyof ApplicationData | "privacyConsent" | "calendarConsent", string>>;
 export type ValidationResult = { ok: true; value: ApplicationData } | { ok: false; errors: FieldErrors };
@@ -102,15 +140,33 @@ export function validateApplication(
     e.residentsCount = `1~${opts.residentsMax}명으로 적어 주세요.`;
   }
 
+  const postalRaw = str(raw.postalCode);
+  const postalCode = normalizePostalCode(postalRaw);
+  if (!postalRaw) e.postalCode = "필수 항목입니다.";
+  else if (!postalCode) e.postalCode = "우편번호 7자리를 적어 주세요. (예: 123-4567)";
+
+  // 이용 부동산은 필수: 부동산 이름을 적거나, 부동산 없이 직접 신청을 고른다
+  const viaRaw = str(raw.realEstateVia);
+  const realEstateVia = (REAL_ESTATE_VIA as readonly string[]).includes(viaRaw) ? (viaRaw as RealEstateVia) : "";
+  if (!realEstateVia) e.realEstateVia = "골라 주세요.";
+  let realEstateAgency = "";
+  if (realEstateVia === "agency") {
+    realEstateAgency = str(raw.realEstateAgency);
+    if (!realEstateAgency) e.realEstateAgency = "이용하신 부동산의 이름을 적어 주세요.";
+    else if (realEstateAgency.length > MAX_SHORT) e.realEstateAgency = `${MAX_SHORT}자 이내로 적어 주세요.`;
+  }
+
   const value: ApplicationData = {
     moveInDate,
     name: required("name"),
+    postalCode: postalCode ?? postalRaw,
     addressJa: required("addressJa", 300),
     buildingNameJa: required("buildingNameJa"),
     roomNumber: required("roomNumber", 50),
     elevator: bool("elevator"),
     contact: required("contact"),
-    realEstateAgency: optional("realEstateAgency", MAX_SHORT),
+    realEstateVia,
+    realEstateAgency,
     residentsCount,
     entryType: choice("entryType", opts.entryTypes),
     serviceType: choice("serviceType", opts.serviceTypes),
@@ -125,7 +181,11 @@ export function validateApplication(
     wantsUpgrade: bool("wantsUpgrade"),
     rangeStart: str(raw.rangeStart),
     rangeEnd: str(raw.rangeEnd),
+    preferredTimeSlot: str(raw.preferredTimeSlot),
   };
+  if (value.preferredTimeSlot !== ANY_TIME_SLOT && !opts.timeSlots.some((t) => t.id === value.preferredTimeSlot)) {
+    e.preferredTimeSlot = "희망 시간대를 골라 주세요.";
+  }
 
   // 배송 희망 범위
   const { minRangeDays, maxRangeDays, minStartOffsetDays, maxFutureDays } = opts.delivery;

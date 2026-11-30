@@ -4,7 +4,7 @@ import { useActionState, useEffect, useState, type ReactNode } from "react";
 import type { IntakeOptions, Option } from "@/src/lib/config";
 import type { FormState } from "@/src/lib/form";
 import type { ConsentDoc, ConsentDocs } from "@/src/lib/consent";
-import type { RawForm } from "@/src/lib/validation";
+import { ANY_TIME_SLOT, type RawForm } from "@/src/lib/validation";
 import { RangeStrip } from "./RangeStrip";
 
 type Props = {
@@ -30,6 +30,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
   const err = state.errors ?? {};
   const [range, setRange] = useState({ start: s(values.rangeStart), end: s(values.rangeEnd) });
   const [moveIn, setMoveIn] = useState(s(values.moveInDate));
+  const [via, setVia] = useState(s(values.realEstateVia));
   // 배송은 입주일 이후만 (서버도 같은 검사를 한다)
   const startMin = moveIn && moveIn > earliest ? moveIn : earliest;
 
@@ -70,7 +71,20 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
         <Field label="이름" name="name" error={err.name}>
           <input name="name" id="name" autoComplete="name" defaultValue={s(values.name)} required />
         </Field>
-        <Field label="주소 (일본어로)" name="addressJa" error={err.addressJa} hint="예: 東京都新宿区西新宿2-8-1">
+        <Field label="우편번호" name="postalCode" error={err.postalCode} hint="7자리 숫자. 예: 530-0001" narrow>
+          <input
+            name="postalCode"
+            id="postalCode"
+            inputMode="numeric"
+            autoComplete="postal-code"
+            maxLength={10}
+            placeholder="000-0000"
+            defaultValue={s(values.postalCode)}
+            required
+            aria-describedby={err.postalCode ? "postalCode-error" : undefined}
+          />
+        </Field>
+        <Field label="주소 (일본어로)" name="addressJa" error={err.addressJa} hint="우편번호 다음부터. 예: 大阪府大阪市北区梅田1-2-3">
           <input name="addressJa" id="addressJa" lang="ja" defaultValue={s(values.addressJa)} required />
         </Field>
         <div className="row">
@@ -82,9 +96,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
           </Field>
         </div>
         <YesNo label="엘리베이터" name="elevator" value={s(values.elevator)} error={err.elevator} yes="있음" no="없음" />
-        <Field label="이용 부동산" name="realEstateAgency" error={err.realEstateAgency} hint="제휴 부동산이 아니어도 적어 주세요.">
-          <input name="realEstateAgency" id="realEstateAgency" defaultValue={s(values.realEstateAgency)} />
-        </Field>
+        <RealEstate via={via} setVia={setVia} agency={s(values.realEstateAgency)} viaError={err.realEstateVia} agencyError={err.realEstateAgency} />
       </fieldset>
 
       <fieldset>
@@ -132,9 +144,9 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
       </fieldset>
 
       <fieldset className="range-set">
-        <legend>배송 희망 기간</legend>
+        <legend>배송 희망 기간과 시간대</legend>
         <p className="note">
-          이 기간 안에서 대표가 배송일과 시간대(오전·오후)를 정해 연락드립니다. {o.delivery.minRangeDays}일 이상 넉넉히 잡아 주세요. 입주일보다 앞선 날은 고를 수 없습니다.
+          이 기간 안에서 희망 시간대를 보고 대표가 배송일과 시간대를 정해 연락드립니다. {o.delivery.minRangeDays}일 이상 넉넉히 잡아 주세요. 입주일보다 앞선 날은 고를 수 없습니다.
         </p>
         <div className="row">
           <Field label="이 날부터" name="rangeStart" error={err.rangeStart}>
@@ -145,6 +157,20 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
           </Field>
         </div>
         <RangeStrip start={range.start} end={range.end} minDays={o.delivery.minRangeDays} maxDays={o.delivery.maxRangeDays} />
+        <div className={`field${err.preferredTimeSlot ? " has-error" : ""}`} role="radiogroup" aria-labelledby="preferredTimeSlot-label">
+          <span className="label" id="preferredTimeSlot-label">
+            희망 시간대
+          </span>
+          <div className="segmented segmented-wrap">
+            {[...o.timeSlots.map((t) => ({ id: t.id, label: `${t.short} ${t.start}~${t.end}` })), { id: ANY_TIME_SLOT, label: "어느 쪽이든 괜찮아요" }].map((t) => (
+              <label key={t.id}>
+                <input type="radio" name="preferredTimeSlot" value={t.id} defaultChecked={s(values.preferredTimeSlot) === t.id} />
+                <span>{t.label}</span>
+              </label>
+            ))}
+          </div>
+          {err.preferredTimeSlot && <p className="error">{err.preferredTimeSlot}</p>}
+        </div>
       </fieldset>
 
       <fieldset className="consent">
@@ -157,6 +183,41 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
         {pending ? "보내는 중…" : submitLabel}
       </button>
     </form>
+  );
+}
+
+/** 이용 부동산 (필수): 부동산을 통해 왔으면 이름을 적고, 아니면 "부동산 없이 직접 신청" */
+function RealEstate({ via, setVia, agency, viaError, agencyError }: { via: string; setVia: (v: string) => void; agency: string; viaError?: string; agencyError?: string }) {
+  return (
+    <div className={`field${viaError || agencyError ? " has-error" : ""}`} role="radiogroup" aria-labelledby="realEstateVia-label">
+      <span className="label" id="realEstateVia-label">
+        이용 부동산
+      </span>
+      <div className="segmented">
+        <label>
+          <input type="radio" name="realEstateVia" value="agency" checked={via === "agency"} onChange={() => setVia("agency")} />
+          <span>부동산을 통해 왔어요</span>
+        </label>
+        <label>
+          <input type="radio" name="realEstateVia" value="direct" checked={via === "direct"} onChange={() => setVia("direct")} />
+          <span>부동산 없이 직접 신청</span>
+        </label>
+      </div>
+      {viaError && <p className="error">{viaError}</p>}
+      {via === "agency" && (
+        <div className="sub-field">
+          <label htmlFor="realEstateAgency">부동산 이름</label>
+          <input name="realEstateAgency" id="realEstateAgency" defaultValue={agency} required aria-describedby={agencyError ? "realEstateAgency-error" : undefined} />
+          {agencyError ? (
+            <p className="error" id="realEstateAgency-error">
+              {agencyError}
+            </p>
+          ) : (
+            <p className="hint">제휴 부동산이 아니어도 적어 주세요.</p>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

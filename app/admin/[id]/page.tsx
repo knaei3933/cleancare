@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { ctx, requireAdminOrRedirect } from "@/src/lib/server";
 import { labelOf, loadOptions } from "@/src/lib/config";
 import type { ApplicationData } from "@/src/lib/validation";
+import { preferredSlotText, realEstateText } from "@/src/lib/display";
 import { CANCEL_FEE_NOTICE } from "@/src/lib/cancel-fee";
 import { AdminShell } from "../AdminShell";
 import { CalendarBadge, StatusBadge } from "../StatusBadge";
@@ -16,11 +17,13 @@ export const dynamic = "force-dynamic";
 const FIELD_LABELS: Record<keyof ApplicationData, string> = {
   moveInDate: "입주일",
   name: "이름",
+  postalCode: "우편번호",
   addressJa: "주소",
   buildingNameJa: "맨션",
   roomNumber: "호실",
   elevator: "엘리베이터",
   contact: "연락처",
+  realEstateVia: "부동산 이용",
   realEstateAgency: "이용 부동산",
   residentsCount: "입주 인원",
   entryType: "입국 형태",
@@ -36,6 +39,7 @@ const FIELD_LABELS: Record<keyof ApplicationData, string> = {
   wantsUpgrade: "용량 업 희망",
   rangeStart: "희망 시작일",
   rangeEnd: "희망 마지막 날",
+  preferredTimeSlot: "희망 시간대",
 };
 
 const ACTION_LABELS: Record<string, string> = {
@@ -81,6 +85,8 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
     if (k === "entryType") return labelOf(o.entryTypes, String(v));
     if (k === "serviceType") return labelOf(o.serviceTypes, String(v));
     if (k === "floorSheet") return labelOf(o.floorSheet, String(v));
+    if (k === "realEstateVia") return v === "direct" ? "부동산 없이 직접" : v === "agency" ? "부동산을 통해" : "(비움)";
+    if (k === "preferredTimeSlot") return v ? preferredSlotText(o.timeSlots, String(v)) : "(비움)";
     return String(v ?? "") || "(비움)";
   };
   const lastChange = [...history].reverse().find((h) => h.action === "changed");
@@ -141,6 +147,12 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             <dd>{d.moveInDate}</dd>
             <dt>주소</dt>
             <dd lang="ja">
+              {d.postalCode && (
+                <>
+                  〒{d.postalCode}
+                  <br />
+                </>
+              )}
               {d.addressJa}
               <br />
               {d.buildingNameJa} {d.roomNumber}
@@ -150,7 +162,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             <dt>연락처</dt>
             <dd>{d.contact}</dd>
             <dt>이용 부동산</dt>
-            <dd>{d.realEstateAgency || "-"}</dd>
+            <dd>{realEstateText(d)}</dd>
             <dt>인원·입국 형태</dt>
             <dd>
               {d.residentsCount}명, {labelOf(o.entryTypes, d.entryType)}
@@ -175,6 +187,11 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             <dd>{d.wantsDiscount ? "희망" : "아니요"}</dd>
             <dt>용량 업 희망</dt>
             <dd>{d.wantsUpgrade ? "희망" : "아니요"}</dd>
+            <dt>배송 희망</dt>
+            <dd>
+              {d.rangeStart} ~ {d.rangeEnd}
+              {d.preferredTimeSlot && `, ${preferredSlotText(o.timeSlots, d.preferredTimeSlot)}`}
+            </dd>
             <dt>동의 ① 개인정보</dt>
             <dd>{app.consent.privacy ? `${fmt(app.consent.privacy.at)} · ${app.consent.privacy.version}` : "기록 없음 (동의를 나누기 전 신청)"}</dd>
             <dt>동의 ② Google 캘린더</dt>
@@ -201,6 +218,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
               minDays={o.delivery.minRangeDays}
               maxDays={o.delivery.maxRangeDays}
               previous={app.approved ? { ...app.approved } : null}
+              preferredTimeSlot={d.preferredTimeSlot}
             />
           ) : (
             <section className="sheet">

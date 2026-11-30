@@ -4,6 +4,7 @@ import { useActionState, useState } from "react";
 import type { TimeSlot } from "@/src/lib/config";
 import { RangeStrip } from "../../components/RangeStrip";
 import { approve } from "../actions";
+import { preferredSlotText } from "@/src/lib/display";
 
 type Props = {
   id: string;
@@ -18,6 +19,8 @@ type Props = {
   upgradeLabel: string;
   minDays: number;
   maxDays: number;
+  /** 고객의 희망 시간대 (timeSlots 의 id · "any" · 예전 신청은 "") */
+  preferredTimeSlot: string;
   previous: { deliveryDate: string; timeSlotId: string | null; discountApplied: boolean; upgradeApplied: boolean; adminNote: string } | null;
 };
 
@@ -48,6 +51,7 @@ export function ApprovePanel(p: Props) {
           <span className="label" id="slot-label">
             시간대 (필수)
           </span>
+          {p.preferredTimeSlot && <p className="hint">고객: {preferredSlotText(p.timeSlots, p.preferredTimeSlot)}</p>}
           <div className="segmented">
             {p.timeSlots.map((s) => (
               <label key={s.id}>

@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "클린케어 입주 신청",
+  title: "클린케어 렌탈 신청",
   robots: { index: false, follow: false },
   referrer: "no-referrer",
 };

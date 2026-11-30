@@ -88,6 +88,13 @@ input[type="date"] { appearance: none; }
 .segmented span { display: flex; align-items: center; justify-content: center; min-height: 46px; padding: 6px 10px; text-align: center; }
 .segmented input:checked + span { background: var(--accent); color: #fff; font-weight: 700; }
 .segmented input:focus-visible + span, .chip input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: -3px; }
+/* 셋 이상: 오전·오후는 나란히, 마지막("어느 쪽이든")은 아래 한 줄 */
+.segmented-wrap label:last-child:nth-child(odd) { grid-column: 1 / -1; border-left: 0; border-top: 1px solid #b9c7c1; }
+/* 우편번호처럼 짧은 칸 (줄 밖에서도) */
+.field.narrow:not(.row .field) > input { max-width: 11em; }
+/* 고른 것에 딸린 칸 (이용 부동산 → 부동산 이름) */
+.sub-field { display: grid; gap: 6px; margin-top: 4px; padding-left: 12px; border-left: 3px solid var(--accent); }
+.sub-field > label { font-weight: 600; font-size: 0.875rem; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { position: relative; }
