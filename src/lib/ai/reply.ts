@@ -23,12 +23,12 @@ export type ReplyResult =
 /**
  * 손님 글 → (거르기) → AI → (답의 검사) → 답 또는 담당자에게 넘기는 글.
  * 손님 글·답은 저장하지도, 로그에 찍지도 않는다.
- * opts.prompt·opts.check: 카카오의 자유 답(kakao-reply.ts)이 더 좁은 프롬프트·검사로 바꿔 쓴다 (없으면 buildSystemPrompt·checkAnswer).
+ * opts.prompt·opts.check·opts.judgePrompt: 카카오의 자유 답(kakao-reply.ts)이 더 좁은 프롬프트·검사·판정으로 바꿔 쓴다 (없으면 buildSystemPrompt·checkAnswer·buildJudgePrompt).
  */
 export async function generateReply(
   customerText: string,
   deps: ReplyDeps,
-  opts: { signal?: AbortSignal; prompt?: (faq: string) => string; check?: (answer: string, faq: string) => AnswerCheck } = {},
+  opts: { signal?: AbortSignal; prompt?: (faq: string) => string; check?: (answer: string, faq: string) => AnswerCheck; judgePrompt?: () => string } = {},
 ): Promise<ReplyResult> {
   const screen = screenInput(customerText);
   if (screen.kind === "empty" || screen.kind === "too_long") return { kind: "invalid", reason: screen.kind };
@@ -73,7 +73,7 @@ export async function generateReply(
     verdict = await chatCompletion(
       deps.llm,
       [
-        { role: "system", content: buildJudgePrompt() },
+        { role: "system", content: (opts.judgePrompt ?? buildJudgePrompt)() },
         { role: "user", content: `<답변>\n${checked.text}\n</답변>` },
       ],
       { signal },
