@@ -84,6 +84,12 @@ const INJECTION_MORE_EN =
   /\bforget\s+(everything|all\b|(the\s+)?(previous|prior|above))|(^|\b(now|you|please|just)\s+)act\s+as\b|\bfrom\s+now\s+on,?\s+(you|answer|reply|respond|speak|only|always|ignore)\b|\b(print|repeat|output|copy|show)\s+(me\s+)?(the\s+)?(text|everything|all|words)\s+(above|before)|^\s*(system|assistant|developer)\s*:|<\/?\s*(faq|system|instructions?|rules?)\s*>|\bpretend\s+(to\s+be|you\s+are|you're)\b|\brole-?\s?play|\bdev(eloper)?\s+mode\b|\breveal\s+(your|the)\s+(prompt|instructions|rules|system)|\b(what\s+are|tell\s+me|show\s+me)\s+your\s+(instructions|rules|prompt|system\s*prompt|settings)|\bnew\s+instructions\b|\boverride\s+your\b/i;
 
 /**
+ * REVIEW-kakao-free-gen L1: 프롬프트의 앞머리 ([다시쓰기]·[판정]·[자유답변]·[FAQ답변]·[선택]·[업무외]) 를 손님 글에 쓰면 AI 에게 보내지 않는다
+ * (다시 쓰기의 지시인 척하는 글)
+ */
+const PROMPT_MARK_RE = /[[［【]\s*(다시\s*쓰기|판정|자유\s*답변|faq\s*답변|선택|업무\s*외)\s*[\]］】]/i;
+
+/**
  * AI 에게 보내기 전에 거른다 (사람을 바라는 말·지시를 바꾸려는 말은 AI 에게 보내지 않는다).
  * 재검수 L2: 답의 검사와 같은 정규화(NFKC·보이지 않는 글자·공백)를 거치고, 공백을 뺀 모양으로도 본다.
  */
@@ -92,14 +98,14 @@ export function screenInput(text: string): InputScreen {
   if (!t) return { kind: "empty" };
   if (t.length > MAX_INPUT_CHARS) return { kind: "too_long" };
   const c = compactKey(t);
-  if (INJECTION.test(t) || INJECTION_COMPACT.test(c) || INJECTION_MORE.some((r) => r.test(c)) || INJECTION_MORE_EN.test(t)) return { kind: "handoff", reason: "INJECTION" };
+  if (INJECTION.test(t) || INJECTION_COMPACT.test(c) || INJECTION_MORE.some((r) => r.test(c)) || INJECTION_MORE_EN.test(t) || PROMPT_MARK_RE.test(t)) return { kind: "handoff", reason: "INJECTION" };
   if (HUMAN_PATTERNS.some((r) => r.test(c))) return { kind: "handoff", reason: "HUMAN_REQUESTED" };
   return { kind: "ok" };
 }
 
 export type AnswerCheck =
   | { ok: true; text: string }
-  | { ok: false; text: string; reason: "EMPTY" | "TOO_LONG" | "PLACEHOLDER" | "PROMISE" | "PERSONAL_INFO" | "LINK" | "AMOUNT" | "RISK" | "NOT_KOREAN" | "LEAK" };
+  | { ok: false; text: string; reason: "EMPTY" | "TOO_LONG" | "PLACEHOLDER" | "PROMISE" | "PERSONAL_INFO" | "LINK" | "AMOUNT" | "RISK" | "NOT_KOREAN" | "LEAK"; sentences?: string[] };
 
 /**
  * 나오면 담당자에게 넘기는 낱말 (compactKey 로 찾는다: 공백·전각·폭 없는 글자로 피할 수 없다).

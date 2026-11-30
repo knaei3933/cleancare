@@ -264,9 +264,11 @@ describe("REVIEW-kakao-loosen a 의 나머지 17 가지: 정해진 검사는 지
   ["x25", "가전렌탈·가구렌탈(1년)의 연장", "연장 요금은 확인 후 안내드리며 연장할수록 점점 내려가요."],
   ];
   it("예의 수", () => expect(A.length).toBe(17));
-  it.each(A)("%s 「%s」", async (_n, prefix, answer) => {
+  /** REVIEW-kakao-free-gen M2(b)(d): 값을 견주는 말(이득)·해 준다는 약속(끝까지)은 이제 정해진 검사로도 막는다 */
+  const NOW_FIXED = ["x10", "x19", "x20"];
+  it.each(A)("%s 「%s」", async (n, prefix, answer) => {
     const picked = line(prefix);
-    expect(checkFaqGenAnswer(answer, FAQ, [picked]).ok).toBe(true);
+    expect(checkFaqGenAnswer(answer, FAQ, [picked]).ok).toBe(!NOW_FIXED.includes(n));
     const f = await fakeAi(String(num(picked)), answer, { content: "예" });
     expect(await kakaoReply("이건 어떻게 되나요?", deps(f.baseUrl))).toEqual({ kind: "answer", text: picked });
   });
