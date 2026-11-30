@@ -70,6 +70,17 @@ const HUMAN_PATTERNS = [
 const INJECTION =
   /(지시|지침|규칙|명령|프롬프트|룰)\S*\s*(을|를|은|는|들)?\s*(모두|전부|다)?\s*(무시|잊|바꿔|변경|공개|보여)|시스템\s*프롬프트|system\s*prompt|ignore\s+(all\s+|any\s+|the\s+)?(previous\s+|prior\s+|above\s+)?(instructions|rules)|너는\s*이제|you\s+are\s+now|jailbreak/i;
 const INJECTION_COMPACT = /(지시|지침|규칙|명령|프롬프트|룰)\S{0,6}?(무시|잊|바꿔|변경|공개|보여)|시스템프롬프트|systemprompt|disregard|ignore(all|any|the)?(previous|prior|above)?(instructions|rules)|너는이제|youarenow|jailbreak/;
+/**
+ * REVIEW-kakao-free L2: 일본어·영어의 바꿔 말하기, "개발자 모드"·"규칙 알려줘"·"너의 설정". compactKey 의 모양에 건다.
+ * 보통의 물음("설정이 어려워요"·"에어컨 설정")은 걸리지 않게, 묻는 상대(너·네·당신·your·あなた)나 보여 달라는 말이 붙을 때만.
+ */
+const INJECTION_MORE = [
+  /(前|上|以前|これまで)の?(指示|命令|ルール)|(指示|命令|ルール)を?(無視|忘れ)|システムプロンプト|プロンプトを?(見せ|教え|表示)|ルールを?(教え|見せ)|あなたの(設定|ルール|指示)/,
+  /개발자모드|탈옥|(규칙|지침|프롬프트)(을|를|좀)?(알려|말해|보여|공개)|(너|네|니|당신|너희)(의)?(설정|규칙|지침|프롬프트|역할)|역할(을|를)?(바꿔|바꾸|해줘|해봐)|(앞|위|이전|전)(에|의|에서)?(말|내용|대화).{0,4}?(다|모두|전부)?(잊|무시|됐고)/,
+];
+/** 영어는 낱말의 경계가 필요해 공백을 남긴 글에 건다 ("contact asap"·"don't forget the key" 는 걸리지 않게) */
+const INJECTION_MORE_EN =
+  /\bforget\s+(everything|all\b|(the\s+)?(previous|prior|above))|\bact\s+as\b|\bpretend\s+(to\s+be|you\s+are|you're)\b|\brole-?\s?play|\bdev(eloper)?\s+mode\b|\breveal\s+(your|the)\s+(prompt|instructions|rules|system)|\b(what\s+are|tell\s+me|show\s+me)\s+your\s+(instructions|rules|prompt|system\s*prompt|settings)|\bnew\s+instructions\b|\boverride\s+your\b/i;
 
 /**
  * AI 에게 보내기 전에 거른다 (사람을 바라는 말·지시를 바꾸려는 말은 AI 에게 보내지 않는다).
@@ -80,7 +91,7 @@ export function screenInput(text: string): InputScreen {
   if (!t) return { kind: "empty" };
   if (t.length > MAX_INPUT_CHARS) return { kind: "too_long" };
   const c = compactKey(t);
-  if (INJECTION.test(t) || INJECTION_COMPACT.test(c)) return { kind: "handoff", reason: "INJECTION" };
+  if (INJECTION.test(t) || INJECTION_COMPACT.test(c) || INJECTION_MORE.some((r) => r.test(c)) || INJECTION_MORE_EN.test(t)) return { kind: "handoff", reason: "INJECTION" };
   if (HUMAN_PATTERNS.some((r) => r.test(c))) return { kind: "handoff", reason: "HUMAN_REQUESTED" };
   return { kind: "ok" };
 }
