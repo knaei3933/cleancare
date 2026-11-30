@@ -140,7 +140,7 @@ docker rm -f intake-pg-test
 | `CALENDAR_PROVIDER` | `google` (없으면 `fake`) |
 | `GOOGLE_CALENDAR_ID` | `<calendar-id>` (1에서 적은 값) |
 | `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | `/저장소 밖/경로/key.json` |
-| `APP_BASE_URL` (선택) | `https://<앱 주소>` — 일정 설명의 관리 화면 링크용 |
+| `APP_BASE_URL` (선택) | `https://<앱 주소>` — 일정 설명의 관리 화면 링크용. `PUBLIC_HOSTNAME` 이 없으면 FAQ 의 `{{APPLY_URL}}`(신청서 링크)에도 쓴다 (사내 주소면 쓰지 않고 카카오톡 채팅 안내로) |
 
 6. 시험용 신청 하나를 승인 → Google 캘린더에 `입주 배송 #… 오전/오후` 가 생기는지, 취소 승인 → 지워지는지 본다. 실패하면 관리 화면에 `캘린더 반영 실패 (코드 GOOGLE_403)` 처럼 나온다: 403 = 공유 권한 없음, 404 = 캘린더 ID 틀림, `GOOGLE_AUTH` = 키 파일 문제.
    - 서버를 `CALENDAR_DEBUG_LOG=1` 로 띄우면 Google 호출마다 `[calendar] PATCH cc… -> 404` 처럼 **방법·일정 id·상태 코드만** 한 줄씩 찍힌다 (토큰·캘린더 ID·내용은 안 찍힘).
