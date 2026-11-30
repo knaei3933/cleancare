@@ -9,10 +9,11 @@ import {
   handleKakaoSkill,
   kakaoConfigFromEnv,
   logAuthFailLocked,
-  LOCK_LOG_EVERY_MS,
   MAX_BOT_ID_CHARS,
   normalizeBotId,
-  resetAuthFailLockLog,
+  REJECT_LOG_EVERY_MS,
+  logReject,
+  resetRejectLog,
   SECRET_HEADER,
   type KakaoDeps,
 } from "../src/lib/ai/kakao";
@@ -31,6 +32,7 @@ const UTTER = "로그금지발화 요금?";
 const FAQ = "## 요금\n- 기본 청소는 15,000엔입니다.\n";
 
 const closers: (() => Promise<void>)[] = [];
+beforeEach(() => resetRejectLog());
 afterEach(async () => {
   for (const c of closers.splice(0)) await c();
   vi.restoreAllMocks();
@@ -188,7 +190,6 @@ describe("botIdShape (로그용: 길이와 끝 글자의 종류만)", () => {
 });
 
 describe("거절의 한 줄 로그 (이유·모양만. 몸·발화·사용자 키·헤더의 값·IP 는 없다)", () => {
-  beforeEach(() => resetAuthFailLockLog());
   const NEVER = new RegExp([SCREEN_ID, OTHER_ID, USER_KEY, "로그금지발화", SECRET, "203\\.0\\.113"].join("|"));
 
   it("403 bot.id 가 다름: 한 줄, 모양만", async () => {
@@ -238,8 +239,38 @@ describe("거절의 한 줄 로그 (이유·모양만. 몸·발화·사용자 �
     logAuthFailLocked(1_000);
     logAuthFailLocked(2_000);
     logAuthFailLocked(3_000);
-    logAuthFailLocked(1_000 + LOCK_LOG_EVERY_MS);
+    logAuthFailLocked(1_000 + REJECT_LOG_EVERY_MS);
     expect(read()).toEqual(["kakao skill: rejected auth_fail_locked status=429", "kakao skill: rejected auth_fail_locked status=429 (2 more since the last line)"]);
+  });
+
+  it("L2: 400·403·횟수 제한도 이유마다 1분에 한 줄까지, 이유끼리는 따로", () => {
+    const read = logs();
+    for (const t of [0, 1_000, 2_000]) {
+      logReject("bad_json", 400, undefined, t);
+      logReject("bot_id_mismatch", 403, "bot.id len=25 last=bang", t);
+      logReject("rate_limited_user", 200, undefined, t);
+      logReject("rate_limited_total", 200, undefined, t);
+    }
+    logReject("rate_limited_user", 200, undefined, REJECT_LOG_EVERY_MS);
+    logReject("bot_id_mismatch", 403, "bot.id len=3 last=letter", REJECT_LOG_EVERY_MS);
+    expect(read()).toEqual([
+      "kakao skill: rejected bad_json status=400",
+      "kakao skill: rejected bot_id_mismatch status=403 (bot.id len=25 last=bang)",
+      "kakao skill: rejected rate_limited_user status=200",
+      "kakao skill: rejected rate_limited_total status=200",
+      "kakao skill: rejected rate_limited_user status=200 (2 more since the last line)",
+      "kakao skill: rejected bot_id_mismatch status=403 (bot.id len=3 last=letter; 2 more since the last line)",
+    ]);
+  });
+
+  it("L2: 모두 합친 제한을 넘은 뒤 손님마다 글을 보내도, 로그는 1분에 한 줄", async () => {
+    const read = logs();
+    const { d } = await deps({ totalLimiter: new RateLimiter(1, 60_000) });
+    for (let i = 0; i < 30; i++) {
+      const b = JSON.stringify({ userRequest: { utterance: UTTER, user: { id: `secret-user-key-${i}` } }, bot: { id: SCREEN_ID } });
+      await handleKakaoSkill({ secretHeader: SECRET, body: b }, d);
+    }
+    expect(read()).toEqual(["kakao skill: rejected rate_limited_total status=200"]);
   });
 
   it("route: 429·413 의 줄에 IP·비밀·몸이 없다", async () => {

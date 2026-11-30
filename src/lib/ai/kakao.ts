@@ -140,30 +140,32 @@ export type RejectReason =
 /**
  * 거절의 한 줄 로그: 이유의 종류와 상태(+ 정해진 모양의 detail)만.
  * 몸·발화·사용자 키·헤더의 값·보낸 곳(IP)은 넣지 않는다 (detail 은 이 파일·route 가 만든 고정 모양만 넘긴다).
+ * REVIEW-kakao-fix L2: 이유마다 1분에 한 줄까지 (그 사이의 수는 다음 줄에). 횟수 제한·400·403 도 429 와 같다.
+ * 상태는 이유의 종류(고정된 몇 개)마다 두 수뿐이라 늘지 않는다.
  */
-export function logReject(reason: RejectReason, status: number, detail?: string): void {
-  console.warn(`kakao skill: rejected ${reason} status=${status}${detail ? ` (${detail})` : ""}`);
-}
-
-/**
- * 비밀을 계속 틀려 잠근 곳의 429 는 밖의 누구나 끝없이 만들 수 있으므로, 로그는 1분에 한 줄까지 (그 사이의 수는 다음 줄에).
- */
-export const LOCK_LOG_EVERY_MS = 60_000;
-const lockLog = { at: Number.NEGATIVE_INFINITY, suppressed: 0 };
-export function logAuthFailLocked(now: number = Date.now()): void {
-  if (now - lockLog.at < LOCK_LOG_EVERY_MS) {
-    lockLog.suppressed++;
+export const REJECT_LOG_EVERY_MS = 60_000;
+const rejectLog = new Map<RejectReason, { at: number; suppressed: number }>();
+export function logReject(reason: RejectReason, status: number, detail?: string, now: number = Date.now()): void {
+  const st = rejectLog.get(reason) ?? { at: Number.NEGATIVE_INFINITY, suppressed: 0 };
+  rejectLog.set(reason, st);
+  if (now - st.at < REJECT_LOG_EVERY_MS) {
+    st.suppressed++;
     return;
   }
-  const detail = lockLog.suppressed ? `${lockLog.suppressed} more since the last line` : undefined;
-  lockLog.at = now;
-  lockLog.suppressed = 0;
-  logReject("auth_fail_locked", 429, detail);
+  const more = st.suppressed ? `${st.suppressed} more since the last line` : "";
+  st.at = now;
+  st.suppressed = 0;
+  const extra = [detail, more].filter(Boolean).join("; ");
+  console.warn(`kakao skill: rejected ${reason} status=${status}${extra ? ` (${extra})` : ""}`);
 }
-/** 테스트용: 429 로그의 간격을 처음으로 */
-export function resetAuthFailLockLog(): void {
-  lockLog.at = Number.NEGATIVE_INFINITY;
-  lockLog.suppressed = 0;
+
+/** 비밀을 계속 틀려 잠근 곳의 429 (밖의 누구나 끝없이 만들 수 있다) */
+export function logAuthFailLocked(now: number = Date.now()): void {
+  logReject("auth_fail_locked", 429, undefined, now);
+}
+/** 테스트용: 거절 로그의 간격을 처음으로 */
+export function resetRejectLog(): void {
+  rejectLog.clear();
 }
 
 /** 길이와 상관없이 시간이 일정한 비교 (두 값의 SHA-256 을 비교) */
