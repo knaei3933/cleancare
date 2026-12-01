@@ -3,8 +3,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { handleKakaoSkill, type KakaoDeps } from "../src/lib/ai/kakao";
 import { faqEntries, SELECT_MARKER, type FaqPick } from "../src/lib/ai/faq-select";
-import { readCombo, hasTotals, TAX_NOTE } from "../src/lib/ai/combo";
-import { checkFaqGenAnswer, FAQ_GEN_MARKER, isKoreanText, kakaoReply, OFF_TOPIC_TEXT, tidyAnswer, withFaqNumbers, type KakaoStep } from "../src/lib/ai/kakao-reply";
+import { comboQtyMax, readCombo, hasTotals, TAX_NOTE, UNIT_ONLY_NOTE } from "../src/lib/ai/combo";
+import { checkFaqGenAnswer, FAQ_GEN_MARKER, isKoreanText, kakaoReply, OFF_TOPIC_TEXT, tidyAnswer, withFaqNumbers, withoutTotals, type KakaoStep } from "../src/lib/ai/kakao-reply";
 import { fillFaq } from "../src/lib/ai/knowledge";
 import { checkAnswer, HANDOFF_TEXT } from "../src/lib/ai/policy";
 import { RateLimiter } from "../src/lib/ai/rate-limit";
@@ -116,7 +116,7 @@ describe("readCombo: 서버가 품목·개수를 읽어 계산한다 (값은 est
       ["underbed_storage", 2000, 3],
       ["light", 4000, 1],
     ]);
-    expect(c.text).toBe(`안내 기준 금액은 침대 밑 수납함 2,000엔 × 3개 = 6,000엔, 전등 4,000엔 × 1개 = 4,000엔, 합계 10,000엔입니다. ${TAX_NOTE}`);
+    expect(c.text).toBe(`안내 기준 금액(1년)은 침대 밑 수납함 2,000엔 × 3개 = 6,000엔, 전등 4,000엔 × 1개 = 4,000엔, 합계 10,000엔입니다. ${TAX_NOTE}`);
     expect(c.totals).toEqual(["10000엔"]);
   });
 
@@ -140,14 +140,14 @@ describe("readCombo: 서버가 품목·개수를 읽어 계산한다 (값은 est
 
   it("전등 2개 (값을 묻지 않아도 개수가 있으면 계산)", () => {
     const c = readCombo(Q_LIGHT2, FAQ)!;
-    expect(c.text).toBe(`안내 기준 금액은 전등 4,000엔 × 2개 = 8,000엔, 합계 8,000엔입니다. ${TAX_NOTE}`);
+    expect(c.text).toBe(`안내 기준 금액(1년)은 전등 4,000엔 × 2개 = 8,000엔, 합계 8,000엔입니다. ${TAX_NOTE}`);
   });
 
   it.each([
     ["수납함 두 개랑 커튼 하나 얼마예요", [["underbed_storage", 2], ["curtain", 1]], "9000엔"],
     ["오일히터 1개, 히터 2개 얼마?", [["oil_heater", 1], ["heater", 2]], "16000엔"],
     ["의류건조 제습기랑 제습기 가격", [["clothes_dehumidifier", 1], ["dehumidifier_6", 1]], "18000엔"],
-    ["서큘레이터 세 개 얼마", [["circulator", 3]], "12000엔"],
+    ["서큘레이터 두 개 얼마", [["circulator", 2]], "8000엔"], // 서큘레이터의 상한은 2 (REVIEW M2)
   ])("%s", (q, items, total) => {
     const c = readCombo(q, FAQ)!;
     expect(c.items.map((x) => [x.id, x.qty])).toEqual(items);
@@ -167,7 +167,6 @@ describe("readCombo: 서버가 품목·개수를 읽어 계산한다 (값은 est
     ["책상 2개랑 전등 얼마?", "100·120 을 알 수 없음"],
     ["에어컨이랑 전등 하나 얼마예요?", "값이 상담인 품목"],
     ["냉장고 대신 오븐 2개 돼요?", "바꾸는 물음"],
-    ["전등 20개 얼마예요?", "개수가 10 을 넘음"],
     ["2년 렌탈 기본렌탈에 전등 추가하면?", "2년 (1년 값만 계산)"],
     ["전등이랑 서큘레이터 있어요?", "여러 품목이지만 값·더하기를 묻지 않음"],
     ["전등 한번 볼 수 있어요?", "'한번' 은 개수가 아님"],
@@ -235,7 +234,7 @@ describe("kakaoReply: 여러 품목의 값 (가짜 AI)", () => {
   });
 
   it("세금·상담의 한마디가 빠지면 FAQ 의 문장을 붙인다", async () => {
-    const body = "안내 기준 금액은 침대 밑 수납함 2,000엔 × 3개 = 6,000엔, 전등 4,000엔 × 1개 = 4,000엔, 합계 10,000엔입니다.";
+    const body = "안내 기준 금액(1년)은 침대 밑 수납함 2,000엔 × 3개 = 6,000엔, 전등 4,000엔 × 1개 = 4,000엔, 합계 10,000엔입니다.";
     const f = await fakeAi({ content: "1" }, { content: body });
     const { r } = await run(Q_COMBO, replyDeps(f.baseUrl));
     expect(r).toEqual({ kind: "answer", text: `${body} ${TAX_NOTE}` });
@@ -448,5 +447,168 @@ describe("12/01 의 3090 다시 시험에서 찾은 것", () => {
     expect(textOf(r).match(/별도/g)).toHaveLength(1);
     expect(textOf(r)).toContain("합계 8,000엔");
     expect(c.totals).toEqual(["8000엔"]);
+  });
+});
+
+/**
+ * REVIEW-ai-combo (별도 점검 12/01) H1·M1·M2·L1: 틀린 합계를 말하는 것보다 합계를 말하지 않는 것이 낫다.
+ * 품목과 개수가 1 대 1 로 틀림없을 때만 합계 (exact), 조금이라도 애매하면 1개 값 + "합계는 상담" (unit_only),
+ * 0·마이너스·신청서의 상한 밖이면 "1개부터 최대 N개까지" (limit, AI 를 부르지 않는다)
+ */
+describe("REVIEW-ai-combo 의 재현 물음", () => {
+  const UNITS = (body: string) => `1개의 안내 기준 금액(1년)은 ${body}입니다. ${UNIT_ONLY_NOTE} ${TAX_NOTE}`;
+  const SUB_LIGHT = "침대 밑 수납함 2,000엔, 전등 4,000엔";
+
+  it.each([
+    ["침대 밑 수납함이랑 전등 각각 2개씩 빌리면 얼마예요?", "각각·씩"],
+    ["침대 밑 수납함 총 3개랑 전등 얼마?", "총 3개 (떠 있는 수)"],
+    ["침대 밑 수납함 3개나 4개 전등 얼마?", "한 틈에 수가 둘"],
+    ["침대 밑 수납함 1-2개랑 전등 얼마?", "범위 (마이너스가 아님)"],
+    ["침대 밑 수납함 3~4개랑 전등 얼마?", "범위"],
+    ["침대 밑 수납함 3.5개랑 전등 얼마?", "소수"],
+    ["침대 밑 수납함 3개 말고 4개랑 전등 얼마?", "말고"],
+  ])("H1 애매함 → 합계 없이 1개 값 + 합계는 상담: %s (%s)", (q) => {
+    const c = readCombo(q, FAQ)!;
+    expect(c.mode).toBe("unit_only");
+    expect(c.totals).toEqual([]);
+    expect(c.text).toBe(UNITS(SUB_LIGHT));
+    expect(c.text).not.toMatch(/합계 \d/);
+  });
+
+  it("H1 같은 품목이 두 번 (고쳐 말함) → 합계 없음", () => {
+    const c = readCombo("전등 2개 수납함 2개 얼마? 아 수납함은 4개로", FAQ)!;
+    expect(c.mode).toBe("unit_only");
+    expect(c.text).toBe(UNITS("전등 4,000엔, 침대 밑 수납함 2,000엔"));
+    expect(readCombo("조명 2개랑 실링라이트 1개 얼마?", FAQ)!.mode).toBe("unit_only");
+  });
+
+  it.each<[string, [string, number][], string]>([
+    ["3개 침대 밑 수납함이랑 전등 하나 얼마예요?", [["underbed_storage", 3], ["light", 1]], "10000엔"],
+    ["침대 밑 수납함 3개랑 전등 하나 빌리면 얼마예요?", [["underbed_storage", 3], ["light", 1]], "10000엔"],
+    ["전등 2개 수납함 2개 얼마?", [["light", 2], ["underbed_storage", 2]], "12000엔"],
+    ["수납함 세 개랑 전등 두 개 얼마", [["underbed_storage", 3], ["light", 2]], "14000엔"],
+    ["침대 밑 수납함 3개, 전등 1개 얼마?", [["underbed_storage", 3], ["light", 1]], "10000엔"],
+    ["전등 3개 1년 얼마예요?", [["light", 3]], "12000엔"],
+  ])("H1 품목의 바로 앞·뒤의 수만 있으면 합계: %s", (q, items, total) => {
+    const c = readCombo(q, FAQ)!;
+    expect(c.mode).toBe("exact");
+    expect(c.items.map((x) => [x.id, x.qty])).toEqual(items);
+    expect(c.totals).toEqual([total]);
+  });
+
+  it.each([
+    ["침대 밑 수납함 -3개랑 전등 하나 얼마예요?", "침대 밑 수납함은 신청서에서 1개부터 최대 8개까지", "M1"],
+    ["침대 밑 수납함 마이너스 3개랑 전등 얼마?", "침대 밑 수납함은 신청서에서 1개부터 최대 8개까지", "M1"],
+    ["침대 밑 수납함 −3개 얼마?", "침대 밑 수납함은 신청서에서 1개부터 최대 8개까지", "M1 (다른 빼기표)"],
+    ["전등 0개랑 수납함 2개 얼마?", "전등은 신청서에서 1개부터 최대 3개까지", "0개"],
+    ["전등 5개 얼마예요?", "전등은 신청서에서 1개부터 최대 3개까지", "M2"],
+    ["침대 밑 수납함 9개 얼마?", "침대 밑 수납함은 신청서에서 1개부터 최대 8개까지", "M2"],
+    ["침대 밑 수납함 10개 얼마", "침대 밑 수납함은 신청서에서 1개부터 최대 8개까지", "M2"],
+    ["서큘레이터 3개 얼마예요?", "서큘레이터는 신청서에서 1개부터 최대 2개까지", "M2 (서큘레이터 2)"],
+    ["전등 1,000개 얼마?", "전등은 신청서에서 1개부터 최대 3개까지", "쉼표의 큰 수"],
+  ])("0·마이너스·상한 밖 → 계산하지 않고 최대 N개까지: %s", (q, says) => {
+    const c = readCombo(q, FAQ)!;
+    expect(c.mode).toBe("limit");
+    expect(c.totals).toEqual([]);
+    expect(c.text).toContain(says);
+    expect(c.text).toContain("그보다 많이 필요하시면 담당자가 확인 후 안내드리겠습니다.");
+    expect(c.text).not.toContain("합계");
+    expect(c.text.endsWith(TAX_NOTE)).toBe(true);
+  });
+
+  it("마이너스는 그 품목만 안내한다 (다른 품목은 말하지 않음)", () => {
+    expect(readCombo("침대 밑 수납함 -3개랑 전등 하나 얼마예요?", FAQ)!.text).not.toContain("전등");
+  });
+
+  it("M2 상한은 신청서 설정(config/intake-options.json qtyMax)과 같다", () => {
+    expect(comboQtyMax("light")).toBe(3);
+    expect(comboQtyMax("underbed_storage")).toBe(8);
+    expect(comboQtyMax("circulator")).toBe(2);
+    expect(readCombo("전등 3개 얼마?", FAQ)!.mode).toBe("exact");
+    expect(readCombo("침대 밑 수납함 8개 얼마?", FAQ)!.totals).toEqual(["16000엔"]);
+  });
+
+  it("L1 계산의 문장에 1년이 있고, 달·개월로 묻는 물음은 계산하지 않는다", () => {
+    expect(readCombo("침대 밑 수납함 3개랑 전등 하나 얼마예요?", FAQ)!.text).toContain("안내 기준 금액(1년)은");
+    for (const q of ["침대 밑 수납함 3개랑 전등 하나 한 달에 얼마?", "수납함 3개랑 전등 6개월 얼마?", "수납함 3개랑 전등 월 얼마예요?", "전등 2개 매달 얼마?"]) {
+      expect(readCombo(q, FAQ), q).toBeNull();
+    }
+  });
+
+  it("세 가지의 글은 모두 FAQ + 그 글로 검사를 지난다", () => {
+    for (const q of ["침대 밑 수납함이랑 전등 각각 2개씩 빌리면 얼마예요?", "전등 5개 얼마예요?", "침대 밑 수납함 -3개랑 전등 하나 얼마예요?", "가전 기본렌탈에 서큘레이터 각각 2개씩 추가하면?"]) {
+      const c = readCombo(q, FAQ)!;
+      expect(checkAnswer(c.text, `${FAQ}\n- ${c.text}`), q).toEqual({ ok: true, text: c.text });
+    }
+  });
+
+  it("기본렌탈 + 애매한 수: 기본 요금 + 1개 값, 합계 없음", () => {
+    const c = readCombo("가전 기본렌탈에 서큘레이터 각각 2개씩 추가하면?", FAQ)!;
+    expect(c.mode).toBe("unit_only");
+    expect(c.text).toContain("비제휴 45,000엔, 제휴 40,000엔, 제휴+후기 38,000엔");
+    expect(c.text).toContain("추가 품목의 1개의 안내 기준 금액(1년)은 서큘레이터 4,000엔입니다.");
+    expect(c.text).not.toContain("49,000");
+  });
+
+  it("withoutTotals: 합계·더한 값·품목의 1개 값이 아닌 금액의 문장을 빼고 '합계는 상담' 을 세금의 문장 앞에", () => {
+    const c = readCombo("침대 밑 수납함이랑 전등 각각 2개씩 빌리면 얼마예요?", FAQ)!;
+    expect(withoutTotals(`침대 밑 수납함 2,000엔, 전등 4,000엔입니다. 합계는 6,000엔이에요. 두 개씩이면 12,000엔입니다. ${TAX_NOTE}`, c)).toBe(`침대 밑 수납함 2,000엔, 전등 4,000엔입니다. ${UNIT_ONLY_NOTE} ${TAX_NOTE}`);
+    expect(withoutTotals("모두 합쳐 12,000엔입니다.", c)).toBe("");
+  });
+});
+
+describe("REVIEW-ai-combo: kakaoReply (가짜 AI)", () => {
+  const Q_EACH = "침대 밑 수납함이랑 전등 각각 2개씩 빌리면 얼마예요?";
+  /** REVIEW 3 장의 3090 의 생 답 (각각 2개씩) */
+  const RAW_EACH = `안내 기준 금액은 침대 밑 수납함 1개당 2,000엔, 전등 1개당 4,000엔입니다. ${TAX_NOTE}`;
+
+  it("각각 2개씩: 3090 의 바른 답(1개당 값)이 COMBO_TOTAL 로 떨어지지 않고, 틀린 6,000엔 을 말하지 않는다", async () => {
+    const f = await fakeAi({ content: "1" }, { content: RAW_EACH });
+    const { r, causes } = await run(Q_EACH, replyDeps(f.baseUrl));
+    expect(causes).not.toContain("COMBO_TOTAL");
+    expect(textOf(r)).toContain("2,000엔");
+    expect(textOf(r)).toContain("4,000엔");
+    expect(textOf(r)).toContain(UNIT_ONLY_NOTE);
+    expect(textOf(r)).not.toMatch(/6,000엔|12,000엔|합계 \d/);
+  });
+
+  it("각각 2개씩: AI 가 합계를 말해도 (맞든 틀리든) 그 문장은 빠진다", async () => {
+    const c = readCombo(Q_EACH, FAQ)!;
+    const ai = `${c.text.split(" 개수에")[0]} 합계는 12,000엔입니다. ${TAX_NOTE}`;
+    const f = await fakeAi({ content: "1" }, { content: ai });
+    const { r, steps } = await run(Q_EACH, replyDeps(f.baseUrl));
+    expect(steps).toEqual(["faq", "faq_gen"]);
+    expect(textOf(r)).not.toContain("12,000");
+    expect(textOf(r)).toContain(UNIT_ONLY_NOTE);
+  });
+
+  it("각각 2개씩: AI 의 답이 합계뿐이면 readCombo 의 글 그대로 (COMBO_UNITS)", async () => {
+    const c = readCombo(Q_EACH, FAQ)!;
+    const f = await fakeAi({ content: "1" }, { content: "모두 합쳐 12,000엔입니다." });
+    const { r, causes } = await run(Q_EACH, replyDeps(f.baseUrl));
+    expect(r).toEqual({ kind: "answer", text: c.text });
+    expect(causes.at(-1)).toBe("COMBO_UNITS");
+  });
+
+  it("3개 침대 밑 수납함이랑 전등 하나: 합계 10,000엔 (예전에는 6,000엔)", async () => {
+    const q = "3개 침대 밑 수납함이랑 전등 하나 얼마예요?";
+    const c = readCombo(q, FAQ)!;
+    const f = await fakeAi({ content: "1" }, { content: c.text });
+    const { r } = await run(q, replyDeps(f.baseUrl));
+    expect(textOf(r)).toContain("합계 10,000엔");
+    expect(textOf(r)).toContain("침대 밑 수납함 2,000엔 × 3개");
+  });
+
+  it.each([
+    ["전등 5개 얼마예요?", "최대 3개까지"],
+    ["침대 밑 수납함 -3개랑 전등 하나 얼마예요?", "최대 8개까지"],
+  ])("%s → AI 를 부르지 않고 상한의 안내 (COMBO_LIMIT)", async (q, says) => {
+    const f = await fakeAi({ content: "1" }, { content: "합계 20,000엔입니다." });
+    const { r, causes, pick } = await run(q, replyDeps(f.baseUrl));
+    expect(f.requests).toHaveLength(0);
+    expect(textOf(r)).toContain(says);
+    expect(textOf(r)).not.toMatch(/20,000|10,000/);
+    expect(causes).toEqual(["COMBO_LIMIT"]);
+    expect(pick).toEqual({ shape: "combo" });
   });
 });

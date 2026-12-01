@@ -1,4 +1,5 @@
-import { QTY_MAX_LIMIT } from "../addons";
+import { findAddon, qtyMaxOf } from "../addons";
+import { loadOptions } from "../config";
 import { DEFAULT_PRICES, type Tier } from "../estimate";
 import { faqForPrompt, numberSpans } from "./knowledge";
 import { compactKey, normalizeText } from "./normalize";
@@ -57,21 +58,19 @@ const BASE_RE = /가전기본렌탈|기본렌탈|기본요금|가전렌탈기본
 /** 값을 묻는 말 */
 const PRICE_ASK_RE = /얼마|가격|요금|비용|금액|합계|총액|모두해서|다해서|전부해서|견적|추가|더하|더해/;
 /** 기본 칸 안에서 바꾸는 물음 ("냉장고 대신 오븐 돼요?"): 더하는 값이 아니므로 계산하지 않는다 */
-const SWAP_RE = /대신|바꾸|바꿔|변경|교체|빼고|빼면|말고/;
-
-const NATIVE_COUNT: Record<string, number> = { 한: 1, 하나: 1, 두: 2, 둘: 2, 세: 3, 셋: 3, 석: 3, 네: 4, 넷: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 };
-/** 품목의 이름 바로 뒤의 개수 ("3개"·"3 개"·"하나"·"두 개"·"2대"·"2세트"). compactKey 의 모양에 건다 */
-const QTY_AFTER_RE = /^(?:을|를|은|는|이|가|도|만)?(\d{1,3}|하나|다섯|여섯|일곱|여덟|아홉|한|두|둘|세|셋|석|네|넷|열)(개|대|세트|장|set)?/;
+const SWAP_RE = /대신|교체|빼고|빼면/; // "바꿔·변경·말고" 는 개수를 고쳐 말하는 것일 수 있어 VAGUE_RE (합계 없이 1개 값)
 
 export type ComboLine = { id: string; name: string; unit: number; qty: number; overlap: boolean };
 export type Combo = {
+  /** exact = 합계까지 / unit_only = 1개 값만 (합계는 상담) / limit = 개수의 상한 안내 (AI 를 거치지 않는다) */
+  mode: ComboMode;
   /** 품목마다의 값 (물음에 나온 차례) */
   items: ComboLine[];
   /** 가전렌탈 1년 기본 요금 (물음에 기본렌탈이 있을 때) */
   base: Record<Tier, number> | null;
   /** 손님에게 보내는 글 (AI 가 쓰지 못했을 때도 이것). FAQ 의 세금·상담의 문장을 끝에 붙인다 */
   text: string;
-  /** 합계의 "값+단위" (AI 의 답에 이것이 모두 있어야 한다: 검산) */
+  /** 합계의 "값+단위" (exact 만. AI 의 답에 이것이 모두 있어야 한다: 검산) */
   totals: string[];
 };
 
@@ -115,77 +114,220 @@ function baseAgrees(lines: string[], base: Record<Tier, number>): boolean {
 }
 
 /**
- * 물음에서 품목·개수를 읽고 계산한다. 계산하지 않을 때는 null (보통의 길로):
- * - 품목(기본 요금을 넣어) 이 둘 이상이거나, 한 품목이 2개 이상일 때만 (한 품목 1개는 지금의 FAQ 답으로 된다)
- * - 둘 이상으로 읽히는 말·모르는 품목이 남았거나, 개수가 1~QTY_MAX 밖이거나, 품목이 4가지를 넘거나, 값이 FAQ 와 다르면 null
+ * fix/ai-combo 고침 (REVIEW-ai-combo H1·M1·M2·L1): 틀린 합계를 말하는 것보다 합계를 말하지 않는 것이 낫다.
+ * - exact: 품목과 개수가 1 대 1 로 틀림없이 읽힐 때만 합계를 계산한다
+ * - unit_only: 품목은 알지만 개수가 조금이라도 애매하면 ("각각 2개씩"·"총 3개"·"3개나 4개"·같은 품목이 두 번·떠 있는 수) 1개 값만 말하고 합계는 상담
+ * - limit: 개수가 0·마이너스이거나 신청서의 품목별 상한(config qtyMax)을 넘으면 계산하지 않고 "1개부터 최대 N개까지" 를 안내
+ */
+export type ComboMode = "exact" | "unit_only" | "limit";
+
+/** 개수의 수: 아라비아 숫자(마이너스·소수·쉼표 포함) 또는 고유어 (다섯~열·한/두/세/네/석 은 단위가 붙을 때만) */
+const NUM_RE =
+  /(마이너스|[-−–])?(\d+(?:[.,]\d+)*)(개|대|세트|장|set|년|달|개월)?|(마이너스)?(하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|열|한|두|세|네|석)(개|대|세트|장)?/g;
+const NATIVE_VALUE: Record<string, number> = { 하나: 1, 한: 1, 둘: 2, 두: 2, 셋: 3, 세: 3, 석: 3, 넷: 4, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 };
+/** 단위 없이도 개수로 보는 고유어 (그 밖의 한·두·세·네·석·다섯~열 은 "한번"·"세탁"·"열어" 같은 낱말이 많아 단위가 있을 때만) */
+const BARE_NATIVE = new Set(["하나", "둘", "셋", "넷"]);
+/** 품목 바로 뒤에서 수 앞에 올 수 있는 말 (토씨만) */
+const AFTER_ITEM_GAP = /^(을|를|은|는|이|가|도|만)?$/;
+/** 수 뒤에서 품목 앞에 올 수 있는 말 ("3개 침대 밑 수납함"·"2개짜리") */
+const BEFORE_ITEM_GAP = /^(짜리|의)?$/;
+/** 개수를 애매하게 만드는 말 (있으면 합계를 말하지 않는다) */
+const VAGUE_RE = /각각|씩|합쳐|합해|바꿔|바꾸|변경|말고|아니면|또는|혹은|정정|부터|까지|이상|이하|정도|쯤|몇|여러|하나더|개더|대더|더필요|더빌|[~〜]/;
+/** 달·개월로 묻는 물음 (1년 값만 있으므로 계산하지 않는다, L1) */
+const MONTHLY_RE = /한달|1달|개월|반년|매달|매월|월에|월간|달에|달마다|달씩|월마다|월얼마/;
+
+type Span = { start: number; end: number; id: string | "base" };
+
+/** 신청서의 품목별 상한 (config/intake-options.json qtyMax). 설정에 없는 품목은 1 */
+let qtyMaxCache: Map<string, number> | null = null;
+export function comboQtyMax(id: string): number {
+  if (!qtyMaxCache) {
+    const opts = loadOptions();
+    qtyMaxCache = new Map(ITEMS.map((d) => [d.id, (() => {
+      const hit = findAddon(opts, d.id);
+      return hit ? qtyMaxOf(hit.item) : 1;
+    })()]));
+  }
+  return qtyMaxCache.get(id) ?? 1;
+}
+
+/** 이름 뒤의 토씨 (받침이 있으면 "은", 없으면 "는") */
+const topic = (name: string) => {
+  const last = name.charCodeAt(name.length - 1);
+  return last >= 0xac00 && last <= 0xd7a3 && (last - 0xac00) % 28 !== 0 ? "은" : "는";
+};
+
+/**
+ * 물음에서 품목·개수를 읽는다. 여러 품목·여러 개의 값을 묻는 물음이 아니면 null (보통의 길로):
+ * - 품목이 하나도 없거나 5 가지 이상, 둘 이상으로 읽히는 말(침대·책상 등)·2년, 달·개월의 물음, "대신·교체" 의 물음
+ * - 한 품목 1개 (지금의 FAQ 답으로 된다), 여러 품목인데 값도 수도 묻지 않음
+ * - 값이 FAQ 와 다름 (FAQ 의 세금·상담의 문장이 없음 포함)
  */
 export function readCombo(customerText: string, faq: string): Combo | null {
-  const key = compactKey(customerText);
-  if (!key || SWAP_RE.test(key)) return null;
-  let rest = key;
+  const key = normalizeText(customerText).toLowerCase().replace(/\s+/g, "");
+  if (!key || SWAP_RE.test(key) || MONTHLY_RE.test(key)) return null;
   const lines = faqLines(faq);
-  const found = new Map<string, ComboLine & { at: number }>();
+
+  // 1. 품목·기본 요금의 자리 (긴 이름부터, 겹치지 않게)
+  const taken = new Array<boolean>(key.length).fill(false);
+  const spans: Span[] = [];
+  const mark = (start: number, end: number, id: Span["id"]) => {
+    for (let i = start; i < end; i++) taken[i] = true;
+    spans.push({ start, end, id });
+  };
+  const free = (a: number, b: number) => taken.slice(a, b).every((x) => !x);
   const aliases = ITEMS.flatMap((def) => def.aliases.map((a) => ({ def, alias: a }))).sort((a, b) => b.alias.length - a.alias.length);
   for (const { def, alias } of aliases) {
-    for (let at = rest.indexOf(alias); at >= 0; at = rest.indexOf(alias)) {
-      const tail = rest.slice(at + alias.length);
-      const q = QTY_AFTER_RE.exec(tail);
-      // "한"·"세"·"네" 는 낱말의 처음일 수 있다 ("한번"·"세탁기"·"네요"): 단위가 붙거나 뒤가 토씨·끝일 때만 개수로 본다
-      let qty = 1;
-      let used = 0;
-      if (q) {
-        const word = q[1];
-        const n = /^\d+$/.test(word) ? Number(word) : NATIVE_COUNT[word];
-        const bare = !q[2] && /^(한|세|네|두|석|열)$/.test(word);
-        if (!bare) {
-          qty = n;
-          used = q[0].length;
-        }
-      }
-      if (!Number.isInteger(qty) || qty < 1 || qty > QTY_MAX_LIMIT) return null;
-      const unit = DEFAULT_PRICES.addons[def.id];
-      if (unit == null || !faqAgrees(lines, def.faqName, unit)) return null;
-      const prev = found.get(def.id);
-      if (prev) prev.qty += qty;
-      else found.set(def.id, { id: def.id, name: def.name, unit, qty, overlap: !!def.overlap, at: key.indexOf(alias) });
-      rest = `${rest.slice(0, at)}|${rest.slice(at + alias.length + used)}`;
+    for (let at = key.indexOf(alias); at >= 0; at = key.indexOf(alias, at + 1)) {
+      if (free(at, at + alias.length)) mark(at, at + alias.length, def.id);
     }
   }
-  const hasBase = BASE_RE.test(rest);
-  if (hasBase) rest = rest.replace(new RegExp(BASE_RE.source, "g"), "|");
-  if (AMBIGUOUS_WORDS.some((w) => rest.includes(w))) return null;
-  const items = [...found.values()].sort((a, b) => a.at - b.at).map(({ at: _at, ...x }) => x);
-  if (items.length === 0 || items.length > 4) return null;
-  if (items.some((x) => x.qty > QTY_MAX_LIMIT)) return null;
-  const many = items.some((x) => x.qty >= 2);
-  // 한 품목 1개는 지금의 FAQ 답으로 된다. 개수가 2 이상이면 값을 묻지 않아도 계산해 알린다 ("전등 2개 돼요?").
-  // 여러 품목(기본 요금을 넣어)은 값을 묻거나 더하는 물음일 때만 ("기본렌탈 2개에 서큘레이터 추가하면?")
-  if (!many && (items.length + (hasBase ? 1 : 0) < 2 || !PRICE_ASK_RE.test(key))) return null;
-  if (!lines.some((l) => l.includes(TAX_NOTE))) return null;
+  for (const m of key.matchAll(new RegExp(BASE_RE.source, "g"))) {
+    const at = m.index ?? 0;
+    if (free(at, at + m[0].length)) mark(at, at + m[0].length, "base");
+  }
+  spans.sort((a, b) => a.start - b.start);
+  const itemSpans = spans.filter((x) => x.id !== "base");
+  if (itemSpans.length === 0) return null;
+  const restText = [...key].filter((_, i) => !taken[i]).join("");
+  if (AMBIGUOUS_WORDS.some((w) => restText.includes(w))) return null;
+  const ids = [...new Set(itemSpans.map((x) => x.id))];
+  if (ids.length > 4) return null;
 
+  // 2. 품목 사이의 글에서 수를 찾고, 바로 앞(뒤)의 품목 하나에만 붙인다
+  let vague = VAGUE_RE.test(key) || ids.length !== itemSpans.length; // 같은 품목이 두 번 ("아 수납함은 4개로")
+  let invalid = false; // 0·마이너스
+  let sawNumber = false;
+  const qty = new Map<number, number>(); // span 의 차례 → 개수
+  const between: { prev: number; next: number; n: number }[] = [];
+  for (let gi = 0; gi <= spans.length; gi++) {
+    const gStart = gi === 0 ? 0 : spans[gi - 1].end;
+    const gEnd = gi === spans.length ? key.length : spans[gi].start;
+    const gap = key.slice(gStart, gEnd);
+    let inGap = 0;
+    for (const m of gap.matchAll(NUM_RE)) {
+      const native = m[5];
+      if (native && !m[6] && !BARE_NATIVE.has(native)) continue; // "한번"·"세탁" 등
+      const unit = m[3] ?? m[6] ?? "";
+      const raw = m[2];
+      if (unit === "년" || unit === "달" || unit === "개월") {
+        if (raw === "1" && unit === "년") continue; // 1년 (값은 1년 기준)
+        return null;
+      }
+      sawNumber = true;
+      // 한 틈에 수가 둘 ("3개나 4개") → 어느 것이 맞는지 애매
+      if (++inGap > 1) vague = true;
+      // "1-2개" 의 "-" 는 마이너스가 아니라 범위 (애매)
+      const range = !!m[1] && /\d/.test(gap[(m.index ?? 0) - 1] ?? "");
+      if (range) vague = true;
+      const negative = !range && !!(m[1] || m[4]);
+      let n: number;
+      if (native) n = NATIVE_VALUE[native];
+      else if (/^\d+$/.test(raw)) n = Number(raw);
+      else if (/^\d{1,3}(,\d{3})+$/.test(raw)) n = Number(raw.replace(/,/g, ""));
+      else {
+        vague = true; // "3.5개" 등
+        continue;
+      }
+      if (negative) {
+        invalid = true;
+        n = -n;
+      }
+      const at = m.index ?? 0;
+      const before = gap.slice(0, at);
+      const after = gap.slice(at + m[0].length);
+      // 바로 앞의 품목 뒤 (토씨만 사이에) / 바로 뒤의 품목 앞 ("짜리"·"의" 만 사이에). 둘 다이면 ("전등2개수납함") 어느 쪽인지 애매
+      const afterItem = gi > 0 && AFTER_ITEM_GAP.test(before);
+      const beforeItem = gi < spans.length && BEFORE_ITEM_GAP.test(after);
+      if (afterItem && beforeItem) {
+        between.push({ prev: gi - 1, next: gi, n }); // 두 품목 사이: 뒤의 품목에 제 수가 있으면 앞의 것 (아래에서)
+        continue;
+      }
+      if (!afterItem && !beforeItem) {
+        vague = true; // 떠 있는 수 ("총 3개"·"3개나 4개" 의 4개·"각각 2개씩")
+        continue;
+      }
+      const owner = afterItem ? gi - 1 : gi;
+      if (spans[owner].id === "base") continue; // "기본렌탈 2개" (기본 요금은 몇 개를 골라도 같다)
+      if (qty.has(owner)) vague = true;
+      qty.set(owner, n);
+    }
+  }
+
+  // "전등 2개 수납함 2개": 사이의 2개는, 뒤의 수납함 바로 뒤에 제 수(2개)가 있으므로 앞의 전등의 것. 아니면 애매
+  for (const b of between) {
+    if (spans[b.prev].id === "base") continue; // "기본렌탈 2개 서큘레이터" 의 2개는 기본렌탈의 것 (기본 요금은 몇 개를 골라도 같다)
+    if (qty.has(b.next) && !qty.has(b.prev)) qty.set(b.prev, b.n);
+    else vague = true;
+  }
+
+  const unitOf = (id: string) => DEFAULT_PRICES.addons[id];
+  for (const id of ids) {
+    const def = ITEMS.find((d) => d.id === id)!;
+    const unit = unitOf(id);
+    if (unit == null || !faqAgrees(lines, def.faqName, unit)) return null;
+  }
+  if (!lines.some((l) => l.includes(TAX_NOTE))) return null;
+  const hasBase = spans.some((x) => x.id === "base");
   let base: Record<Tier, number> | null = null;
   if (hasBase) {
     const b = DEFAULT_BASE_1Y;
     if (!b || !baseAgrees(lines, b)) return null;
     base = b;
   }
-  const parts = items.map((x) => `${x.name} ${yenText(x.unit)} × ${x.qty}개 = ${yenText(x.unit * x.qty)}`);
-  const sum = items.reduce((s, x) => s + x.unit * x.qty, 0);
+
+  const order = itemSpans.map((x) => x.id).filter((id, i, a) => a.indexOf(id) === i);
+  const items: ComboLine[] = order.map((id) => {
+    const def = ITEMS.find((d) => d.id === id)!;
+    const idx = spans.findIndex((x) => x.id === id && qty.has(spans.indexOf(x)));
+    const q = idx >= 0 ? qty.get(idx)! : 1;
+    return { id, name: def.name, unit: unitOf(id)!, qty: q, overlap: !!def.overlap };
+  });
+
+  // 3. 개수가 0·마이너스·상한 밖 → 안내 (계산하지 않는다). 마이너스는 애매해도 안내, 상한은 개수를 틀림없이 읽었을 때만
+  const overs = items.filter((x) => x.qty < 1 || x.qty > comboQtyMax(x.id));
+  if (invalid || (!vague && overs.length > 0)) {
+    const targets = overs.length > 0 ? overs : items;
+    const sentences = targets.map((x) => `${x.name}${topic(x.name)} 신청서에서 1개부터 최대 ${comboQtyMax(x.id)}개까지 고르실 수 있으며, 안내 기준 금액(1년)은 1개 ${yenText(x.unit)}입니다.`);
+    sentences.push("그보다 많이 필요하시면 담당자가 확인 후 안내드리겠습니다.", TAX_NOTE);
+    return { mode: "limit", items, base: null, text: sentences.join(" "), totals: [] };
+  }
+
+  const kinds = items.length + (hasBase ? 1 : 0);
+  const many = items.some((x) => x.qty >= 2);
+  if (!vague && !many && (kinds < 2 || !PRICE_ASK_RE.test(key))) return null;
+  if (vague && !sawNumber && !PRICE_ASK_RE.test(key)) return null;
+
   const sentences: string[] = [];
-  let totals: string[];
-  if (base) {
-    sentences.push(`가전렌탈 1년 기본 요금은 기본렌탈을 몇 개 고르셔도 같고 비제휴 ${yenText(base.non_affiliate)}, 제휴 ${yenText(base.affiliate)}, 제휴+후기 ${yenText(base.affiliate_review)}입니다.`);
-    const t = { non_affiliate: base.non_affiliate + sum, affiliate: base.affiliate + sum, affiliate_review: base.affiliate_review + sum };
-    sentences.push(`여기에 ${parts.join(", ")}을 더하면 합계는 비제휴 ${yenText(t.non_affiliate)}, 제휴 ${yenText(t.affiliate)}, 제휴+후기 ${yenText(t.affiliate_review)}입니다.`);
-    totals = [t.non_affiliate, t.affiliate, t.affiliate_review].map((v) => `${v}엔`);
+  const baseSentence = base
+    ? `가전렌탈 1년 기본 요금은 기본렌탈을 몇 개 고르셔도 같고 비제휴 ${yenText(base.non_affiliate)}, 제휴 ${yenText(base.affiliate)}, 제휴+후기 ${yenText(base.affiliate_review)}입니다.`
+    : null;
+  let totals: string[] = [];
+  if (vague) {
+    // 4. 애매함 → 1개 값만, 합계는 상담
+    if (baseSentence) sentences.push(baseSentence);
+    sentences.push(`${base ? "추가 품목의 " : ""}1개의 안내 기준 금액(1년)은 ${items.map((x) => `${x.name} ${yenText(x.unit)}`).join(", ")}입니다.`);
+    sentences.push(UNIT_ONLY_NOTE);
   } else {
-    sentences.push(`안내 기준 금액은 ${parts.join(", ")}, 합계 ${yenText(sum)}입니다.`);
-    totals = [`${sum}엔`];
+    const parts = items.map((x) => `${x.name} ${yenText(x.unit)} × ${x.qty}개 = ${yenText(x.unit * x.qty)}`);
+    const sum = items.reduce((acc, x) => acc + x.unit * x.qty, 0);
+    if (base && baseSentence) {
+      sentences.push(baseSentence);
+      const t = { non_affiliate: base.non_affiliate + sum, affiliate: base.affiliate + sum, affiliate_review: base.affiliate_review + sum };
+      sentences.push(`여기에 ${parts.join(", ")}을 더하면 합계는 비제휴 ${yenText(t.non_affiliate)}, 제휴 ${yenText(t.affiliate)}, 제휴+후기 ${yenText(t.affiliate_review)}입니다.`);
+      totals = [t.non_affiliate, t.affiliate, t.affiliate_review].map((v) => `${v}엔`);
+    } else {
+      sentences.push(`안내 기준 금액(1년)은 ${parts.join(", ")}, 합계 ${yenText(sum)}입니다.`);
+      totals = [`${sum}엔`];
+    }
   }
   if (items.some((x) => x.overlap)) sentences.push(OVERLAP_NOTE);
   sentences.push(TAX_NOTE);
-  return { items, base, text: sentences.join(" "), totals };
+  return { mode: vague ? "unit_only" : "exact", items, base, text: sentences.join(" "), totals };
 }
+
+/** 개수가 애매할 때의 한마디 (AI 의 답에서 합계의 문장을 뺀 뒤에도 붙인다) */
+export const UNIT_ONLY_NOTE = "개수에 따른 합계는 상담으로 확정됩니다.";
 
 /** 가전렌탈 1년의 기본 요금 (값의 표에 셋 다 있을 때만) */
 const DEFAULT_BASE_1Y = ((): Record<Tier, number> | null => {

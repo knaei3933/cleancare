@@ -1,11 +1,11 @@
-import { faqForPrompt, hasHangulNumber, hasKanjiNumber, hasWordNumberNearCurrency, withoutLinks, APPLY_URL_FALLBACK } from "./knowledge";
+import { faqForPrompt, hasHangulNumber, hasKanjiNumber, hasWordNumberNearCurrency, numberSpans, withoutLinks, APPLY_URL_FALLBACK } from "./knowledge";
 import { chatCompletion, LlmError, type ChatMessage } from "./llm";
 import { compactKey, normalizeText } from "./normalize";
 import { selectFaqReply, type FaqMatch, type FaqPick } from "./faq-select";
 import { answerIssues, checkAnswer, HANDOFF_TEXT, JUDGE_MARKER, judgeSaysNo, ownSentences, screenInput, type AnswerCheck } from "./policy";
 import { REPLY_DEADLINE_MS, type ReplyDeps, type ReplyResult } from "./reply";
 import { judgeExampleLines } from "./judge-examples";
-import { hasTotals, isItemName, readCombo, TAX_NOTE, type Combo } from "./combo";
+import { hasTotals, isItemName, readCombo, TAX_NOTE, UNIT_ONLY_NOTE, type Combo } from "./combo";
 
 /**
  * 카카오 자동 답 (오너의 결정 11/30 「3번」, 11/30 밤 「FAQ 에 맞아도 생성으로」):
@@ -970,10 +970,12 @@ export async function kakaoReply(
 }
 
 /**
- * fix/ai-combo: 여러 품목·여러 개의 값 (readCombo 가 계산한 문장을 근거로). AI 의 답은 FAQ_GEN 과 같은 검사·판정을 거치고,
- * 합계가 모두 들어 있어야 한다 (검산. 없으면 COMBO_TOTAL). 세금·상담의 한마디가 빠졌으면 FAQ 의 문장을 붙인다.
- * 걸리거나 AI 의 오류·시간 초과면 계산한 문장 그대로 (FAQ_FALLBACK). 계산한 문장은 AI 를 거치지 않으므로 AI 가 없어도 답한다.
- * 근거로 쓰는 FAQ 는 FAQ + 계산한 문장 (계산한 금액·개수도 "FAQ 에 있는 값" 으로 검사를 지나게)
+ * fix/ai-combo: 여러 품목·여러 개의 값 (readCombo 의 문장을 근거로). 근거로 쓰는 FAQ 는 FAQ + 그 문장 (계산한 금액·개수도 "FAQ 에 있는 값" 으로 검사를 지나게).
+ * - exact: AI 의 답은 FAQ_GEN 과 같은 검사·판정을 거치고, 합계가 모두 들어 있어야 한다 (검산. 없으면 COMBO_TOTAL)
+ * - unit_only (개수가 애매): 합계로 떨어뜨리지 않는다. AI 의 답에서 합계·더한 값의 문장을 빼고, 품목마다의 1개 값이 남아야 한다 (없으면 COMBO_UNITS).
+ *   "개수에 따른 합계는 상담으로 확정됩니다." 를 붙인다
+ * - limit (0·마이너스·상한 밖): AI 를 부르지 않고 readCombo 의 안내 그대로 (cause COMBO_LIMIT)
+ * 세금·상담의 한마디가 빠졌으면 FAQ 의 문장을 붙인다. 걸리거나 AI 의 오류·시간 초과면 readCombo 의 문장 그대로 (FAQ_FALLBACK).
  */
 async function comboReply(
   customerText: string,
@@ -991,19 +993,51 @@ async function comboReply(
     opts.onCause?.(cause);
     return own.ok ? { kind: "answer", text: own.text } : { kind: "handoff", text: HANDOFF_TEXT, reason: own.reason };
   };
+  if (combo.mode === "limit") return fallback("COMBO_LIMIT");
   step("faq_gen");
   if (!within().llm || budgetLeft <= 0) return fallback("NOT_CONFIGURED");
   const asked = await askOnce(buildFaqGenPrompt(m.lines), customerText, within(), opts.signal);
   if (!asked.ok) return fallback(causeOf(asked.result));
   if (normalizeText(asked.text) === HANDOFF_TEXT) return fallback("AI_HANDOFF");
   let draft = tidyAnswer(asked.text);
+  if (combo.mode === "unit_only") {
+    draft = withoutTotals(draft, combo);
+    if (!draft) return fallback("COMBO_UNITS");
+  }
   // "세금 별도"·"세금이 별도"·"세금은 별도" 모두 (12/01 의 3090: "세금이 별도이며 …" 에 같은 문장을 또 붙였다)
   if (!/세금(이|은|는)?별도/.test(compactKey(draft))) draft = `${draft} ${TAX_NOTE}`;
   const checked = checkFaqGen(draft, m);
   if (!checked.ok) return fallback(checked.reason);
-  if (!hasTotals(checked.text, combo)) return fallback("COMBO_TOTAL");
+  if (combo.mode === "exact" && !hasTotals(checked.text, combo)) return fallback("COMBO_TOTAL");
+  if (combo.mode === "unit_only" && !hasUnits(checked.text, combo)) return fallback("COMBO_UNITS");
   const judged = await askJudge(buildFaqGenJudgePrompt(), `<근거>\n${m.lines.map((l) => `- ${l}`).join("\n")}\n</근거>\n<답변>\n${judgeBody(checked.text)}\n</답변>`, within(), opts.signal);
   return judged.ok ? { kind: "answer", text: checked.text } : fallback(judged.cause);
+}
+
+/** 합계·더한 값을 말하는 말 (compactKey) */
+const TOTAL_WORDS_RE = /합계|합산|총액|총|합쳐|합하|더하면|더해서|모두|전부|다해서|토탈|total/;
+/**
+ * fix/ai-combo (REVIEW H1): 개수가 애매할 때 AI 의 답에서 합계의 문장, 그리고 품목의 1개 값·기본 요금이 아닌 금액이 있는 문장을 뺀다.
+ * 남은 글 + "개수에 따른 합계는 상담으로 확정됩니다." (빈 글이 되면 "")
+ */
+export function withoutTotals(answer: string, combo: Combo): string {
+  const allowed = new Set([...combo.items.map((x) => `${x.unit}엔`), ...(combo.base ? Object.values(combo.base).map((v) => `${v}엔`) : [])]);
+  const kept = splitAnswerSentences(normalizeText(answer)).filter((sentence) => {
+    if (TOTAL_WORDS_RE.test(compactKey(sentence))) return false;
+    return numberSpans(sentence).spans.every((sp) => !sp.token.endsWith("엔") || allowed.has(sp.token));
+  });
+  if (kept.length === 0) return "";
+  // 세금·상담의 문장 앞에 넣는다
+  const tax = kept.findIndex((sentence) => /세금(이|은|는)?별도/.test(compactKey(sentence)));
+  if (tax >= 0) kept.splice(tax, 0, UNIT_ONLY_NOTE);
+  else kept.push(UNIT_ONLY_NOTE);
+  return kept.join(" ");
+}
+
+/** 개수가 애매할 때: 품목마다의 1개 값이 모두 답에 있는가 */
+function hasUnits(answer: string, combo: Combo): boolean {
+  const tokens = new Set(numberSpans(answer).spans.map((sp) => sp.token));
+  return combo.items.every((x) => tokens.has(`${x.unit}엔`));
 }
 
 /** 다시 쓰게 할 만큼 남아 있어야 하는 시간 (다시 쓰기 + 판정. 3090 의 측정에서 자유 답 약 6초, 판정 약 1초) */
