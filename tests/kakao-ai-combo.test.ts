@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { handleKakaoSkill, type KakaoDeps } from "../src/lib/ai/kakao";
 import { faqEntries, SELECT_MARKER, type FaqPick } from "../src/lib/ai/faq-select";
 import { readCombo, hasTotals, TAX_NOTE } from "../src/lib/ai/combo";
-import { checkFaqGenAnswer, FAQ_GEN_MARKER, isKoreanText, kakaoReply, OFF_TOPIC_TEXT, tidyAnswer, type KakaoStep } from "../src/lib/ai/kakao-reply";
+import { checkFaqGenAnswer, FAQ_GEN_MARKER, isKoreanText, kakaoReply, OFF_TOPIC_TEXT, tidyAnswer, withFaqNumbers, type KakaoStep } from "../src/lib/ai/kakao-reply";
 import { fillFaq } from "../src/lib/ai/knowledge";
 import { checkAnswer, HANDOFF_TEXT } from "../src/lib/ai/policy";
 import { RateLimiter } from "../src/lib/ai/rate-limit";
@@ -351,5 +351,102 @@ describe("카카오 스킬의 로그 (손님 글·답은 찍지 않는다)", () 
       expect(line).toEqual([`kakao skill: reply kind=answer ${want}`]);
       expect(line.join(" ")).not.toContain("수납함");
     }
+  });
+});
+
+describe("가구 렌탈의 설명 (대표: 값의 폭이 나오지 않음) — 가짜 AI", () => {
+  const RANGE = "2,000엔부터 26,000엔까지";
+
+  it("FAQ: 가구 렌탈 안내의 줄에 값의 폭·세트의 내용·기간·세금의 한마디가 있고, 값은 코드의 값의 표와 같다", () => {
+    const { line } = entry("가구 렌탈 안내:");
+    expect(line).toContain(RANGE);
+    expect(line).toContain("침대 세트(프레임 또는 스노코+매트리스+커버)는 싱글 16,000엔, 세미더블 26,000엔");
+    expect(line).toContain("책상+의자 세트는 100사이즈 8,000엔, 120사이즈 10,000엔");
+    expect(line).toContain("1년 렌탈");
+    expect(line).toContain("가구의 2년 요금은 담당자가 확인 후 안내드립니다.");
+    expect(line.endsWith(TAX_NOTE)).toBe(true);
+    const a = DEFAULT_PRICES.addons;
+    const fmt = (n: number | null | undefined) => `${n!.toLocaleString("en-US")}엔`;
+    for (const v of [a.bed_single, a.bed_semidouble, a.desk_100, a.desk_120, a.underbed_storage, a.tv_stand, a.shelf_3, a.hanger_rack, a.curtain, a.light]) expect(line).toContain(fmt(v));
+    // 폭 = 가구의 값의 가장 작은 것 ~ 가장 큰 것
+    const furniture = [a.bed_single, a.bed_semidouble, a.desk_100, a.desk_120, a.chair_cushion, a.underbed_storage, a.floor_desk_chair, a.tv_stand, a.shelf_3, a.hanger_rack, a.curtain].map(Number);
+    expect(Math.max(...furniture)).toBe(26000);
+    expect(Math.min(...furniture.filter((v) => v !== a.chair_cushion))).toBe(2000); // 방석(1,000엔)은 책상 세트에 더하는 것
+  });
+
+  it("FAQ: 가구·가전을 같이 하면 (가구만 따로의 줄)에 값의 폭과 용량의 이야기가 있다", () => {
+    const { line } = entry("가구·생활상품 렌탈은");
+    expect(line).toContain(RANGE);
+    expect(line).toContain("세탁기·냉장고 용량이 더 크게 가며");
+    expect(line).toContain("최저 용량으로는 가지 않습니다");
+  });
+
+  it("「가구 렌탈 얼마예요?」 → 짧은 답에 값의 폭 (FAQ_GEN)", async () => {
+    const { n } = entry("가구 렌탈 안내:");
+    const gen = `가구 렌탈은 가전렌탈과 함께 신청하실 때 고를 수 있으며, 1년 렌탈의 안내 기준 금액은 품목에 따라 ${RANGE}입니다. ${TAX_NOTE}`;
+    const f = await fakeAi({ content: String(n) }, { content: gen });
+    const { r, steps } = await run("가구 렌탈 얼마예요?", replyDeps(f.baseUrl));
+    expect(steps).toEqual(["faq", "faq_gen"]);
+    expect(r).toEqual({ kind: "answer", text: gen });
+  });
+
+  it("「가구 렌탈 얼마예요?」 → AI 가 폭을 자기 말로 바꾸면 FAQ 의 폭의 문장으로 바뀐다 (값의 폭은 남는다)", async () => {
+    const { n } = entry("가구 렌탈 안내:");
+    const f = await fakeAi({ content: String(n) }, { content: `가구는 대략 2천엔에서 2만6천엔 정도예요. ${TAX_NOTE}` });
+    const { r } = await run("가구 렌탈 얼마예요?", replyDeps(f.baseUrl));
+    expect(textOf(r)).toContain(RANGE);
+  });
+
+  it("「침대 빌리면 얼마?」 → 계산하지 않고 (싱글·세미더블을 모름) 침대의 줄로 답한다", async () => {
+    expect(readCombo("침대 빌리면 얼마?", FAQ)).toBeNull();
+    const { n, line } = entry("침대 렌탈(1년)의");
+    const f = await fakeAi({ content: String(n) }, { content: "x 料金" });
+    const { r } = await run("침대 빌리면 얼마?", replyDeps(f.baseUrl));
+    expect(r).toEqual({ kind: "answer", text: line });
+  });
+
+  it("「가구랑 가전 같이 하면?」 → 고른 줄이 걸려도 값의 폭·용량의 이야기가 간다 (FAQ_FALLBACK)", async () => {
+    const { n, line } = entry("가구·생활상품 렌탈은");
+    const f = await fakeAi({ content: String(n) }, { content: "네, 같이 하면 할인돼요." });
+    const { r, steps } = await run("가구랑 가전 같이 하면?", replyDeps(f.baseUrl));
+    expect(steps.at(-1)).toBe("faq_fallback");
+    expect(r).toEqual({ kind: "answer", text: line });
+    expect(line).toContain(RANGE);
+  });
+});
+
+describe("12/01 의 3090 다시 시험에서 찾은 것", () => {
+  it("서큘레이터: AI 가 값의 문장을 자기 말로 쓰면, 11 가지의 긴 문장 대신 서큘레이터의 구절만 넣는다", async () => {
+    const { n, line } = entry("추가가전의 안내 기준 금액은");
+    const raw = `추가가전의 안내 기준 금액은 서큘레이터(6조) 4,000엔입니다. ${TAX_NOTE}`; // 3090 의 생 답 (그대로)
+    expect(withFaqNumbers(raw, [line])).toBe(`서큘레이터(6조) 4,000엔. ${TAX_NOTE}`);
+    const f = await fakeAi({ content: String(n) }, { content: raw });
+    const { r } = await run(Q_CIRC, replyDeps(f.baseUrl));
+    expect(r).toEqual({ kind: "answer", text: `서큘레이터(6조) 4,000엔. ${TAX_NOTE}` });
+  });
+
+  it("두 품목이면 두 구절, 이름이 다른 이름의 일부면 긴 이름만 (의류건조 제습기 ≠ 제습기)", () => {
+    const { line } = entry("추가가전의 안내 기준 금액은");
+    expect(withFaqNumbers(`드라이기랑 서큘레이터는 합쳐서 6,000엔이에요. ${TAX_NOTE}`, [line])).toBe(`드라이기 2,000엔, 서큘레이터(6조) 4,000엔. ${TAX_NOTE}`);
+    // "의류건조 제습기 12,000엔 추가이며" 는 값으로 끝나지 않는 구절 → 지금처럼 문장 전체 (제습기(6조) 의 구절도 쓰지 않는다)
+    const fixed = withFaqNumbers(`의류건조 제습기는 12,000엔 정도예요. ${TAX_NOTE}`, [line])!;
+    expect(fixed.startsWith("추가가전의 안내 기준 금액은 멀티탭 500엔")).toBe(true);
+    expect(withFaqNumbers(`제습기는 6,000엔 정도예요. ${TAX_NOTE}`, [line])).toBe(`제습기(6조) 6,000엔. ${TAX_NOTE}`);
+  });
+
+  it("품목의 이름이 아니면 (가전렌탈의 등급) 지금처럼 문장 전체", () => {
+    const { line } = entry("가전렌탈 1년의");
+    const fixed = withFaqNumbers("가전렌탈 1년은 40,000엔이에요. 자세한 조건은 상담으로 안내드려요.", [line])!;
+    expect(fixed.startsWith("가전렌탈 1년의 안내 기준 금액은 비제휴부동산 이용 고객 45,000엔")).toBe(true);
+  });
+
+  it("전등 2개: AI 가 '세금이 별도이며' 라고 쓰면 세금의 문장을 또 붙이지 않는다", async () => {
+    const c = readCombo(Q_LIGHT2, FAQ)!;
+    const raw = "안내 기준으로는 전등 4,000엔 × 2개 = 8,000엔이며 합계는 8,000엔입니다. 세금이 별도이며 시기·지역·층수·옵션 등 조건에 따라 달라질 수 있어 최종 금액은 상담으로 확정됩니다."; // 3090 의 생 답
+    const f = await fakeAi({ content: "1" }, { content: raw });
+    const { r } = await run(Q_LIGHT2, replyDeps(f.baseUrl));
+    expect(textOf(r).match(/별도/g)).toHaveLength(1);
+    expect(textOf(r)).toContain("합계 8,000엔");
+    expect(c.totals).toEqual(["8000엔"]);
   });
 });
