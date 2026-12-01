@@ -859,6 +859,13 @@ export class ApplicationService {
       if (isClosed(row.status)) return fail("CLOSED", row.status === "cancelled" ? "취소된 신청입니다." : "거절한 신청입니다.");
       if (row.cancel_requested) return fail("CANCEL_REQUESTED", "고객이 취소를 요청한 신청입니다.");
       if (row.status !== "pending") return fail("NOT_PENDING", "승인된 신청의 견적은 고칠 수 없습니다. 고객이 내용을 바꾸면 다시 고칠 수 있습니다.");
+      // 견적의 렌탈 기간: 신청에 기간이 있으면 그 기간만 (1년 신청에 2년 견적이 섞이지 않게). 예전 신청은 설정의 기간이면 된다
+      if (input.term !== undefined) {
+        const appTerm = withDataDefaults(row.data).rentalTerm;
+        const knownApp = !!appTerm && this.opts.rentalTerms.some((t) => t.id === appTerm);
+        if (!this.opts.rentalTerms.some((t) => t.id === input.term)) return fail("INVALID", "렌탈 기간을 골라 주세요.");
+        if (knownApp && input.term !== appTerm) return fail("INVALID", "신청의 렌탈 기간과 다른 기간으로는 견적을 보낼 수 없습니다. 새로고침한 뒤 다시 해 주세요.");
+      }
       const cur = row.estimate?.version ?? 0;
       if (cur !== expectedVersion) return fail("ESTIMATE_CONFLICT", "그사이 견적이 바뀌었습니다. 새로고침한 뒤 다시 해 주세요.");
       const next = cur + 1;

@@ -8,7 +8,7 @@ import { legacyOptional, type LegacyOptional } from "@/src/lib/validation";
 import { estimateStage, type ApplicationView, type EstimateStage } from "@/src/lib/applications";
 import type { EstimateLine } from "@/src/lib/estimate";
 import { FLOW_LABEL_CUSTOMER, lockedAfterPayment, type FlowStage } from "@/src/lib/flow";
-import { bankLine, loadBank } from "@/src/lib/bank";
+import { bankLine, loadBank, overseasRemit, type OverseasRemit } from "@/src/lib/bank";
 import { issueLinkCode, linkKeyFromEnv, parseViewToken, unlinkKakao, viewMacMatches } from "@/src/lib/kakao-link";
 
 /** 일본 시간 YYYY-MM-DD HH:mm */
@@ -31,7 +31,7 @@ export type MyView = {
   /** 입금 확인 뒤에는 /my 에서 바꿀 수 없다 (카톡 상담으로) */
   locked: boolean;
   /** 입금 안내 (입금 대기일 때만 계좌가 들어 있다) */
-  payment: null | { amount: number; dueDate: string | null; bank: string | null; paidOn: string | null; paidAmount: number | null; refundAmount: number | null; refundDone: boolean };
+  payment: null | { amount: number; dueDate: string | null; bank: string | null; overseas: OverseasRemit | null; paidOn: string | null; paidAmount: number | null; refundAmount: number | null; refundDone: boolean };
   cancelFeeAmount: number | null;
   kakaoLinked: boolean;
   /** 카카오 연결 기능이 켜져 있는가 (KAKAO_LINK_KEY) */
@@ -139,6 +139,8 @@ async function toMyView(v: ApplicationView, mode: "full" | "view", inquiries: { 
   const { db } = await ctx();
   const p = v.payment;
   const showPay = p.status !== "none" && p.amount !== null;
+  // 계좌는 입금 대기일 때만 (설정이 비면 "계좌는 별도 안내")
+  const bank = showPay && v.stage === "payment_awaiting" ? await loadBank(db) : null;
   return {
     mode,
     refNo: v.refNo,
@@ -149,8 +151,9 @@ async function toMyView(v: ApplicationView, mode: "full" | "view", inquiries: { 
       ? {
           amount: p.amount!,
           dueDate: p.dueDate,
-          // 계좌는 입금 대기일 때만 (설정이 비면 "계좌는 별도 안내")
-          bank: v.stage === "payment_awaiting" ? bankLine(await loadBank(db)) : null,
+          bank: bank ? bankLine(bank) : null,
+          // 해외 송금(한국의 은행에서): 설정에 영문 은행 이름·SWIFT·지점 번호가 있을 때만
+          overseas: bank ? overseasRemit(bank) : null,
           paidOn: p.paid?.on ?? null,
           paidAmount: p.paid?.amount ?? null,
           refundAmount: p.refundAmount,

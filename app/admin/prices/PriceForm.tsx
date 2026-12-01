@@ -31,9 +31,15 @@ export function PriceForm({ fields }: { fields: F[] }) {
                     defaultValue={f.value}
                     required={!f.optional}
                     placeholder={f.optional ? "가격표에 없음" : undefined}
+                    aria-describedby={f.optional && f.value === "" ? `price-${f.key}-empty` : undefined}
                   />
                   <span>{f.unit}</span>
                 </div>
+                {f.optional && f.value === "" && (
+                  <p className="hint price-empty" id={`price-${f.key}-empty`}>
+                    비어 있음: 견적 초안에서 0엔·확인 필요. 금액을 정했으면 숫자를 넣고 저장하세요.
+                  </p>
+                )}
               </div>
             ))}
         </fieldset>

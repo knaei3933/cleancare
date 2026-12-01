@@ -15,7 +15,7 @@ import { CancelRequestPanel, RejectPanel } from "./ClosePanel";
 import { retryCalendar } from "../actions";
 import { EstimatePanel } from "./EstimatePanel";
 import { estimateStage } from "@/src/lib/applications";
-import { LEGACY_TERM, loadPrices, termLabelOf, termPrices } from "@/src/lib/estimate";
+import { loadPrices, termChoicesFor, termLabelOf } from "@/src/lib/estimate";
 import { FlowPanel } from "./FlowPanel";
 import { NoticePanel } from "./NoticePanel";
 import { noticesFor } from "@/src/lib/kakao-notice";
@@ -85,6 +85,8 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
   if (app.adminAttention) await svc.markSeen(id);
   const o = loadOptions();
   const d = app.data;
+  // 견적의 렌탈 기간: 신청의 기간 하나 (예전 신청은 모든 기간에서 고른다)
+  const termChoice = termChoicesFor(d.rentalTerm, o, prices);
   const now = new Date();
   const today = todayIn(o.delivery.timeZone, now);
   const linkKey = linkKeyFromEnv(process.env).key;
@@ -301,9 +303,9 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
                   : null
               }
               draft={draft}
-              basePrices={termPrices(prices, d.rentalTerm && o.rentalTerms.some((t) => t.id === d.rentalTerm) ? d.rentalTerm : LEGACY_TERM).base}
+              terms={termChoice.choices}
+              appTermId={termChoice.appTermId}
               term={d.rentalTerm ? termLabelOf(o, d.rentalTerm) : ""}
-              draftTerm={termLabelOf(o, d.rentalTerm && o.rentalTerms.some((t) => t.id === d.rentalTerm) ? d.rentalTerm : LEGACY_TERM)}
               canEdit={app.status === "pending" && !app.cancelRequested}
               optional={stage === "none"}
               inquiries={inquiries.map((q) => ({ at: fmt(q.at), estimateVersion: q.estimateVersion, message: q.message }))}

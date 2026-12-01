@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { ADMIN_COOKIE, clientSource, ctx, requireAdminOrRedirect } from "@/src/lib/server";
 import { adminCookieOptions } from "@/src/lib/cookie";
-import { saveBank } from "@/src/lib/bank";
+import { BANK_FIELDS, saveBank } from "@/src/lib/bank";
 
 export async function login(_prev: { error?: string }, fd: FormData): Promise<{ error?: string }> {
   const { auth } = await ctx();
@@ -115,7 +115,7 @@ export async function saveEstimateAction(prev: EstimateState, fd: FormData): Pro
     lines = null;
   }
   if (!Array.isArray(lines)) return { seq: prev.seq + 1, ok: false, message: "견적의 줄을 읽지 못했습니다. 새로고침한 뒤 다시 해 주세요." };
-  const res = await svc.saveEstimate(id, Number(fd.get("expectedVersion")), { tier: String(fd.get("tier") ?? ""), lines });
+  const res = await svc.saveEstimate(id, Number(fd.get("expectedVersion")), { tier: String(fd.get("tier") ?? ""), ...(fd.has("term") ? { term: String(fd.get("term")) } : {}), lines });
   revalidatePath(`/admin/${id}`);
   revalidatePath("/admin");
   return res.ok
@@ -174,13 +174,7 @@ export async function saveBankAction(prev: StepState, fd: FormData): Promise<Ste
   const { db } = await ctx();
   const res = await saveBank(
     db,
-    {
-      bankName: fd.get("bankName"),
-      branch: fd.get("branch"),
-      accountType: fd.get("accountType"),
-      accountNumber: fd.get("accountNumber"),
-      holder: fd.get("holder"),
-    },
+    Object.fromEntries(BANK_FIELDS.map((k) => [k, fd.get(k)])),
     new Date(),
   );
   revalidatePath("/admin/settings");

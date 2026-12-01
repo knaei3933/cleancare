@@ -271,7 +271,7 @@ describe("입금 계좌 (설정)", () => {
 });
 
 describe("카톡 안내 문구 (복사)", () => {
-  const BANK = { bankName: "가상은행", branch: "본점", accountType: "普通", accountNumber: "0000000", holder: "クリーンケア" };
+  const BANK = { ...EMPTY_BANK, bankName: "가상은행", branch: "본점", accountType: "普通", accountNumber: "0000000", holder: "クリーンケア" };
   it("단계마다 문구, 머리에 번호와 이름 첫 글자만, 1000자 안, 원래 링크(#t=)·연결 코드 없음", async () => {
     const w = await world();
     const r = await newApp(w);

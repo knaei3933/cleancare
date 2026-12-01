@@ -19,6 +19,7 @@ import {
   type MyView,
 } from "./actions";
 import { yen } from "@/src/lib/estimate";
+import { OVERSEAS_NOTES, REMIT_PURPOSE, type OverseasRemit } from "@/src/lib/bank";
 
 /** #t=<원래 링크> 또는 #v=<보기 링크 (카카오·안내 문구)> */
 function keyFromHash(): { kind: "t" | "v"; value: string } {
@@ -337,7 +338,68 @@ function PaymentCard({ view }: { view: MyView }) {
         )}
       </dl>
       {p.bank && <p className="muted">이체 수수료는 고객님 부담입니다. 입금자명에 신청 번호를 꼭 넣어 주세요.</p>}
+      {p.overseas && <OverseasRemitBlock r={p.overseas} refNo={view.refNo} amount={p.amount} />}
     </section>
+  );
+}
+
+/** 해외 송금 시 (한국의 은행에서 일본 계좌로). 서식에 그대로 옮겨 적는 값이라 글자를 크게, 하나씩 줄로 */
+function OverseasRemitBlock({ r, refNo, amount }: { r: OverseasRemit; refNo: string; amount: number }) {
+  return (
+    <div className="remit" aria-labelledby="remit-title">
+      <h3 id="remit-title">해외 송금 시</h3>
+      <p className="muted">한국의 은행에서 일본 계좌로 보내실 때 아래 값을 그대로 적어 주세요.</p>
+      <dl className="pay-list remit-list">
+        <dt>송금액</dt>
+        <dd>{yen(amount)} (JPY)</dd>
+        <dt>은행 (영문)</dt>
+        <dd className="remit-val">{r.bankNameEn}</dd>
+        <dt>SWIFT (BIC)</dt>
+        <dd className="remit-val">{r.swift}</dd>
+        {r.bankAddress && (
+          <>
+            <dt>은행 주소</dt>
+            <dd className="remit-val">{r.bankAddress}</dd>
+          </>
+        )}
+        <dt>계좌 번호</dt>
+        <dd>
+          <span className="remit-val">{r.accountNumber}</span>
+          <span className="remit-sub">
+            지점 번호 {r.branchCode} + 계좌 번호 {r.localAccount}. 지점 이름은 적지 않아도 됩니다.
+          </span>
+        </dd>
+        {r.holderEn && (
+          <>
+            <dt>받는 사람</dt>
+            <dd className="remit-val">{r.holderEn}</dd>
+          </>
+        )}
+        {r.holderAddress && (
+          <>
+            <dt>받는 사람 주소</dt>
+            <dd className="remit-val">{r.holderAddress}</dd>
+          </>
+        )}
+        {r.holderPhone && (
+          <>
+            <dt>받는 사람 전화</dt>
+            <dd className="remit-val">{r.holderPhone}</dd>
+          </>
+        )}
+        <dt>송금 목적</dt>
+        <dd>{REMIT_PURPOSE}</dd>
+        <dt>송금 메모</dt>
+        <dd>
+          <b>{refNo}</b> + 성함
+        </dd>
+      </dl>
+      <ul className="remit-notes">
+        {OVERSEAS_NOTES.map((n) => (
+          <li key={n}>{n}</li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

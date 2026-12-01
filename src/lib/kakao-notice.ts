@@ -1,5 +1,5 @@
 import type { ApplicationView } from "./applications";
-import { bankLine, type BankAccount } from "./bank";
+import { bankLine, overseasLines, overseasRemit, OVERSEAS_NOTES, type BankAccount } from "./bank";
 import { yen } from "./estimate";
 import { labelOf, type IntakeOptions } from "./config";
 
@@ -8,6 +8,7 @@ import { labelOf, type IntakeOptions } from "./config";
  * - 단계마다 정해진 글. 머리에 신청 번호와 이름의 첫 글자만 (다른 방에 잘못 붙여도 알아보게, 이름 전체는 넣지 않는다)
  * - 넣는 링크는 보기 링크(/my#v=, 서명·7일·보기와 견적 동의만)뿐. /my 의 원래 링크(#t=)·연결 코드는 넣지 않는다
  * - 계좌는 입금 안내에만 (설정이 비면 "계좌는 별도 안내")
+ * - 해외 송금(한국의 은행 → 일본 계좌)은 설정에 영문 은행 이름·SWIFT·지점 번호가 있을 때만, '해외 송금 시' 문구로 따로 (한 통이 길어지지 않게)
  * - 카카오 말풍선의 1000자 안
  */
 export type NoticeKind =
@@ -15,6 +16,7 @@ export type NoticeKind =
   | "estimate_reissued"
   | "agreed"
   | "payment_request"
+  | "payment_overseas"
   | "payment_reminder"
   | "payment_confirmed"
   | "delivered"
@@ -28,6 +30,7 @@ export const NOTICE_TITLE: Record<NoticeKind, string> = {
   estimate_reissued: "견적 다시 발행",
   agreed: "견적 동의 확인",
   payment_request: "배송일 확정·입금 안내",
+  payment_overseas: "해외 송금 안내",
   payment_reminder: "입금 기한 안내",
   payment_confirmed: "입금 확인",
   delivered: "납품 완료",
@@ -64,7 +67,7 @@ export function noticesFor(v: ApplicationView, o: { bank: BankAccount; viewUrl: 
       kinds.push("agreed");
       break;
     case "payment_awaiting":
-      kinds.push("payment_request", "payment_reminder");
+      kinds.push("payment_request", ...(overseasRemit(o.bank) ? (["payment_overseas"] as const) : []), "payment_reminder");
       break;
     case "paid":
       kinds.push("payment_confirmed");
@@ -100,6 +103,9 @@ export function noticeText(kind: NoticeKind, v: ApplicationView, o: { bank: Bank
     `· 입금자명: ${v.refNo} 성함 (예: ${v.refNo} 홍길동)`,
     "· 이체 수수료는 고객님 부담입니다.",
   ];
+  const remit = overseasRemit(o.bank);
+  // 해외 송금 안내가 있으면 입금 안내 끝에 한 줄로 가리킨다 (자세한 값은 따로 보내는 '해외 송금 시' 문구에)
+  const overseasHint = remit ? ["· 한국 등 해외의 은행에서 보내실 때는 [해외 송금 시] 안내를 봐 주세요."] : [];
   let body: string[];
   switch (kind) {
     case "estimate_issued":
@@ -113,10 +119,21 @@ export function noticeText(kind: NoticeKind, v: ApplicationView, o: { bank: Bank
       body = [`견적(v${e?.version ?? 1})에 동의해 주셔서 감사합니다. 배송일을 정해 다시 연락드리겠습니다.`];
       break;
     case "payment_request":
-      body = [`배송일이 ${a ? `${md(a.deliveryDate)} ${slot}` : "-"}으로 확정되었습니다.`, "아래 계좌로 입금해 주시면 확인 후 배송을 준비합니다 (선불).", ...payLines];
+      body = [`배송일이 ${a ? `${md(a.deliveryDate)} ${slot}` : "-"}으로 확정되었습니다.`, "아래 계좌로 입금해 주시면 확인 후 배송을 준비합니다 (선불).", ...payLines, ...overseasHint];
       break;
     case "payment_reminder":
-      body = [`입금 기한(${md(pay.dueDate)})이 다가왔습니다. 아직 입금 전이시면 아래로 입금해 주세요. 이미 입금하셨다면 이 안내는 넘겨 주세요.`, ...payLines];
+      body = [`입금 기한(${md(pay.dueDate)})이 다가왔습니다. 아직 입금 전이시면 아래로 입금해 주세요. 이미 입금하셨다면 이 안내는 넘겨 주세요.`, ...payLines, ...overseasHint];
+      break;
+    case "payment_overseas":
+      body = remit
+        ? [
+            "[해외 송금 시] 한국의 은행에서 보내실 때",
+            `· 송금액: ${yen(pay.amount ?? e?.total ?? 0)} (JPY)`,
+            `· 입금 기한: ${md(pay.dueDate)}까지`,
+            ...overseasLines(remit, v.refNo),
+            ...OVERSEAS_NOTES.map((n) => `※ ${n}`),
+          ]
+        : [`· 계좌: ${bankLine(o.bank)}`];
       break;
     case "payment_confirmed":
       body = [`${pay.paid ? `${yen(pay.paid.amount)} ` : ""}입금을 확인했습니다. 감사합니다.`, `배송일 ${a ? `${md(a.deliveryDate)} ${slot}` : "-"}에 찾아뵙겠습니다.`];

@@ -423,3 +423,19 @@ button.big { width: 100%; min-height: 56px; font-size: 1.0625rem; }
 .status-pill.st-payment { background: var(--warn-soft); color: var(--warn); }
 /* 스마트폰·좁은 화면: 대표가 누를 것(입금·납품·안내 문구·승인)을 신청 내용보다 위에 */
 @media (max-width: 860px) { .detail-grid > .side { order: -1; } }
+
+/* 해외 송금 시 (/my 입금 카드) */
+.remit { margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--line, #ccd); }
+.remit h3 { margin: 0 0 4px; font-size: 1.05rem; }
+.remit-list { grid-template-columns: 7.5em 1fr; }
+.remit-val { font-weight: 700; letter-spacing: 0.02em; overflow-wrap: anywhere; }
+.remit-sub { display: block; font-size: 0.88rem; color: var(--muted); }
+.remit-notes { margin: 4px 0 0; padding-left: 1.2em; font-size: 0.92rem; }
+@media (max-width: 520px) {
+  .remit-list { grid-template-columns: 1fr; }
+}
+
+/* 견적 고치기: 기간·용량 업 줄 */
+.estimate-term-fixed { margin: 0 0 8px; }
+.estimate-add { display: flex; flex-wrap: wrap; gap: 8px; }
+.price-form .price-empty { margin: 4px 0 0; }
