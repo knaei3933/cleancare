@@ -1,0 +1,175 @@
+import { findItems } from "./combo";
+import { catalogItem, itemCatalog, itemPhrase, ITEM_TAX_NOTE, priceText, type CatalogGroup, type CatalogItem } from "./item-prices";
+import { applyUrlSentence, APPLY_URL_FALLBACK, faqForPrompt } from "./knowledge";
+import { compactKey } from "./normalize";
+import { checkAnswer } from "./policy";
+
+/**
+ * fix/ai-items (대표 12/02): 추가렌탈·가구렌탈의 값을 물으면 폭("2,000엔~26,000엔")이 아니라 품목마다의 값을 안내한다.
+ * AI 를 거치지 않고 서버가 값의 표(item-prices.ts = 신청서·견적의 표)로 글을 만든다. 3 가지 물음만 (그 밖은 null → 지금의 길):
+ * - list: "가구 렌탈 얼마예요?"·"추가렌탈 뭐 있어요?" → 품목과 값의 짧은 목록 (카카오에서 읽기 쉽게 한 줄에 하나).
+ *   LIST_MAX 개보다 많으면 자주 찾는 품목 + "전체 목록은 신청서에서" + 신청서 링크
+ * - one: "TV 빌리면 얼마?"·"에어컨은요?" → 그 품목의 값 (에어컨은 상담)
+ * - not_listed: 목록에 없는 것 ("노트북 빌려요?"·"냉장고 추가로 하나 더") → 값을 말하지 않고 담당자 확인
+ * 여러 품목·개수는 combo.ts (readCombo) 가 먼저 본다. 만든 글도 출구 검사(checkAnswer)를 지나야 하며, 걸리면 null (지금의 길로).
+ * FAQ 에 목록의 줄({{ITEM_PRICES}} 가 채워진 줄)이 없으면 답하지 않는다 (대표가 그 자리를 지웠을 때).
+ * 손님 글은 저장하지도, 로그에 찍지도 않는다.
+ */
+
+export type ItemsAsk = { kind: "list" | "one" | "not_listed"; text: string };
+
+/** 한 목록에 보여 주는 품목의 수 */
+export const LIST_MAX = 10;
+/** 목록이 길 때 먼저 보여 주는 품목 (자주 묻는 것. 신청서의 차례로 보여 준다) */
+const POPULAR: Record<CatalogGroup["id"], string[]> = {
+  extra_rental: ["vacuum", "fan", "heater", "kettle", "dryer", "light", "circulator", "router", "tv32", "aircon"],
+  furniture: ["bed_single", "bed_semidouble", "desk_100", "desk_120", "underbed_storage", "floor_desk_chair", "shelf_3", "hanger_rack", "curtain", "tv_stand"],
+};
+
+const CATEGORY: { id: CatalogGroup["id"]; re: RegExp }[] = [
+  { id: "furniture", re: /^(렌탈가구|가구렌탈|가구)/ },
+  { id: "extra_rental", re: /^(추가렌탈|추가가전렌탈|추가가전|추가품목|추가품|추가로빌릴수있는것|추가로빌릴수있는거)/ },
+];
+const LEAD = "(혹시|저기요?|그럼|그러면)?";
+const TOPIC = "(은|는|도|이|가|의|좀)?";
+const PRICE_WORD = "(가격표|요금표|가격|요금|비용|금액|렌탈비|렌탈료|목록|리스트|품목|종류)";
+const ASK_TAIL =
+  "(얼마(예요|에요|이에요|인가요|입니까|죠|지요|정도|정도예요|나해요|나하나요|나돼요|나되나요|나요|야)?|뭐(뭐)?(가)?(있어요|있나요|있어|있죠|있습니까|예요|에요|인가요|빌릴수있어요|빌릴수있나요)?|뭘(빌릴수있어요|빌릴수있나요)|무엇(이)?(있나요|있어요|있습니까)|어떤(거|것|게)(가|이)?(있어요|있나요|있습니까)?|어떻게(돼요|되나요|되요|되죠)|(알려|가르쳐|보여)(주세요|줘요|줘|주실래요|주시겠어요)|궁금(해요|합니다|한데요)|있어요|있나요)";
+/** 무리(가구·추가렌탈) 뒤에 올 수 있는 글: 값·목록의 물음만 ("가구만 빌릴 수 있나요?"·"가구 2년" 은 아님) */
+const LIST_REST_RE = new RegExp(`^(렌탈|대여)?${TOPIC}(${PRICE_WORD}${TOPIC}${ASK_TAIL}?|${ASK_TAIL})요?$`);
+/** 품목 하나의 뒤에 올 수 있는 글: 값의 물음 ("TV 빌리면 얼마?") 또는 이름만의 되물음 ("에어컨은요?") */
+const ONE_REST_RE = new RegExp(
+  `^(추가로|추가)?${TOPIC}(1개|하나|한개|1대|한대)?${TOPIC}(렌탈|대여|추가렌탈|빌리면|빌리려면|빌릴때|빌려요|빌려|빌릴수있어요|빌릴수있나요|추가하면|렌탈하면|대여하면|렌탈은|대여는)?${TOPIC}(${PRICE_WORD}${TOPIC})?(얼마(예요|에요|이에요|인가요|입니까|죠|지요|정도|정도예요|나해요|나하나요|나돼요|나되나요|나요|야)?|있어요|있나요|(알려|가르쳐)(주세요|줘요|줘))?요?$`,
+);
+const ONE_ASK_RE = /얼마|가격|요금|비용|금액|렌탈비|렌탈료|있어요|있나요|빌려|빌리|빌릴|렌탈|대여|알려|가르쳐/;
+const FOLLOW_UP_RE = /^(은|는|도)요?$/;
+
+/** 목록에 없는 것. basic = 기본렌탈의 품목 (하나 더 빌리는 물음일 때만) */
+const NOT_LISTED: { word: string; name: string; basic?: boolean }[] = [
+  { word: "냉장고", name: "냉장고", basic: true },
+  { word: "세탁기", name: "세탁기", basic: true },
+  { word: "전자레인지", name: "전자렌지", basic: true },
+  { word: "전자렌지", name: "전자렌지", basic: true },
+  { word: "밥솥", name: "밥솥", basic: true },
+  { word: "노트북", name: "노트북" },
+  { word: "컴퓨터", name: "컴퓨터" },
+  { word: "데스크탑", name: "데스크탑" },
+  { word: "태블릿", name: "태블릿" },
+  { word: "아이패드", name: "아이패드" },
+  { word: "프린터", name: "프린터" },
+  { word: "소파", name: "소파" },
+  { word: "식탁", name: "식탁" },
+  { word: "냉동고", name: "냉동고" },
+  { word: "정수기", name: "정수기" },
+  { word: "공기청정기", name: "공기청정기" },
+  { word: "비데", name: "비데" },
+  { word: "게임기", name: "게임기" },
+  { word: "청소로봇", name: "로봇청소기" },
+  { word: "로봇청소기", name: "로봇청소기" },
+];
+/** 기본렌탈의 품목을 "하나 더" 빌리는 물음 */
+const MORE_RE = /추가|하나더|한대더|한개더|1대더|1개더|더(필요|빌|렌탈|있|하고|쓰고|받)|두대|두개|2대|2개/;
+/** 그 밖의 것을 빌리는 물음 */
+const RENT_RE = /빌려|빌리|빌릴|렌탈|대여|추가|있어요|있나요|있습니까|얼마|가격|요금/;
+/** 렌탈이 아닌 이야기 (용량·고장·처분·판매 등은 지금의 길: FAQ 에 답이 있다) */
+const OTHER_TOPIC_RE = /용량|대신|교체|바꾸|바꿔|변경|기본렌탈|희망렌탈|고장|수리|처분|수거|판매|중고|구매|청소(?!기|로봇)|설치|배송|회수|연장|보증|크기|사이즈|리터|kg|키로/;
+
+const OVERLAP_NOTE = "기본렌탈·희망렌탈에서 고르신 품목과 겹치는지는 담당자가 확인 후 안내드리겠습니다.";
+const AIRCON_TEXT = "에어컨 렌탈은 금액이 정해져 있지 않아 상담으로 안내드리며, 에어컨 청소·설치·탈거도 상담으로 안내드립니다.";
+
+/** 이름 뒤의 토씨 (받침이 있으면 "은", 없으면 "는". 괄호로 끝나면 괄호 앞의 글자로) */
+function topic(name: string): string {
+  const base = name.replace(/\s*\([^)]*\)$/, "");
+  const last = base.charCodeAt(base.length - 1);
+  if (last >= 0xac00 && last <= 0xd7a3) return (last - 0xac00) % 28 !== 0 ? "은" : "는";
+  return "는";
+}
+
+const applySentence = (applyUrl: string | null | undefined) => (applyUrl ? applyUrlSentence(applyUrl) : APPLY_URL_FALLBACK);
+
+/** FAQ 에 그 무리의 목록 줄이 있는가 (대표가 {{ITEM_PRICES}} 를 지우면 없다) */
+function hasListLine(faq: string, g: CatalogGroup): boolean {
+  return faqForPrompt(faq).includes(`- ${g.head}:`);
+}
+
+/** 목록의 글 (한 줄에 품목 하나). 길면 자주 찾는 품목 + 신청서 링크 */
+export function listText(g: CatalogGroup, applyUrl: string | null | undefined): string {
+  const short = g.items.length > LIST_MAX;
+  const shown = short ? g.items.filter((x) => POPULAR[g.id].includes(x.id)).slice(0, LIST_MAX) : g.items;
+  const name = g.head.replace(/ 목록$/, "");
+  const head =
+    g.id === "furniture"
+      ? `${name}(1년, 1개·1세트)의 안내 기준 금액${short ? "(자주 찾으시는 품목)" : ""}입니다. 가구렌탈은 가전렌탈과 함께 신청하실 때만 고를 수 있습니다.`
+      : `${name}(1년, 1개)의 안내 기준 금액${short ? "(자주 찾으시는 품목)" : ""}입니다.`;
+  return [
+    head,
+    ...shown.map((x) => `· ${itemPhrase(x)}`),
+    ...(short ? [`전체 목록은 신청서에서 확인하실 수 있습니다. ${applySentence(applyUrl)}`] : []),
+    ITEM_TAX_NOTE,
+  ].join("\n");
+}
+
+/** 품목 하나의 글 */
+export function oneText(it: CatalogItem): string {
+  if (it.price === null) return `${it.id === "aircon" ? AIRCON_TEXT : `${it.label} 렌탈의 금액은 상담으로 안내드립니다.`} ${ITEM_TAX_NOTE}`;
+  const parts = [`${it.label} 렌탈의 안내 기준 금액(1년)은 1개 ${priceText(it.price)}입니다.`];
+  if (it.with) parts.push(`${it.label}${topic(it.label)} ${it.with} 고르실 수 있습니다.`);
+  if (it.overlap) parts.push(OVERLAP_NOTE);
+  parts.push(ITEM_TAX_NOTE);
+  return parts.join(" ");
+}
+
+/** 목록에 없는 것의 글 (값을 말하지 않는다) */
+export function notListedText(name: string, basic: boolean, applyUrl: string | null | undefined): string {
+  return basic
+    ? `${name}${topic(name)} 기본렌탈에서 고르는 품목이며, 같은 품목을 하나 더 빌리는 것은 추가렌탈 목록에 없어 담당자가 확인 후 안내드리겠습니다.`
+    : `${name}${topic(name)} 추가렌탈·가구렌탈 목록에 없어 담당자가 확인 후 안내드리겠습니다. 추가렌탈·가구렌탈의 품목과 금액은 신청서에서 확인하실 수 있습니다. ${applySentence(applyUrl)}`;
+}
+
+/**
+ * 물음을 읽는다. 목록·품목 하나·목록에 없는 것의 물음이 아니면 null.
+ * faq: 채운 FAQ (fillFaq 뒤). 만든 글은 checkAnswer 를 지나야 한다 (줄바꿈은 그대로 둔다: 카카오에서 읽기 쉽게)
+ */
+export function readItemsAsk(customerText: string, faq: string, applyUrl: string | null | undefined): ItemsAsk | null {
+  const key = compactKey(customerText);
+  if (!key) return null;
+  const lead = new RegExp(`^${LEAD}`).exec(key)?.[0] ?? "";
+  const body = key.slice(lead.length);
+  const groups = itemCatalog();
+  const out = (kind: ItemsAsk["kind"], text: string): ItemsAsk | null => {
+    // 검사는 정규화한 글로, 보내는 글은 줄바꿈을 지닌 그대로
+    return checkAnswer(text, faq).ok ? { kind, text } : null;
+  };
+
+  // 1. 무리의 목록
+  for (const c of CATEGORY) {
+    const m = c.re.exec(body);
+    if (!m) continue;
+    const g = groups.find((x) => x.id === c.id);
+    if (!g || !hasListLine(faq, g)) return null;
+    if (!LIST_REST_RE.test(body.slice(m[0].length))) continue;
+    // 무리의 이름만 (값·목록의 물음이 없음) 은 아님: LIST_REST_RE 가 물음을 요구한다
+    return out("list", listText(g, applyUrl));
+  }
+
+  // 2. 품목 하나
+  const { ids, rest } = findItems(body);
+  const uniq = [...new Set(ids)];
+  if (uniq.length === 1 && ids.length === 1) {
+    const it = catalogItem(uniq[0]);
+    const g = groups.find((x) => x.items.some((y) => y.id === uniq[0]));
+    if (!it || !g || !hasListLine(faq, g)) return null;
+    if (FOLLOW_UP_RE.test(rest) || (ONE_REST_RE.test(rest) && ONE_ASK_RE.test(rest))) return out("one", oneText(it));
+    return null;
+  }
+  if (ids.length > 0) return null;
+
+  // 3. 목록에 없는 것 (값을 말하지 않는다)
+  if (OTHER_TOPIC_RE.test(key)) return null;
+  const hits = NOT_LISTED.filter((x) => key.includes(x.word));
+  if (hits.length !== 1) return null;
+  const hit = hits[0];
+  if (hit.basic ? !MORE_RE.test(key) : !RENT_RE.test(key)) return null;
+  if (!groups.every((g) => hasListLine(faq, g))) return null;
+  return out("not_listed", notListedText(hit.name, !!hit.basic, applyUrl));
+}

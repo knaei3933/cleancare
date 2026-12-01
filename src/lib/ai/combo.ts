@@ -12,19 +12,22 @@ import { compactKey, normalizeText } from "./normalize";
  */
 
 /** 품목: id(설정 addonGroups 의 id = DEFAULT_PRICES.addons 의 키), 답에 쓰는 이름, 물음에서 찾는 말(compactKey), FAQ 에서 값을 찾는 이름 */
-type ComboItemDef = { id: string; name: string; aliases: string[]; faqName: string; overlap?: boolean };
+type ComboItemDef = { id: string; name: string; aliases: string[]; faqName: string; overlap?: boolean; consult?: boolean };
 
 /**
  * overlap: 기본렌탈·희망렌탈에서 고를 수 있는 품목 (그 칸에서 고르면 따로 청구하지 않는다 → 겹치는지는 담당자가 확인).
- * 이름이 모자라 둘 이상으로 읽히는 말(침대·책상·전기담요·TV)·값이 상담인 품목(에어컨)은 넣지 않는다 (AMBIGUOUS_WORDS)
+ * 이름이 모자라 둘 이상으로 읽히는 말(침대·책상·전기담요)은 넣지 않는다 (AMBIGUOUS_WORDS).
+ * fix/ai-items: 대표의 추가렌탈 표의 모든 품목 — TV (32인치)·에어컨(consult: 값이 상담 → 합계를 말하지 않는다)도 넣었다.
+ * "6조"·"21인치"·"32인치" 는 개수가 아니라 크기이므로 그 모양의 이름도 찾는 말에 둔다 ("제습기 6조" 가 6개로 읽히지 않게).
+ * faqName 이 "목록" 의 이름(신청서의 이름)인 품목은 FAQ 의 {{ITEM_PRICES}} 줄(item-prices.ts)로 값을 맞춘다.
  */
 const ITEMS: ComboItemDef[] = [
   { id: "underbed_storage", name: "침대 밑 수납함", aliases: ["침대밑수납함", "침대밑서랍", "침대밑수납", "수납함", "서랍"], faqName: "침대 밑 수납함(서랍)" },
   { id: "light", name: "전등", aliases: ["실링라이트", "전등", "조명"], faqName: "전등(실링라이트)" },
-  { id: "circulator", name: "서큘레이터", aliases: ["서큘레이터"], faqName: "서큘레이터(6조)" },
+  { id: "circulator", name: "서큘레이터", aliases: ["서큘레이터(6조)", "서큘레이터6조", "6조서큘레이터", "서큘레이터"], faqName: "서큘레이터(6조)" },
   { id: "clothes_dehumidifier", name: "의류건조 제습기", aliases: ["의류건조제습기"], faqName: "의류건조 제습기" },
-  { id: "dehumidifier_6", name: "제습기", aliases: ["제습기"], faqName: "제습기(6조)" },
-  { id: "steam_humidifier", name: "스팀가습기", aliases: ["스팀가습기", "가습기"], faqName: "스팀가습기(6조)" },
+  { id: "dehumidifier_6", name: "제습기", aliases: ["제습기(6조)", "제습기6조", "6조제습기", "제습기"], faqName: "제습기(6조)" },
+  { id: "steam_humidifier", name: "스팀가습기", aliases: ["스팀가습기(6조)", "스팀가습기6조", "6조스팀가습기", "스팀가습기", "가습기"], faqName: "스팀가습기(6조)" },
   { id: "oil_heater", name: "오일히터", aliases: ["오일히터"], faqName: "오일히터" },
   { id: "heater", name: "히터", aliases: ["히터"], faqName: "히터", overlap: true },
   { id: "fan", name: "선풍기", aliases: ["선풍기"], faqName: "선풍기", overlap: true },
@@ -40,7 +43,9 @@ const ITEMS: ComboItemDef[] = [
   { id: "induction", name: "인덕션", aliases: ["인덕션"], faqName: "인덕션" },
   { id: "hair_iron", name: "고대기", aliases: ["고대기"], faqName: "고대기" },
   { id: "iron", name: "다리미", aliases: ["다리미"], faqName: "다리미" },
-  { id: "monitor21", name: "모니터", aliases: ["모니터"], faqName: "모니터(21인치)" },
+  { id: "monitor21", name: "모니터", aliases: ["모니터(21인치)", "모니터21인치", "21인치모니터", "모니터"], faqName: "모니터(21인치)" },
+  { id: "tv32", name: "TV (32인치)", aliases: ["tv(32인치)", "tv32인치", "32인치tv", "티비32인치", "32인치티비", "tv", "티비", "텔레비전", "테레비"], faqName: "TV (32인치)" },
+  { id: "aircon", name: "에어컨", aliases: ["에어컨"], faqName: "에어컨 상담", consult: true },
   { id: "chair_cushion", name: "방석", aliases: ["방석"], faqName: "방석은" },
   { id: "floor_desk_chair", name: "좌식 책상·의자", aliases: ["좌식책상의자", "좌식책상"], faqName: "좌식 책상·의자는" },
   { id: "tv_stand", name: "TV다이", aliases: ["tv다이", "티비다이"], faqName: "TV다이" },
@@ -52,15 +57,18 @@ const ITEMS: ComboItemDef[] = [
 ];
 
 /** 둘 이상으로 읽히는 말·값이 정해지지 않은 말: 품목을 다 읽은 뒤 남은 글에 있으면 계산하지 않는다 */
-const AMBIGUOUS_WORDS = ["침대", "책상", "의자", "전기담요", "tv", "티비", "텔레비전", "에어컨", "스마트", "커버", "매트리스", "토퍼", "코타츠", "카펫", "자전거", "용량", "2년", "이년"];
+const AMBIGUOUS_WORDS = ["침대", "책상", "의자", "전기담요", "스마트", "커버", "매트리스", "토퍼", "코타츠", "카펫", "자전거", "용량", "2년", "이년"];
 /** 가전렌탈의 기본 요금 (기본렌탈은 몇 개를 골라도 같다) */
 const BASE_RE = /가전기본렌탈|기본렌탈|기본요금|가전렌탈기본|가전렌탈/;
 /** 값을 묻는 말 */
 const PRICE_ASK_RE = /얼마|가격|요금|비용|금액|합계|총액|모두해서|다해서|전부해서|견적|추가|더하|더해/;
 /** 기본 칸 안에서 바꾸는 물음 ("냉장고 대신 오븐 돼요?"): 더하는 값이 아니므로 계산하지 않는다 */
-const SWAP_RE = /대신|교체|빼고|빼면/; // "바꿔·변경·말고" 는 개수를 고쳐 말하는 것일 수 있어 VAGUE_RE (합계 없이 1개 값)
+const SWAP_RE = /대신|교체|빼고|빼면/;
+/** fix/ai-items: 에어컨·TV 의 렌탈이 아닌 물음 (청소·설치·탈거·수리·처분·판매·NHK). 품목의 값으로 답하지 않는다 */
+const NOT_RENTAL_RE = /청소(?!기)|세척|설치|탈거|떼|이전|수리|고장|처분|수거|판매|중고|구매|nhk|수신료|안테나|배관|실외기|리모컨/; // "바꿔·변경·말고" 는 개수를 고쳐 말하는 것일 수 있어 VAGUE_RE (합계 없이 1개 값)
 
-export type ComboLine = { id: string; name: string; unit: number; qty: number; overlap: boolean };
+/** unit: 1개 값 (null = 상담, 에어컨) */
+export type ComboLine = { id: string; name: string; unit: number | null; qty: number; overlap: boolean };
 export type Combo = {
   /** exact = 합계까지 / unit_only = 1개 값만 (합계는 상담) / limit = 개수의 상한 안내 (AI 를 거치지 않는다) */
   mode: ComboMode;
@@ -72,6 +80,8 @@ export type Combo = {
   text: string;
   /** 합계의 "값+단위" (exact 만. AI 의 답에 이것이 모두 있어야 한다: 검산) */
   totals: string[];
+  /** unit_only 일 때 AI 의 답에 붙이는 한마디 (개수가 애매: UNIT_ONLY_NOTE / 에어컨: CONSULT_TOTAL_NOTE) */
+  note: string;
 };
 
 /** FAQ 의 세금·상담의 한마디 (FAQ 에 이 문장이 있을 때만 쓴다) */
@@ -165,7 +175,7 @@ const topic = (name: string) => {
  */
 export function readCombo(customerText: string, faq: string): Combo | null {
   const key = normalizeText(customerText).toLowerCase().replace(/\s+/g, "");
-  if (!key || SWAP_RE.test(key) || MONTHLY_RE.test(key)) return null;
+  if (!key || SWAP_RE.test(key) || MONTHLY_RE.test(key) || NOT_RENTAL_RE.test(key)) return null;
   const lines = faqLines(faq);
 
   // 1. 품목·기본 요금의 자리 (긴 이름부터, 겹치지 않게)
@@ -262,11 +272,14 @@ export function readCombo(customerText: string, faq: string): Combo | null {
     else vague = true;
   }
 
-  const unitOf = (id: string) => DEFAULT_PRICES.addons[id];
+  const unitOf = (id: string): number | null => (Object.hasOwn(DEFAULT_PRICES.addons, id) ? (DEFAULT_PRICES.addons[id] ?? null) : null);
   for (const id of ids) {
     const def = ITEMS.find((d) => d.id === id)!;
     const unit = unitOf(id);
-    if (unit == null || !faqAgrees(lines, def.faqName, unit)) return null;
+    if (def.consult) {
+      // 상담의 품목: 값의 표에도 값이 없고(null), FAQ 에도 "에어컨 상담" 이 있을 때만
+      if (unit !== null || !lines.some((l) => l.includes(normalizeText(def.faqName)))) return null;
+    } else if (unit == null || !faqAgrees(lines, def.faqName, unit)) return null;
   }
   if (!lines.some((l) => l.includes(TAX_NOTE))) return null;
   const hasBase = spans.some((x) => x.id === "base");
@@ -284,20 +297,28 @@ export function readCombo(customerText: string, faq: string): Combo | null {
     const idx = spans.findIndex((x) => x.id === id && qty.has(spans.indexOf(x)));
     if (idx >= 0) counted.add(id);
     const q = idx >= 0 ? qty.get(idx)! : 1;
-    return { id, name: def.name, unit: unitOf(id)!, qty: q, overlap: !!def.overlap };
+    return { id, name: def.name, unit: unitOf(id), qty: q, overlap: !!def.overlap };
   });
+  const consults = items.filter((x) => x.unit === null);
+  const priced = items.filter((x): x is ComboLine & { unit: number } => x.unit !== null);
+  // fix/ai-items: 상담의 품목(에어컨) 하나만 개수 없이 → 품목 하나의 물음 (items.ts 가 답한다)
+  if (items.length === 1 && consults.length === 1 && counted.size === 0) return null;
   // REVIEW-ai-combo M3 (2 회째 점검): 수가 붙은 품목과 붙지 않은 품목이 섞이면 애매 ("침대 밑 수납함이랑 전등 3개" 는 "전등만 3개" 도 "각각 3개" 도 된다).
   // 1개로 정해도 되는 것은 어느 품목에도 수가 없을 때 ("서큘레이터 추가하면 얼마예요?"), 또는 "하나·한 개·1개" 라고 말했을 때 (그때는 수가 붙은 품목)
   if (counted.size > 0 && counted.size < items.length) vague = true;
 
   // 3. 개수가 0·마이너스·상한 밖 → 안내 (계산하지 않는다). 마이너스는 애매해도 안내, 상한은 개수를 틀림없이 읽었을 때만
-  const overs = items.filter((x) => x.qty < 1 || x.qty > comboQtyMax(x.id));
-  if (invalid || (!vague && overs.length > 0)) {
-    const targets = overs.length > 0 ? overs : items;
+  // 상담의 품목(에어컨)은 개수의 상한을 보지 않는다 (값이 없으므로 합계도 없다)
+  const overs = priced.filter((x) => x.qty < 1 || x.qty > comboQtyMax(x.id));
+  if (priced.length > 0 && (invalid || (!vague && overs.length > 0))) {
+    const targets = overs.length > 0 ? overs : priced;
     const sentences = targets.map((x) => `${x.name}${topic(x.name)} 신청서에서 1개부터 최대 ${comboQtyMax(x.id)}개까지 고르실 수 있으며, 안내 기준 금액(1년)은 1개 ${yenText(x.unit)}입니다.`);
+    if (consults.length > 0) sentences.push(CONSULT_SENTENCE);
     sentences.push("그보다 많이 필요하시면 담당자가 확인 후 안내드리겠습니다.", TAX_NOTE);
-    return { mode: "limit", items, base: null, text: sentences.join(" "), totals: [] };
+    return { mode: "limit", items, base: null, text: sentences.join(" "), totals: [], note: UNIT_ONLY_NOTE };
   }
+  // 상담의 품목이 들어가면 합계를 말하지 않는다 (값이 있는 품목의 1개 값 + "에어컨은 상담")
+  if (consults.length > 0) vague = true;
 
   const kinds = items.length + (hasBase ? 1 : 0);
   const many = items.some((x) => x.qty >= 2);
@@ -309,14 +330,16 @@ export function readCombo(customerText: string, faq: string): Combo | null {
     ? `가전렌탈 1년 기본 요금은 기본렌탈을 몇 개 고르셔도 같고 비제휴 ${yenText(base.non_affiliate)}, 제휴 ${yenText(base.affiliate)}, 제휴+후기 ${yenText(base.affiliate_review)}입니다.`
     : null;
   let totals: string[] = [];
+  const note = consults.length > 0 ? CONSULT_TOTAL_NOTE : UNIT_ONLY_NOTE;
   if (vague) {
     // 4. 애매함 → 1개 값만, 합계는 상담
     if (baseSentence) sentences.push(baseSentence);
-    sentences.push(`${base ? "추가 품목의 " : ""}1개의 안내 기준 금액(1년)은 ${items.map((x) => `${x.name} ${yenText(x.unit)}`).join(", ")}입니다.`);
-    sentences.push(UNIT_ONLY_NOTE);
+    if (priced.length > 0) sentences.push(`${base ? "추가 품목의 " : ""}1개의 안내 기준 금액(1년)은 ${priced.map((x) => `${x.name} ${yenText(x.unit)}`).join(", ")}입니다.`);
+    if (consults.length > 0) sentences.push(CONSULT_SENTENCE);
+    sentences.push(note);
   } else {
-    const parts = items.map((x) => `${x.name} ${yenText(x.unit)} × ${x.qty}개 = ${yenText(x.unit * x.qty)}`);
-    const sum = items.reduce((acc, x) => acc + x.unit * x.qty, 0);
+    const parts = priced.map((x) => `${x.name} ${yenText(x.unit)} × ${x.qty}개 = ${yenText(x.unit * x.qty)}`);
+    const sum = priced.reduce((acc, x) => acc + x.unit * x.qty, 0);
     if (base && baseSentence) {
       sentences.push(baseSentence);
       const t = { non_affiliate: base.non_affiliate + sum, affiliate: base.affiliate + sum, affiliate_review: base.affiliate_review + sum };
@@ -329,11 +352,14 @@ export function readCombo(customerText: string, faq: string): Combo | null {
   }
   if (items.some((x) => x.overlap)) sentences.push(OVERLAP_NOTE);
   sentences.push(TAX_NOTE);
-  return { mode: vague ? "unit_only" : "exact", items, base, text: sentences.join(" "), totals };
+  return { mode: vague ? "unit_only" : "exact", items, base, text: sentences.join(" "), totals, note };
 }
 
 /** 개수가 애매할 때의 한마디 (AI 의 답에서 합계의 문장을 뺀 뒤에도 붙인다) */
 export const UNIT_ONLY_NOTE = "개수에 따른 합계는 상담으로 확정됩니다.";
+/** fix/ai-items: 상담의 품목(에어컨)이 들어간 물음 */
+export const CONSULT_SENTENCE = "에어컨 렌탈은 금액이 정해져 있지 않아 상담으로 안내드립니다.";
+export const CONSULT_TOTAL_NOTE = "에어컨이 들어가므로 합계는 상담으로 확정됩니다.";
 
 /** 가전렌탈 1년의 기본 요금 (값의 표에 셋 다 있을 때만) */
 const DEFAULT_BASE_1Y = ((): Record<Tier, number> | null => {
@@ -342,6 +368,23 @@ const DEFAULT_BASE_1Y = ((): Record<Tier, number> | null => {
     ? { non_affiliate: b.non_affiliate, affiliate: b.affiliate, affiliate_review: b.affiliate_review }
     : null;
 })();
+
+/**
+ * fix/ai-items: 글(compactKey 의 모양) 속의 품목 (긴 찾는 말부터, 겹치지 않게). 남은 글도 돌려준다 (items.ts 가 물음의 모양을 본다)
+ */
+export function findItems(key: string): { ids: string[]; rest: string } {
+  const taken = new Array<boolean>(key.length).fill(false);
+  const ids: string[] = [];
+  const aliases = ITEMS.flatMap((def) => def.aliases.map((a) => ({ def, alias: a }))).sort((a, b) => b.alias.length - a.alias.length);
+  for (const { def, alias } of aliases) {
+    for (let at = key.indexOf(alias); at >= 0; at = key.indexOf(alias, at + 1)) {
+      if (taken.slice(at, at + alias.length).some(Boolean)) continue;
+      for (let i = at; i < at + alias.length; i++) taken[i] = true;
+      ids.push(def.id);
+    }
+  }
+  return { ids, rest: [...key].filter((_, i) => !taken[i]).join("") };
+}
 
 /** 품목의 이름인가 (compactKey 의 글이 어느 품목의 찾는 말과 같다. "서큘레이터"·"의류건조제습기"). kakao-reply.ts withFaqNumbers 가 쓴다 */
 const ITEM_ALIAS_SET = new Set(ITEMS.flatMap((d) => d.aliases));

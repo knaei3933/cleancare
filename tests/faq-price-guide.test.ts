@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { isItemListEntry } from "../src/lib/ai/item-prices";
 import { faqEntries, isGenericPriceQuestion, PRICE_OVERVIEW_PREFIX, selectFaqReply, SELECT_MARKER } from "../src/lib/ai/faq-select";
 import { handleKakaoSkill, kakaoConfigFromEnv, type KakaoDeps } from "../src/lib/ai/kakao";
 import { faqForPrompt, fillFaq, numberTokens } from "../src/lib/ai/knowledge";
@@ -24,7 +25,8 @@ const GUIDE_SOURCE = process.env.PRICE_GUIDE_SOURCE?.trim() || path.resolve(ROOT
 const HAS_SOURCE = existsSync(GUIDE_SOURCE);
 const A = JSON.parse(readFileSync(AMOUNTS_FILE, "utf8")) as GuideAmounts;
 const FAQ = fillFaq(readFileSync(path.join(ROOT, "content/ai/faq-ko.md"), "utf8"), null);
-const ENTRIES = faqEntries(FAQ);
+// fix/ai-items: {{ITEM_PRICES}} 가 채운 목록의 두 줄은 값의 표에서 만든 것 → 손으로 적은 줄의 시험에서 뺀다 (목록의 줄은 tests/ai-items.test.ts)
+const ENTRIES = faqEntries(FAQ).filter((e) => !isItemListEntry(e));
 
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {

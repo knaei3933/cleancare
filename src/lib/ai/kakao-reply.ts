@@ -6,6 +6,7 @@ import { answerIssues, checkAnswer, HANDOFF_TEXT, JUDGE_MARKER, judgeSaysNo, own
 import { REPLY_DEADLINE_MS, type ReplyDeps, type ReplyResult } from "./reply";
 import { judgeExampleLines } from "./judge-examples";
 import { hasTotals, isItemName, readCombo, TAX_NOTE, UNIT_ONLY_NOTE, type Combo } from "./combo";
+import { readItemsAsk } from "./items";
 
 /**
  * 카카오 자동 답 (오너의 결정 11/30 「3번」, 11/30 밤 「FAQ 에 맞아도 생성으로」):
@@ -890,6 +891,13 @@ export async function kakaoReply(
       opts.onPick?.({ shape: "combo" });
       return comboReply(customerText, combo, faqText, within, budget - (Date.now() - t0), step, opts);
     }
+    // fix/ai-items: 추가렌탈·가구렌탈의 목록, 품목 하나의 값, 목록에 없는 것 → AI 를 거치지 않고 값의 표로 만든 글 (items.ts)
+    const items = faqText ? readItemsAsk(customerText, faqText, deps.applyUrl) : null;
+    if (items) {
+      step("faq");
+      opts.onPick?.({ shape: "items" });
+      return { kind: "answer", text: items.text };
+    }
   }
 
   step("faq");
@@ -1021,7 +1029,7 @@ const TOTAL_WORDS_RE = /합계|합산|총액|총|합쳐|합하|더하면|더해�
  * 남은 글 + "개수에 따른 합계는 상담으로 확정됩니다." (빈 글이 되면 "")
  */
 export function withoutTotals(answer: string, combo: Combo): string {
-  const allowed = new Set([...combo.items.map((x) => `${x.unit}엔`), ...(combo.base ? Object.values(combo.base).map((v) => `${v}엔`) : [])]);
+  const allowed = new Set([...combo.items.flatMap((x) => (x.unit === null ? [] : [`${x.unit}엔`])), ...(combo.base ? Object.values(combo.base).map((v) => `${v}엔`) : [])]);
   const kept = splitAnswerSentences(normalizeText(answer)).filter((sentence) => {
     if (TOTAL_WORDS_RE.test(compactKey(sentence))) return false;
     return numberSpans(sentence).spans.every((sp) => !sp.token.endsWith("엔") || allowed.has(sp.token));
@@ -1029,15 +1037,18 @@ export function withoutTotals(answer: string, combo: Combo): string {
   if (kept.length === 0) return "";
   // 세금·상담의 문장 앞에 넣는다
   const tax = kept.findIndex((sentence) => /세금(이|은|는)?별도/.test(compactKey(sentence)));
-  if (tax >= 0) kept.splice(tax, 0, UNIT_ONLY_NOTE);
-  else kept.push(UNIT_ONLY_NOTE);
+  const note = combo.note ?? UNIT_ONLY_NOTE;
+  if (tax >= 0) kept.splice(tax, 0, note);
+  else kept.push(note);
   return kept.join(" ");
 }
 
-/** 개수가 애매할 때: 품목마다의 1개 값이 모두 답에 있는가 */
+/** 개수가 애매할 때: 품목마다의 1개 값이 모두 답에 있는가. 상담의 품목(에어컨)은 이름과 "상담" 이 있어야 한다 (fix/ai-items) */
 function hasUnits(answer: string, combo: Combo): boolean {
   const tokens = new Set(numberSpans(answer).spans.map((sp) => sp.token));
-  return combo.items.every((x) => tokens.has(`${x.unit}엔`));
+  // 붙인 한마디("에어컨이 들어가므로 합계는 상담…")는 빼고 본다 (AI 가 에어컨을 빠뜨린 답이 그 한마디로 지나지 않게)
+  const k = compactKey(normalizeText(answer).split(combo.note).join(" "));
+  return combo.items.every((x) => (x.unit === null ? k.includes(compactKey(x.name)) && k.includes("상담") : tokens.has(`${x.unit}엔`)));
 }
 
 /** 다시 쓰게 할 만큼 남아 있어야 하는 시간 (다시 쓰기 + 판정. 3090 의 측정에서 자유 답 약 6초, 판정 약 1초) */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { isItemListEntry } from "../src/lib/ai/item-prices";
 import { faqEntries } from "../src/lib/ai/faq-select";
 import { fillFaq } from "../src/lib/ai/knowledge";
 import { checkFaqGenAnswer } from "../src/lib/ai/kakao-reply";
@@ -13,7 +14,8 @@ import { DEFAULT_PRICES } from "../src/lib/estimate";
  */
 const ROOT = path.resolve(import.meta.dirname, "..");
 const FAQ = fillFaq(readFileSync(path.join(ROOT, "content/ai/faq-ko.md"), "utf8"), null);
-const ENTRIES = faqEntries(FAQ);
+// fix/ai-items: {{ITEM_PRICES}} 가 채운 목록의 두 줄은 값의 표에서 만든 것 → 손으로 적은 줄의 시험에서 뺀다 (목록의 줄은 tests/ai-items.test.ts)
+const ENTRIES = faqEntries(FAQ).filter((e) => !isItemListEntry(e));
 const opts = loadOptions();
 const yen = (n: number) => `${n.toLocaleString("en-US")}엔`;
 

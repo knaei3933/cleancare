@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { isItemListEntry } from "../src/lib/ai/item-prices";
 import { faqEntries, selectFaqReply, SELECT_MARKER } from "../src/lib/ai/faq-select";
 import { allowedAmounts, amountMentions, APPLY_URL_FALLBACK, faqForPrompt, fillFaq, KAKAO_CHAT_URL, WORD_NUMBER, findDomains, findLinks, numberTokens } from "../src/lib/ai/knowledge";
 import { draftForAdmin } from "../src/lib/ai/draft";
@@ -14,7 +15,9 @@ import { isJudge, startFakeLlm, type FakeRequest } from "./fake-llm";
  */
 // 손님에게 가는 모양으로 ({{APPLY_URL}} 을 바꾼 뒤. 공개 주소가 있을 때는 tests/faq-link.test.ts)
 const FAQ = fillFaq(readFileSync(path.resolve(import.meta.dirname, "..", "content/ai/faq-ko.md"), "utf8"), null);
-const ENTRIES = faqEntries(FAQ);
+// fix/ai-items: {{ITEM_PRICES}} 가 채운 목록의 두 줄은 값의 표에서 만든 것 → 손으로 적은 줄의 시험에서 뺀다 (목록의 줄은 tests/ai-items.test.ts)
+const ENTRIES = faqEntries(FAQ).filter((e) => !isItemListEntry(e));
+const ALL_ENTRIES = faqEntries(FAQ);
 const NOTE = "세금 별도이며 시기·지역·층수·옵션 등 조건에 따라 달라질 수 있어, 최종 금액은 상담으로 확정됩니다.";
 /** 세금 포함 금액이 있는 줄의 끝 (서비스_가격_CS가이드 1장: 세금 포함액 = 세금 별도 금액 + 10%) */
 const NOTE_TAX = "세금 포함 금액은 세금 별도 금액에 세금 10%를 더한 금액이며, 시기·지역·층수·옵션 등 조건에 따라 달라질 수 있어, 최종 금액은 상담으로 확정됩니다.";
@@ -124,7 +127,7 @@ const CASES: [string, string, string | null][] = [
   ["좌식 책상은요?", "좌식 책상·의자는 5,000엔", "5,000엔"],
   ["세탁기 용량 기본만 하면요?", "4.5kg 이상", null],
   // fix/faq-decide (대표의 답 2026-12-01)
-  ["침대 밑 수납함 3개 얼마?", "침대 밑 수납함", "1개 2,000엔 × 개수"],
+  ["침대 밑 수납함 3개 얼마?", "침대 밑 수납함(서랍)", "1개 2,000엔 × 개수"], // fix/ai-items: "침대 밑 수납함" 은 가구렌탈 목록의 줄에도 있다
   ["전등 얼마?", "실링라이트", "1개 4,000엔"],
   ["냉장고 용량?", "냉장고 110L 이상이고, 그 외에는 세탁기 4.2kg 이상·냉장고 80L 이상", null],
   ["밥솥 5합으로 바꾸면요?", "밥솥 5합 4,000엔", "4,000엔"],
@@ -398,7 +401,7 @@ describe("재검수 2: 초안에 금액이 있으면 늘 경고 (지금까지의
         for (const l of m!.lines) {
           expect(l, l).toContain(fmt(token));
           const head = l.split(" — ")[0].replace(/…$/, "").split(` ${fmt(token)}`)[0];
-          expect(ENTRIES.some((e) => e.includes(head) && e.includes(fmt(token))), l).toBe(true);
+          expect(ALL_ENTRIES.some((e) => e.includes(head) && e.includes(fmt(token))), l).toBe(true);
         }
       } else {
         expect(m!.lines, `${t} / ${token}`).toEqual([]);
@@ -418,7 +421,8 @@ describe("재검수 2: 초안에 금액이 있으면 늘 경고 (지금까지의
     expect(linesOf("가전렌탈 두 해는 45,000엔이에요.")).toEqual(["가격 안내: 가전렌탈 1년 기본렌탈의 — 세금 별도 금액은 비제휴 45,000엔", "가전렌탈 1년의 — 비제휴부동산 이용 고객 45,000엔"]);
     // 1,000엔: 부자재·방석
     const one = linesOf("120사이즈 의자는 1,000엔이에요.");
-    expect(one).toEqual(["냉장고 바닥보호시트, 세탁기 추가 급수호스(기본 1m 제공), 배수 엘보의 — 각각 1,000엔", "책상 렌탈(1년)의 — 방석 1,000엔"]);
+    // fix/ai-items: 가구렌탈 목록의 줄(값의 표에서 만든 것)의 방석도 늘어선다
+    expect(one).toEqual(["냉장고 바닥보호시트, 세탁기 추가 급수호스(기본 1m 제공), 배수 엘보의 — 각각 1,000엔", "가구렌탈 목록: 가구렌탈(1년, 1개·1세트)의 — 전용 의자 방석 1,000엔", "책상 렌탈(1년)의 — 방석 1,000엔"]);
     // 재검수 3 R3-M1: 3자리 이상의 수는 크기라도 경고 (놓치지 않는 쪽)
     expect(amountMentions("120사이즈 의자는 1,000엔이에요.", FAQ).map((m) => m.amount)).toEqual(["120", "1,000엔"]);
     expect(one.some((l) => l.includes("배수 엘보의"))).toBe(true);
@@ -475,11 +479,12 @@ describe("재검수 2: faq-only 의 길에는 걸리지 않는다", () => {
     let pick = "1";
     const f = await startFakeLlm(() => ({ content: pick }));
     closers.push(f.close);
-    for (let i = 1; i <= ENTRIES.length; i++) {
+    // fix/ai-items: 목록의 두 줄도 포함한 모든 줄 (고르기 요청에 실리는 번호 그대로)
+    for (let i = 1; i <= ALL_ENTRIES.length; i++) {
       pick = String(i);
       // 「얼마예요?」 는 품목 없는 가격 물음이라 AI 를 거치지 않는다 (tests/faq-price-guide.test.ts). 여기서는 고르기의 길을 본다
       const r = await selectFaqReply("궁금한 게 있어요", { llm: { baseUrl: f.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, faq: () => FAQ });
-      expect(r, String(i)).toEqual({ kind: "answer", text: ENTRIES[i - 1] });
+      expect(r, String(i)).toEqual({ kind: "answer", text: ALL_ENTRIES[i - 1] });
       expect(r.kind === "answer" && r.text).not.toBe(HANDOFF_TEXT);
     }
   });

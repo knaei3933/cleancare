@@ -165,7 +165,6 @@ describe("readCombo: 서버가 품목·개수를 읽어 계산한다 (값은 est
     [Q_WEATHER, "관계없는 이야기"],
     ["침대 2개 얼마예요?", "싱글·세미더블을 알 수 없음"],
     ["책상 2개랑 전등 얼마?", "100·120 을 알 수 없음"],
-    ["에어컨이랑 전등 하나 얼마예요?", "값이 상담인 품목"],
     ["냉장고 대신 오븐 2개 돼요?", "바꾸는 물음"],
     ["2년 렌탈 기본렌탈에 전등 추가하면?", "2년 (1년 값만 계산)"],
     ["전등이랑 서큘레이터 있어요?", "여러 품목이지만 값·더하기를 묻지 않음"],
@@ -277,14 +276,13 @@ describe("kakaoReply: 여러 품목의 값 (가짜 AI)", () => {
 });
 
 describe("kakaoReply: 12/01 의 다른 물음은 지금처럼 (가짜 AI)", () => {
-  it("서큘레이터 추가하면 얼마예요? → 고르기 + FAQ_GEN", async () => {
-    const { n } = entry("추가가전의 안내 기준 금액은");
-    const gen = `서큘레이터(6조) 4,000엔. ${TAX_NOTE}`;
-    const f = await fakeAi({ content: String(n) }, { content: gen });
+  it("서큘레이터 추가하면 얼마예요? → fix/ai-items: 품목 하나의 값 (AI 를 부르지 않고 값의 표로)", async () => {
+    const f = await fakeAi({ content: "1" }, { content: "x" });
     const { r, steps, pick } = await run(Q_CIRC, replyDeps(f.baseUrl));
-    expect(r).toEqual({ kind: "answer", text: gen });
-    expect(steps).toEqual(["faq", "faq_gen"]);
-    expect(pick).toEqual({ shape: "number", faq: n });
+    expect(r).toEqual({ kind: "answer", text: `서큘레이터 렌탈의 안내 기준 금액(1년)은 1개 4,000엔입니다. ${TAX_NOTE}` });
+    expect(steps).toEqual(["faq"]);
+    expect(pick).toEqual({ shape: "items" });
+    expect(f.requests).toHaveLength(0);
   });
 
   it("내일 도쿄 날씨 어때요? → OFF_TOPIC (고르기만)", async () => {
@@ -380,20 +378,15 @@ describe("가구 렌탈의 설명 (대표: 값의 폭이 나오지 않음) — �
     expect(line).toContain("최저 용량으로는 가지 않습니다");
   });
 
-  it("「가구 렌탈 얼마예요?」 → 짧은 답에 값의 폭 (FAQ_GEN)", async () => {
-    const { n } = entry("가구 렌탈 안내:");
-    const gen = `가구 렌탈은 가전렌탈과 함께 신청하실 때 고를 수 있으며, 1년 렌탈의 안내 기준 금액은 품목에 따라 ${RANGE}입니다. ${TAX_NOTE}`;
-    const f = await fakeAi({ content: String(n) }, { content: gen });
-    const { r, steps } = await run("가구 렌탈 얼마예요?", replyDeps(f.baseUrl));
-    expect(steps).toEqual(["faq", "faq_gen"]);
-    expect(r).toEqual({ kind: "answer", text: gen });
-  });
-
-  it("「가구 렌탈 얼마예요?」 → AI 가 폭을 자기 말로 바꾸면 FAQ 의 폭의 문장으로 바뀐다 (값의 폭은 남는다)", async () => {
-    const { n } = entry("가구 렌탈 안내:");
-    const f = await fakeAi({ content: String(n) }, { content: `가구는 대략 2천엔에서 2만6천엔 정도예요. ${TAX_NOTE}` });
-    const { r } = await run("가구 렌탈 얼마예요?", replyDeps(f.baseUrl));
-    expect(textOf(r)).toContain(RANGE);
+  // fix/ai-items (대표 12/02: 폭만으로는 모자람) → 「가구 렌탈 얼마예요?」 는 폭이 아니라 품목마다의 값 (tests/ai-items.test.ts 에 자세히)
+  it("「가구 렌탈 얼마예요?」 → 품목마다의 값의 목록 (AI 를 부르지 않는다. 폭만으로 끝나지 않는다)", async () => {
+    const f = await fakeAi({ content: "1" }, { content: `가구는 대략 ${RANGE}예요. ${TAX_NOTE}` });
+    const { r, steps, pick } = await run("가구 렌탈 얼마예요?", replyDeps(f.baseUrl));
+    expect(steps).toEqual(["faq"]);
+    expect(pick).toEqual({ shape: "items" });
+    expect(f.requests).toHaveLength(0);
+    expect(textOf(r)).not.toContain(RANGE);
+    for (const k of ["싱글) 16,000엔", "세미더블) 26,000엔", "(100 사이즈) 8,000엔", "(120 사이즈) 10,000엔", "침대 밑 수납함 2,000엔"]) expect(textOf(r)).toContain(k);
   });
 
   it("「침대 빌리면 얼마?」 → 계산하지 않고 (싱글·세미더블을 모름) 침대의 줄로 답한다", async () => {
@@ -420,7 +413,8 @@ describe("12/01 의 3090 다시 시험에서 찾은 것", () => {
     const raw = `추가가전의 안내 기준 금액은 서큘레이터(6조) 4,000엔입니다. ${TAX_NOTE}`; // 3090 의 생 답 (그대로)
     expect(withFaqNumbers(raw, [line])).toBe(`서큘레이터(6조) 4,000엔. ${TAX_NOTE}`);
     const f = await fakeAi({ content: String(n) }, { content: raw });
-    const { r } = await run(Q_CIRC, replyDeps(f.baseUrl));
+    // fix/ai-items: 「서큘레이터 추가하면 얼마예요?」 는 품목 하나의 길(AI 없음)로 가므로, 고르기의 길로 가는 물음으로 본다
+    const { r } = await run("서큘레이터 추가 가격이랑 크기 알려주세요", replyDeps(f.baseUrl));
     expect(r).toEqual({ kind: "answer", text: `서큘레이터(6조) 4,000엔. ${TAX_NOTE}` });
   });
 
