@@ -637,10 +637,10 @@ describe("동의 v3: 카카오와 잇기 전에 새 판에 동의", () => {
     expect(t).toContain("카카오 채널 식별값(상담 연결용)");
     expect(t).toContain("카카오톡 채널에서 내 신청의 진행 확인·견적 동의 (상담 연결)");
     expect(t).toContain("'연결 해제'");
-    expect(privacyTemplateOf(d.privacy.version)).toBe(PRIVACY_KAKAO_TEMPLATE);
+    expect(privacyTemplateOf(d.privacy.version)).toBeGreaterThanOrEqual(PRIVACY_KAKAO_TEMPLATE); // feat/confirm-flow 2차: v4
     expect(privacyTemplateOf(OLD_PRIVACY)).toBe(2);
     expect(privacyTemplateOf(null)).toBe(0);
-    expect(d.calendar.version).toMatch(/^calendar-v2-/); // feat/confirm-flow
+    expect(d.calendar.version).toMatch(/^calendar-v3-/); // feat/confirm-flow 2차
   });
 
   it("예전 판으로 동의한 신청은 6자리를 쳐도 잇지 않는다 (코드는 쓰이지 않고 남는다) → 새 판에 동의하면 같은 코드로 이어진다", async () => {

@@ -55,8 +55,11 @@ def no_overflow(page):
     return page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")
 
 
-def apply(page, name, kakao, phone_no="090-0000-0000"):
-    """후보는 기간의 3번째 날 하나 (오전·오후)"""
+SITE = {"floor": "３", "doorCode": "4321#", "parking": "paid_nearby", "parkingNote": "건물 앞 10분 OK (가상)"}
+
+
+def apply(page, name, kakao, phone_no="090-0000-0000", site=None):
+    """후보는 기간의 3번째 날 하나 (오전·오후). site = 배송 현장 정보 (층·현관 비밀번호·주차, 2차)"""
     page.goto(f"{BASE}/apply")
     page.fill("#moveInDate", start.isoformat())
     page.fill("#name", name)
@@ -66,6 +69,11 @@ def apply(page, name, kakao, phone_no="090-0000-0000"):
     page.fill("#roomNumber", "402")
     page.check("input[name=elevator][value=yes]", force=True)
     page.check("input[name=autoLock][value=yes]", force=True)
+    if site:
+        page.fill("#floor", site["floor"])
+        page.select_option("#parking", site["parking"])
+        page.fill("#parkingNote", site["parkingNote"])
+        page.fill("#doorCode", site["doorCode"])
     page.select_option("#realEstatePick", "__direct__")
     page.fill("#kakaoId", kakao)
     page.fill("#phone", phone_no)
@@ -162,7 +170,8 @@ with sync_playwright() as p:
 
     # ── 1. 신청 → 견적 → 동의 → 대표가 후보를 골라 '확정 요청'
     c = phone("192.0.2.201").new_page()
-    link = apply(c, "가상 확정손님", "confirm_demo_1")
+    link = apply(c, "가상 확정손님", "confirm_demo_1", site=SITE)
+    shot(c, "cf_00_apply_site_info_phone.png")
     send_estimate(a, "가상 확정손님")
     agree(c, link)
     open_admin(a, "가상 확정손님", ".approve")
@@ -173,7 +182,8 @@ with sync_playwright() as p:
     check("고른 뒤: 상태 '고객 확정 대기', 캘린더 '일정 없음'", a.locator(".status-pill.st-proposed").count() == 1 and a.locator(".cal.cal-none").count() == 1)
     check("고른 뒤: '고객 확정 대기' 띠", "고객 확정 대기" in (a.locator(".proposal-state").text_content() or ""))
     nts = notices(a)
-    check("고른 뒤: 안내 문구는 '배송일 확인 요청' 한 통 (계좌 없음, 수수료 한 줄)", len(nts) == 1 and "[이 일정으로 확정합니다]" in nts[0] and "취소 수수료 20,000엔" in nts[0] and "계좌" not in nts[0], str(nts)[:200])
+    check("고른 뒤: 안내 문구는 '배송일 확인 요청' 한 통 (계좌 없음, 수수료 한 줄)", len(nts) == 1 and "[이 일정으로 확정합니다]" in nts[0] and "취소 수수료 20,000엔 (세금 별도)" in nts[0] and "계좌" not in nts[0], str(nts)[:200])
+    check("2차: 카톡 문구에 현관 비밀번호가 없다", all("4321#" not in t for t in nts))
     save_text("notice_date_proposal.txt", nts[0] if nts else "")
     check("고른 뒤: 입금 칸(입금 확인 버튼) 없음", a.locator(".pay-form").count() == 0)
     cal0 = cal_text(a)
@@ -184,7 +194,8 @@ with sync_playwright() as p:
     c.reload()
     c.wait_for_selector(".confirm-card")
     card = c.locator(".confirm-card").text_content() or ""
-    check("/my: '배송일 확인 요청' · 날짜 · 조건 첫 줄 20,000엔", "배송일 확인 요청" in (c.locator(".status-card").text_content() or "") and "확정 후 고객 사정으로 취소: 취소 수수료 20,000엔" in card)
+    check("/my: '배송일 확인 요청' · 날짜 · 조건 첫 줄 20,000엔 (세금 별도)", "배송일 확인 요청" in (c.locator(".status-card").text_content() or "") and "확정 후 고객 사정으로 취소: 취소 수수료 20,000엔 (세금 별도)" in card)
+    check("2차: 입금 후 취소의 환불 문구가 조건에 보인다", "입금하신 금액에서 취소 수수료(세금 포함)를 뺀 나머지를 돌려 드립니다" in card)
     check("/my: 동의 체크 전에는 버튼이 꺼져 있다", c.locator(".confirm-go").is_disabled())
     check("/my(390px): 옆으로 밀리지 않는다", no_overflow(c))
     c.locator(".confirm-card").scroll_into_view_if_needed()
@@ -216,6 +227,11 @@ with sync_playwright() as p:
     check("안내 문구: '배송일 확정·입금 안내' 한 통 (입금·일본 은행 소제목)", len(nts) == 1 and "■ 입금" in nts[0] and "■ 일본의 은행에서" in nts[0], str(nts)[:200])
     save_text("notice_payment_request.txt", nts[0] if nts else "")
     cal = cal_text(a)
+    title = a.locator(".cal-list li:has-text('가상 확정손님') .cal-title").first.text_content() or ""
+    check("2차: 캘린더 제목에 이름·지역", title.startswith("[미입금] 입주 배송 #") and title.endswith(" · 가상 확정손님 · 架空区") and len(title) <= 80, title)
+    save_text("calendar_title.txt", title)
+    for s in ["층: 3", "현관 비밀번호: 4321#", "주차: 근처 유료 주차장 · 건물 앞 10분 OK (가상)"]:
+        check(f"2차 캘린더 설명: {s}", s in cal, cal[:300])
     for s in ["[미입금]", "이름: 가상 확정손님", "전화: 090-0000-0000", "카카오톡 ID: confirm_demo_1", "東京都架空区見本町1-2-3", "サンプルハイツ 402", "엘리베이터: 있음", "오토록: 있음", "■ 회수 예정:", "입금: 대기", "■ 신청 CC", "/admin/"]:
         check(f"캘린더 설명: {s}", s in cal, cal[:300])
     desc = a.locator(".cal-list li:has-text('가상 확정손님') .cal-desc").first.text_content() or ""
@@ -317,12 +333,12 @@ with sync_playwright() as p:
     c.click("text=네, 취소를 요청합니다")
     c.wait_for_selector("text=취소 요청 확인 중")
     open_admin(a, "가상 확정손님", ".cancel-req")
-    check("취소 승인 칸: 동의한 20,000 이 들어 있다", a.input_value("#feeAmount") == "20000" and "20,000엔" in (a.locator(".cancel-req").text_content() or ""))
+    check("취소 승인 칸: 동의한 20,000엔 (세금 별도) → 세금 포함 22,000 이 들어 있다", a.input_value("#feeAmount") == "22000" and "20,000엔 (세금 별도)" in (a.locator(".cancel-req").text_content() or ""), a.input_value("#feeAmount"))
     shot(a, "cf_12_admin_cancel_fee_pc.png")
     a.click(".cancel-req button.danger")
     a.wait_for_selector(".status-pill.st-cancelled")
     nts = notices(a)
-    check("취소 확정: 안내 문구에 '취소 수수료: 20,000엔'", len(nts) == 1 and "취소 수수료: 20,000엔" in nts[0])
+    check("취소 확정: 안내 문구에 '취소 수수료: 22,000엔' (세금 포함)", len(nts) == 1 and "취소 수수료: 22,000엔" in nts[0])
 
     # ── 7. 설정: 조건의 수수료·문구
     a.goto(f"{BASE}/admin/settings")
@@ -341,12 +357,57 @@ with sync_playwright() as p:
     check("설정: 더한 줄이 지금의 조건에", "가상 조건: 시험으로 더한 줄" in (a.locator(".terms-preview").text_content() or ""))
     shot(a, "cf_13_admin_terms_settings_pc.png")
 
+    # ── 7b. 2차: 배송 현장 정보 (/my 수정·관리 상세), 현관 비밀번호는 기록에 값이 없다, 회수일
+    # 회수일 (확정된 신청에서)
+    open_admin(a, "가상 후보밖손님", ".pickup-panel")
+    est = a.locator(".pickup-panel .hint").first.text_content() or ""
+    check("2차 회수일: 넣기 전에는 어림이 보인다 (또는 확정 전 안내)", "어림" in est or "확정되면" in est, est)
+    pick_day = (start + timedelta(days=370)).isoformat()
+    a.fill("#pickupDate", pick_day)
+    a.click(".pickup-panel button.primary")
+    a.wait_for_selector(".pickup-panel .banner-ok, .pickup-panel .banner-error")
+    check("2차 회수일 저장", a.locator(".pickup-panel .banner-ok").count() == 1, a.locator(".pickup-panel").text_content() or "")
+    cal = cal_text(a)
+    check("2차 회수일: 캘린더 설명에 '■ 회수일: …'", f"■ 회수일: {pick_day}" in cal , cal[:300])
+    c2.goto(link2)
+    c2.reload()
+    c2.wait_for_selector(".status-card")
+    check("2차 회수일: /my 에 보인다 (확정된 신청)", pick_day in (c2.locator(".status-card").text_content() or ""))
+    shot(c2, "cf_16_my_pickup_phone.png", full=False)
+    c2.goto(link2)
+    c2.reload()
+    c2.wait_for_selector(".status-card")
+    c2.click("button:has-text('신청 내용 바꾸기')")
+    c2.wait_for_selector("#floor")
+    check("2차 /my 수정: 층·주차·현관 비밀번호 칸 (예전 값은 비어 있음)", c2.input_value("#floor") == "" and c2.input_value("#doorCode") == "" and c2.locator("#parking").count() == 1)
+    c2.fill("#floor", "B1")
+    c2.fill("#doorCode", "7777*")
+    c2.select_option("#parking", "no")
+    c2.check("input[name=privacyConsent]", force=True)
+    c2.check("input[name=calendarConsent]", force=True)
+    c2.locator(".site-info").scroll_into_view_if_needed()
+    shot(c2, "cf_14_my_edit_site_info_phone.png", full=False)
+    c2.click("button.primary >> text=바꾼 내용 저장")
+    c2.wait_for_selector(".banner-ok")
+    open_admin(a, "가상 후보밖손님", ".sheet")
+    main = a.locator("main").text_content() or ""
+    check("2차 관리 상세: 층 B1 · 현관 비밀번호 · 주차", "B1" in main and "7777*" in (a.locator(".door-code").text_content() or "") and "세울 곳 없음" in main)
+    check("2차 관리 기록: 현관 비밀번호의 값은 남지 않는다 (*** 만)", "7777*" not in (a.locator(".history").text_content() or ""))
+    check("2차 관리: 카톡 문구에 현관 비밀번호가 없다", all("7777*" not in t for t in notices(a)))
+    shot(a, "cf_15_admin_site_info_pc.png")
+
     # ── 8. 예전 신청
     if os.path.exists(LEGACY_FILE):
         legacy = json.load(open(LEGACY_FILE))
         open_admin(a, "가상 예전확정", ".flow")
         check("예전 신청(승인됨): 그대로 입금 대기 · 고객 확정 띠 없음", "입금 대기" in (a.locator(".detail-head").text_content() or "") and a.locator(".proposal-state").count() == 0)
         check("예전 신청: ③ 은 '대표가 승인한 신청: 확정으로 봅니다'", "확정으로 봅니다" in (a.locator("main").text_content() or ""))
+        titles = a.eval_on_selector_all(".cal-list .cal-title", "els => els.map(e => e.textContent)") if a.url.endswith("/admin/calendar") else []
+        if not titles:
+            cal_text(a)
+            titles = a.eval_on_selector_all(".cal-list .cal-title", "els => els.map(e => e.textContent)")
+        plain = [t for t in titles if " · " not in t]
+        check("2차 예전 신청(② v1): 캘린더 제목에 이름·지역이 없다", len(plain) >= 1 and all("가상 예전" not in t for t in titles), str(titles))
         m = phone("192.0.2.215").new_page()
         m.goto(legacy["가상 예전확정"])
         m.wait_for_selector(".status-card")

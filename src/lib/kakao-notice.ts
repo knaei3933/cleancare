@@ -3,6 +3,7 @@ import { bankLine, overseasLines, overseasRemit, OVERSEAS_NOTES, type BankAccoun
 import { yen } from "./estimate";
 import { labelOf, type IntakeOptions } from "./config";
 import { addDays } from "./dates";
+import { feeText } from "./cancel-fee";
 
 /**
  * 대표가 '복사'로 카카오 1:1 채팅에 붙이는 안내 문구 (feat/kakao-flow S2, 한국어).
@@ -56,6 +57,8 @@ export type NoticeOptions = {
   today?: string;
   /** 확정 후 취소 수수료 (배송일 확인 요청에 한 줄) */
   cancelFeeYen?: number;
+  /** 그 수수료가 세금 별도인가 (기본: 세금 별도. 대표의 답) */
+  feeTaxExcluded?: boolean;
 };
 
 export type Notice = { kind: NoticeKind; title: string; text: string };
@@ -160,7 +163,7 @@ export function noticeText(kind: NoticeKind, v: ApplicationView, o: NoticeOption
         a ? `· 지금 확정된 날(${md(a.deliveryDate)} ${slot})은 새 날을 확정하실 때까지 그대로입니다.` : null,
         "",
         "아래 링크에서 취소·변경 조건을 확인하고 [이 일정으로 확정합니다] 를 눌러 주세요. 눌러 주셔야 예약이 확정됩니다.",
-        o.cancelFeeYen !== undefined && o.cancelFeeYen > 0 ? `· 확정 후 고객 사정으로 취소하시면 취소 수수료 ${yen(o.cancelFeeYen)}이 듭니다.` : null,
+        o.cancelFeeYen !== undefined && o.cancelFeeYen > 0 ? `· 확정 후 고객 사정으로 취소하시면 취소 수수료 ${feeText(o.cancelFeeYen, o.feeTaxExcluded ?? true)}이 듭니다.` : null,
         "어려우시면 같은 화면에서 바라는 날을 적어 보내 주세요.",
       ].filter((x): x is string => x !== null);
       break;

@@ -11,6 +11,8 @@ import { FLOW_LABEL_CUSTOMER, lockedAfterPayment, type FlowStage } from "@/src/l
 import { bankLine, loadBank, overseasRemit, type OverseasRemit } from "@/src/lib/bank";
 import { issueLinkCode, linkKeyFromEnv, parseViewToken, unlinkKakao, viewMacMatches } from "@/src/lib/kakao-link";
 import { loadTerms } from "@/src/lib/confirm-terms";
+import { taxIncludedFee } from "@/src/lib/cancel-fee";
+import { loadPrices } from "@/src/lib/estimate";
 import type { CandidateFit } from "@/src/lib/applications";
 
 /** 일본 시간 YYYY-MM-DD HH:mm */
@@ -76,8 +78,10 @@ export type MyView = {
   };
   terms: null | { version: string; title: string; items: string[] };
   calendarConsentCurrent: boolean;
-  /** 확정할 때 동의한 취소 수수료 (예전에 대표가 승인만 한 신청은 null) */
-  agreedCancelFee: number | null;
+  /** 확정할 때 동의한 취소 수수료 (예전에 대표가 승인만 한 신청은 null). taxExcluded = 세금 별도, charged = 세금 포함으로 받는 금액 */
+  agreedCancelFee: null | { fee: number; taxExcluded: boolean; charged: number };
+  /** 회수일 (대표가 넣은 날 = manual, 아니면 배송일 + 렌탈 기간의 어림). 확정된 신청만 */
+  pickup: null | { date: string; manual: boolean };
   /** 확정할 때 동의한 조건 (판·시각·문구). 고객이 다시 볼 수 있게 */
   agreedTerms: null | { version: string; at: string; items: string[] };
 };
@@ -227,7 +231,14 @@ async function toMyView(v: ApplicationView, mode: "full" | "view", inquiries: { 
       : null,
     terms: terms ? { version: terms.version, title: terms.title, items: terms.items } : null,
     calendarConsentCurrent: v.consent.calendar?.version === consent.calendar.version,
-    agreedCancelFee: v.confirmTerms?.cancelFeeYen ?? null,
+    agreedCancelFee: v.confirmTerms
+      ? {
+          fee: v.confirmTerms.cancelFeeYen,
+          taxExcluded: v.confirmTerms.feeTaxExcluded,
+          charged: taxIncludedFee(v.confirmTerms.cancelFeeYen, v.confirmTerms.feeTaxExcluded, (await loadPrices(db)).taxRatePercent),
+        }
+      : null,
+    pickup: v.status === "approved" || v.status === "completed" ? v.pickup : null,
     agreedTerms: v.confirmTerms ? { version: v.confirmTerms.version, at: jst(v.confirmTerms.at), items: v.confirmTerms.items } : null,
     // 고객에게는 날짜·시간대만 보여 준다 (대표 메모·할인 판단은 보이지 않음)
     approved: v.approved && v.status === "approved"

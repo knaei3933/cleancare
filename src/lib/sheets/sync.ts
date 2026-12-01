@@ -1,4 +1,5 @@
 import { FLOW_LABEL } from "../flow";
+import { PARKING_LABEL } from "../validation";
 import { groupCellText } from "../addons";
 import type { Db } from "../db";
 import { estimateStage, type ApplicationService, type ApplicationView, type Fail } from "../applications";
@@ -71,7 +72,11 @@ export type ColumnKey =
   | "billed"
   | "paid"
   | "deliveredAt"
-  | "kakao";
+  | "kakao"
+  | "floor"
+  | "parking"
+  | "doorCode"
+  | "pickup";
 
 /**
  * editable = 시트에서 고칠 수 있는 칸 (머리글 끝에 ✎)
@@ -130,6 +135,11 @@ export const COLUMNS: { key: ColumnKey; header: string; editable?: boolean; adda
   { key: "paid", header: "입금액·일", addable: true },
   { key: "deliveredAt", header: "납품 완료일", addable: true },
   { key: "kakao", header: "카카오 연결", addable: true },
+  // 배송 현장 정보·회수일 (feat/confirm-flow 2차). 읽기만. 현관 비밀번호는 비밀 값이라 시트에는 '입력됨' 만 (값은 관리 화면·캘린더에서)
+  { key: "floor", header: "층", addable: true },
+  { key: "parking", header: "주차", addable: true },
+  { key: "doorCode", header: "현관 비밀번호", addable: true },
+  { key: "pickup", header: "회수일", addable: true },
 ];
 
 const PAYMENT_LABEL: Record<ApplicationView["payment"]["status"], string> = {
@@ -252,6 +262,10 @@ export function rowFor(v: ApplicationView, opts: IntakeOptions): string[] {
     deliveredAt: v.deliveredAt ? jst(v.deliveredAt).slice(0, 10) : "",
     // 키·해시는 쓰지 않는다
     kakao: v.kakaoLinked ? "연결됨" : "",
+    floor: d.floor,
+    parking: [d.parking ? PARKING_LABEL[d.parking] : "", d.parkingNote].filter(Boolean).join(" · "),
+    doorCode: d.doorCode ? "입력됨 (관리 화면에서)" : "",
+    pickup: v.pickup ? (v.pickup.manual ? v.pickup.date : `${v.pickup.date} 무렵 (어림)`) : "",
   };
   return COLUMNS.map((c) => values[c.key]);
 }

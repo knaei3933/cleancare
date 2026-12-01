@@ -6,7 +6,9 @@ import type { ApplicationData } from "@/src/lib/validation";
 import { autoLockText, candidatesText, preferredSlotText, realEstateText } from "@/src/lib/display";
 import { FIELD_LABELS } from "@/src/lib/field-labels";
 import type { DeliveryCandidate } from "@/src/lib/validation";
-import { CANCEL_FEE_NOTICE, confirmedCancelFeeNotice } from "@/src/lib/cancel-fee";
+import { CANCEL_FEE_NOTICE, confirmedCancelFeeNotice, feeText, taxIncludedFee } from "@/src/lib/cancel-fee";
+import { PARKING_LABEL } from "@/src/lib/validation";
+import { PickupPanel } from "./PickupPanel";
 import { loadTerms } from "@/src/lib/confirm-terms";
 import { AdminShell } from "../AdminShell";
 import { CalendarBadge, StatusBadge } from "../StatusBadge";
@@ -42,6 +44,7 @@ const ACTION_LABELS: Record<string, string> = {
   date_proposed: "대표가 배송일을 골라 고객에게 확정 요청",
   customer_confirmed: "고객이 배송일을 확정 (취소·변경 조건 동의)",
   proposal_declined: "고객이 다른 날을 요청",
+  pickup_date_set: "대표가 회수일을 고침",
   link_reissued: "대표가 링크 재발급",
   calendar_error: "캘린더 반영 실패",
   note_changed: "대표가 메모를 고침",
@@ -97,10 +100,12 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
   const linkKey = linkKeyFromEnv(process.env).key;
   const origin = customerOrigin();
   const noticeUrl = linkKey && origin && app.refNo ? `${origin}/my#v=${signViewToken(linkKey, app.refNo, app.accessEpoch, noticeExpiry(now))}` : null;
-  const notices = noticesFor(app, { bank, viewUrl: noticeUrl, options: o, today, cancelFeeYen: terms.cancelFeeYen });
+  const notices = noticesFor(app, { bank, viewUrl: noticeUrl, options: o, today, cancelFeeYen: terms.cancelFeeYen, feeTaxExcluded: terms.feeTaxExcluded });
   // 확정할 때 동의한 수수료 (예전에 대표가 승인만 한 신청은 null → 금액은 대표가 정한다)
-  const agreedFee = app.confirmTerms?.cancelFeeYen ?? null;
-  const feeNotice = agreedFee !== null ? confirmedCancelFeeNotice(agreedFee).admin : CANCEL_FEE_NOTICE.admin;
+  const ct = app.confirmTerms;
+  // 실제로 받는 수수료 (세금 별도로 동의했으면 세금을 더한 금액). 취소 승인 칸의 처음 값
+  const agreedFee = ct ? taxIncludedFee(ct.cancelFeeYen, ct.feeTaxExcluded, prices.taxRatePercent) : null;
+  const feeNotice = ct ? confirmedCancelFeeNotice(ct.cancelFeeYen, ct.feeTaxExcluded, agreedFee!).admin : CANCEL_FEE_NOTICE.admin;
   const proposal = app.proposal;
   const fitText = (f: string) => (f === "outside" ? "고객의 후보일이 아닌 날" : f === "date_only" ? "후보일이지만 다른 시간대" : f === "in" ? "고객의 후보 그대로" : "후보일이 없는 예전 신청");
   const canReschedule = app.status === "approved" && !app.cancelRequested && !app.deliveredAt;
@@ -150,7 +155,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
               ? `${fmt(app.cancelledAt)}에 취소를 승인했습니다. 캘린더 일정은 지웠습니다.`
               : `${fmt(app.cancelledAt)}에 고객이 승인 전에 직접 취소했습니다 (취소 수수료 없음).`}
           </p>
-          {app.cancelFee && <p className="cancel-fee">{agreedFee !== null ? `확정 후의 취소 (동의한 수수료 ${agreedFee.toLocaleString("ja-JP")}엔, 받은 수수료 ${(app.cancelFeeAmount ?? 0).toLocaleString("ja-JP")}엔)` : CANCEL_FEE_NOTICE.admin}</p>}
+          {app.cancelFee && <p className="cancel-fee">{ct ? `확정 후의 취소 (동의한 수수료 ${feeText(ct.cancelFeeYen, ct.feeTaxExcluded)}, 받은 수수료 ${(app.cancelFeeAmount ?? 0).toLocaleString("ja-JP")}엔 (세금 포함))` : CANCEL_FEE_NOTICE.admin}</p>}
         </div>
       )}
       {app.status === "rejected" && (
@@ -219,6 +224,12 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             </dd>
             <dt>엘리베이터</dt>
             <dd>{yn(d.elevator)}</dd>
+            <dt>층</dt>
+            <dd>{d.floor || <span className="muted">(비움)</span>}</dd>
+            <dt>현관 비밀번호</dt>
+            <dd className="door-code">{d.doorCode || <span className="muted">(비움)</span>}</dd>
+            <dt>주차</dt>
+            <dd>{[d.parking ? PARKING_LABEL[d.parking] : "", d.parkingNote].filter(Boolean).join(" · ") || <span className="muted">(비움)</span>}</dd>
             <dt>오토록</dt>
             <dd>{autoLockText(d.autoLock) || <span className="muted">(예전 신청: 묻지 않음)</span>}</dd>
             <dt>카카오톡 ID</dt>
@@ -444,6 +455,16 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
                 adminNote={app.adminNote}
               />
             </details>
+          )}
+
+          {app.status !== "cancelled" && app.status !== "rejected" && (
+            <PickupPanel
+              id={app.id}
+              version={app.version}
+              manual={app.pickup?.manual ? app.pickup.date : ""}
+              estimate={app.pickup && !app.pickup.manual ? app.pickup.date : null}
+              deliveryDate={app.approved?.deliveryDate ?? null}
+            />
           )}
 
           {(app.status === "pending" || app.status === "approved") && !app.deliveredAt && (

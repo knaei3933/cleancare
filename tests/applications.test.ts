@@ -466,9 +466,10 @@ describe("캘린더 일정에 넣는 내용 (개인정보 최소)", () => {
     await svc.approve(res.id, approveInput({ timeSlotId: "pm" }));
     const ev = calendar.events.get(res.id)!;
     const shortId = res.id.slice(0, 8);
-    expect(ev.title).toBe(`입주 배송 #${shortId} 오후`);
+    // feat/confirm-flow 2차 (대표의 답): ② v2 이상이면 제목에 이름·지역
+    expect(ev.title).toBe(`입주 배송 #${shortId} 오후 · 가상 이름표 · 架空区`);
     const all = JSON.stringify(ev);
-    expect(ev.title).not.toContain("가상 이름표");
+    expect(ev.title).not.toContain(res.token);
     expect(ev.description).toContain("이름: 가상 이름표");
     expect(all).not.toContain("secret_contact_77"); // 카카오톡 ID 가 있으면 예전 연락처 칸은 넣지 않는다
     expect(all).not.toContain("가상부동산");

@@ -7,7 +7,8 @@ import { agencyNames } from "./agencies";
 import { validateApplication, withDataDefaults, type ApplicationData, type FieldErrors, type RawForm } from "./validation";
 import { addDays, isIsoDate, todayIn } from "./dates";
 import { buildConsentDocs, calendarTemplateOf, CALENDAR_CONTACT_TEMPLATE, CONSENT_FIELDS, type ConsentDocs } from "./consent";
-import { loadTerms, type ConfirmTerms } from "./confirm-terms";
+import { loadTerms, taxIncludedFee, type ConfirmTerms } from "./confirm-terms";
+import { PARKING_LABEL, SECRET_MASK } from "./validation";
 import { RETENTION_OFF, type RetentionPolicy } from "./retention";
 import { CANCEL_FEE_NOTICE } from "./cancel-fee";
 import { stripControl } from "./text";
@@ -91,7 +92,12 @@ export type ApplicationView = {
   /** 고객이 확정한 시각. 예전에 대표가 승인만 한 신청은 null (그래도 확정으로 본다) */
   customerConfirmedAt: Date | null;
   /** 고객이 확정할 때 동의한 취소·변경 조건 (그때의 판·문구·수수료) */
-  confirmTerms: null | { version: string; at: Date; cancelFeeYen: number; items: string[] };
+  confirmTerms: null | { version: string; at: Date; cancelFeeYen: number; feeTaxExcluded: boolean; items: string[] };
+  /**
+   * 회수일. manual = 대표가 관리 화면에서 넣은 날 (있으면 이것), 없으면 확정된 배송일 + 렌탈 기간의 어림 (estimate).
+   * 배송일·기간이 없으면 null
+   */
+  pickup: null | { date: string; manual: boolean };
 };
 
 /**
@@ -113,7 +119,8 @@ export type ProposalView = {
 };
 
 type ProposalJson = Omit<ProposalView, "proposedAt" | "declined"> & { proposedAt: string; declined: null | { at: string; message: string } };
-type TermsJson = { cancelFeeYen: number; items: string[] };
+/** feeTaxExcluded 가 없는 것(세금 표시 전에 확정한 것)은 그때 본 글 그대로 세금 포함으로 읽는다 */
+type TermsJson = { cancelFeeYen: number; feeTaxExcluded?: boolean; items: string[] };
 
 /** 제안의 날이 고객의 후보와 맞는가 */
 export function candidateFit(candidates: { date: string; slots: string[] }[], date: string, slot: string): CandidateFit {
@@ -259,6 +266,7 @@ type Row = {
   confirm_terms_version: string | null;
   confirm_terms_at: Date | null;
   confirm_terms: TermsJson | null;
+  pickup_date: string | null;
 };
 
 type EstimateJson = Omit<EstimateView, "issuedAt" | "agreedAt"> & { issuedAt: string; agreedAt: string | null };
@@ -274,7 +282,8 @@ const COLS = `id, status, change_requested, cancel_requested, cancel_requested_a
   ref_no, payment_status, payment_amount, payment_due_date::text as payment_due_date, paid_amount, paid_on::text as paid_on, paid_note,
   payment_confirmed_at, delivered_at, completed_at, cancel_fee_amount, refund_amount, refunded_at, access_epoch,
   exists (select 1 from kakao_links k where k.application_id = applications.id) as kakao_linked,
-  date_proposal, proposal_seq, customer_confirmed_at, confirm_terms_version, confirm_terms_at, confirm_terms`;
+  date_proposal, proposal_seq, customer_confirmed_at, confirm_terms_version, confirm_terms_at, confirm_terms,
+  pickup_date::text as pickup_date`;
 
 function toProposal(j: ProposalJson | null): ProposalView | null {
   if (!j) return null;
@@ -294,6 +303,24 @@ const LEGACY_SLOT_STARTS: Record<string, string> = { pm1: "12:00", pm2: "15:00",
 
 /** Google 캘린더 설명의 길이 (API 의 한도 8,192자보다 조금 작게) */
 export const CALENDAR_DESCRIPTION_MAX = 8000;
+/** 캘린더 제목의 길이 (휴대폰 달력에서 읽을 만큼) */
+export const CALENDAR_TITLE_MAX = 80;
+/** 현관 비밀번호를 캘린더에 넣어도 되는 ② 의 첫 틀 번호 */
+const CALENDAR_DOOR_TEMPLATE = 3;
+
+const clip = (t: string, n: number) => (Array.from(t).length <= n ? t : `${Array.from(t).slice(0, n - 1).join("")}…`);
+
+/**
+ * 제목에 넣는 지역: 주소에서 도·도·부·현을 떼고 첫 시·구·정·촌까지 (예: 東京都新宿区西新宿1-2-3 → 新宿区, 大阪府大阪市北区… → 大阪市).
+ * 모르는 모양이면 앞의 8자. 비면 ""
+ */
+export function areaOf(addressJa: string): string {
+  const a = addressJa.trim().replace(/^(東京都|北海道|京都府|大阪府|.{2,3}県)/, "");
+  if (!a) return "";
+  // 市·区를 먼저 (東村山市 이 '東村' 으로 잘리지 않게), 없으면 町·村 (郡 ○○町 등)
+  const m = /^(.{1,8}?[市区])/.exec(a) ?? /^(.{1,10}?[町村])/.exec(a);
+  return m ? m[1] : clip(a, 8);
+}
 
 /** 회수 예정일 = 배송일 + 렌탈 기간 (기간 id 가 "<n>y" 일 때만. 예전 신청·모르는 기간은 null) */
 export function pickupDate(deliveryDate: string, term: string): string | null {
@@ -380,7 +407,21 @@ function toView(r: Row): ApplicationView {
     customerConfirmedAt: r.customer_confirmed_at,
     confirmTerms:
       r.confirm_terms_version && r.confirm_terms_at && r.confirm_terms
-        ? { version: r.confirm_terms_version, at: r.confirm_terms_at, cancelFeeYen: r.confirm_terms.cancelFeeYen, items: r.confirm_terms.items }
+        ? {
+            version: r.confirm_terms_version,
+            at: r.confirm_terms_at,
+            cancelFeeYen: r.confirm_terms.cancelFeeYen,
+            feeTaxExcluded: r.confirm_terms.feeTaxExcluded ?? false,
+            items: r.confirm_terms.items,
+          }
+        : null,
+    pickup: r.pickup_date
+      ? { date: r.pickup_date, manual: true }
+      : r.approved_delivery_date
+        ? (() => {
+            const d = pickupDate(r.approved_delivery_date, withDataDefaults(r.data).rentalTerm);
+            return d ? { date: d, manual: false } : null;
+          })()
         : null,
   };
 }
@@ -403,6 +444,8 @@ function diff(a: ApplicationData, b: ApplicationData) {
   for (const k of Object.keys(b) as (keyof ApplicationData)[]) {
     if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) changes[k] = { from: a[k], to: b[k] };
   }
+  // 현관 비밀번호는 비밀 값: 기록에는 바뀐 것만 (값은 남기지 않는다)
+  if (changes.doorCode) changes.doorCode = { from: a.doorCode ? SECRET_MASK : "", to: b.doorCode ? SECRET_MASK : "" };
   return changes;
 }
 
@@ -827,7 +870,7 @@ export class ApplicationService {
          confirm_terms = case when $11 then $13::jsonb else confirm_terms end
        where id = $1`,
       [row.id, p.deliveryDate, p.timeSlotId, p.discountApplied, p.upgradeApplied, p.adminNote, now, startPayment, agreed, due,
-        t !== null, t?.version ?? null, t ? JSON.stringify({ cancelFeeYen: t.cancelFeeYen, items: t.items }) : null],
+        t !== null, t?.version ?? null, t ? JSON.stringify({ cancelFeeYen: t.cancelFeeYen, feeTaxExcluded: t.feeTaxExcluded, items: t.items }) : null],
     );
     return { paymentAmount: startPayment ? agreed : null, paymentDueDate: startPayment ? due : null };
   }
@@ -955,6 +998,7 @@ export class ApplicationService {
         fit: p.fit,
         termsVersion: terms.version,
         cancelFeeYen: terms.cancelFeeYen,
+        feeTaxExcluded: terms.feeTaxExcluded,
         ...(row.status === "approved" ? { reschedule: { from: row.approved_delivery_date, fromSlot: row.approved_time_slot } } : {}),
         ...(row.estimate ? { estimateVersion: row.estimate.version, estimateTotal: row.estimate.total } : {}),
         ...(result.paymentAmount !== null ? { paymentAmount: result.paymentAmount, paymentDueDate: result.paymentDueDate } : {}),
@@ -1067,7 +1111,11 @@ export class ApplicationService {
       // 입금이 확인된 신청: 환불액 = 입금액 - 취소 수수료 (거절은 수수료 0). 환불은 대표가 직접 이체한 뒤 '환불 완료'
       const paid = row.payment_status === "confirmed" ? (row.paid_amount ?? 0) : null;
       // feat/confirm-flow: 고객이 확정할 때 동의한 수수료가 있으면, 대표가 금액을 넣지 않은 취소(시트 등)는 그 금액으로
-      if (to === "cancelled" && feeAmount === null && row.cancel_fee && row.confirm_terms) feeAmount = row.confirm_terms.cancelFeeYen;
+      // 세금 별도로 동의한 금액이면 세금을 더한 금액을 받는다 (대표의 답: 20,000엔은 세금 별도)
+      if (to === "cancelled" && feeAmount === null && row.cancel_fee && row.confirm_terms) {
+        const { taxRatePercent } = await loadPrices(tx);
+        feeAmount = taxIncludedFee(row.confirm_terms.cancelFeeYen, row.confirm_terms.feeTaxExcluded ?? false, taxRatePercent);
+      }
       if (paid !== null && to === "cancelled" && feeAmount === null) {
         return fail("INVALID", meta.via === "sheet" ? "입금이 확인된 신청의 취소는 관리 화면에서 수수료를 넣어 승인해 주세요." : "취소 수수료(엔)를 넣어 주세요. 없으면 0.");
       }
@@ -1295,6 +1343,33 @@ export class ApplicationService {
   }
 
   /** 환불 완료 (대표가 직접 이체한 뒤). 환불 대기일 때만 */
+  /**
+   * 회수일을 대표가 넣는다 (대표의 답). null(빈 칸)이면 지워서 '배송일 + 렌탈 기간' 의 어림으로 되돌린다.
+   * 끝난(취소·거절) 신청은 안 된다. 확정된 배송일이 있으면 그 뒤의 날만. 캘린더 설명·/my·시트에 나간다
+   */
+  async setPickupDate(id: string, expectedVersion: number, date: string | null): Promise<{ ok: true; changed: boolean } | Fail> {
+    if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+    if (date !== null && !isIsoDate(date)) return fail("INVALID", "회수일을 골라 주세요.");
+    const now = this.clock.now();
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; changed: boolean } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where id = $1 for update`, [id]);
+      if (!row) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+      if (row.status === "cancelled" || row.status === "rejected") return fail("CLOSED", "취소·거절된 신청입니다.");
+      if (row.version !== expectedVersion) return fail("VERSION_CONFLICT", "보는 사이에 신청이 바뀌었습니다. 새로고침한 뒤 다시 해 주세요.");
+      if (date !== null && row.approved_delivery_date && date <= row.approved_delivery_date) {
+        return fail("INVALID", `회수일은 배송일(${row.approved_delivery_date}) 뒤로 골라 주세요.`);
+      }
+      if ((row.pickup_date ?? null) === date) return { ok: true, changed: false };
+      await tx.query("update applications set pickup_date = $2, version = version + 1, updated_at = $3 where id = $1", [id, date, now]);
+      await this.log(tx, id, now, "admin", "pickup_date_set", { from: row.pickup_date, to: date });
+      return { ok: true, changed: true };
+    });
+    if (!res.ok || !res.changed) return res;
+    await this.syncCalendar(id);
+    this.changed(id);
+    return res;
+  }
+
   async markRefunded(id: string, expectedVersion: number): Promise<{ ok: true } | Fail> {
     return this.adminStep(id, expectedVersion, "refunded", (row) => {
       if (row.payment_status !== "refund_pending") return fail("NOT_REFUND_PENDING", "환불 대기 중인 신청이 아닙니다.");
@@ -1564,11 +1639,15 @@ export class ApplicationService {
     const unpaid = view.status === "approved" && view.payment.status === "awaiting" ? `${UNPAID_MARK} ` : "";
     const mark = (view.cancelRequested ? `${CANCEL_MARK} ` : view.changeRequested ? `${CHANGE_MARK} ` : "") + unpaid;
     const no = view.id.slice(0, 8);
-    const title = `${mark}입주 배송 #${no} ${slot?.short ?? "종일"}`;
-    const base = (process.env.APP_BASE_URL ?? "").replace(/\/+$/, "");
     const contactOk = calendarTemplateOf(view.consent.calendar?.version) >= CALENDAR_CONTACT_TEMPLATE;
+    // 현관 비밀번호는 ② v3 (그 항목을 적은 판) 이상으로 동의한 신청만
+    const doorOk = calendarTemplateOf(view.consent.calendar?.version) >= CALENDAR_DOOR_TEMPLATE;
+    // 제목: 번호·시간대 + (② v2 이상이면) 이름·지역 (대표의 답). 길면 자른다
+    const who = contactOk ? [clip(d.name, 20), areaOf(d.addressJa)].filter(Boolean).join(" · ") : "";
+    const title = clip(`${mark}입주 배송 #${no} ${slot?.short ?? "종일"}${who ? ` · ${who}` : ""}`, CALENDAR_TITLE_MAX);
+    const base = (process.env.APP_BASE_URL ?? "").replace(/\/+$/, "");
     const p = view.proposal;
-    const pickup = pickupDate(a.deliveryDate, d.rentalTerm);
+    const pickup = view.pickup;
     const extra = groupCellText(d, o, "extraAppliances");
     const furniture = groupCellText(d, o, "rentalFurniture");
     const pay = view.payment;
@@ -1598,8 +1677,11 @@ export class ApplicationService {
       "■ 배송지",
       `주소: ${d.postalCode ? `〒${d.postalCode} ` : ""}${d.addressJa}`,
       `맨션·호실: ${d.buildingNameJa} ${d.roomNumber}`,
+      d.floor ? `층: ${d.floor}` : null,
       `엘리베이터: ${d.elevator ? "있음" : "없음"}`,
       d.autoLock ? `오토록: ${autoLockText(d.autoLock)}` : null,
+      d.doorCode && doorOk ? `현관 비밀번호: ${d.doorCode}` : null,
+      d.parking || d.parkingNote ? `주차: ${[d.parking ? PARKING_LABEL[d.parking] : "", d.parkingNote].filter(Boolean).join(" · ")}` : null,
       "■ 물품",
       `서비스: ${labelOf(o.serviceTypes, d.serviceType)}`,
       // 예전 신청(기간 없음)은 줄을 넣지 않는다
@@ -1612,7 +1694,11 @@ export class ApplicationService {
       `자전거: ${d.bicycle ? "O" : "X"}`,
       d.otherExtras ? `기타: ${d.otherExtras}` : null,
       `할인 적용: ${a.discountApplied ? "적용" : "미적용"} / 용량 업: ${a.upgradeApplied ? "적용" : "미적용"}`,
-      pickup ? `■ 회수 예정: ${pickup} 무렵 (배송일 + 렌탈 ${labelOf(o.rentalTerms, d.rentalTerm)}. 날짜는 따로 연락)` : null,
+      pickup
+        ? pickup.manual
+          ? `■ 회수일: ${pickup.date}`
+          : `■ 회수 예정: ${pickup.date} 무렵 (배송일 + 렌탈 ${labelOf(o.rentalTerms, d.rentalTerm)}. 날짜는 따로 연락)`
+        : null,
       `■ ${payLine}`,
       // 고객이 동의한 견적의 합계
       view.estimate && view.estimate.agreedVersion === view.estimate.version

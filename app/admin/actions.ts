@@ -193,9 +193,25 @@ export async function saveBankAction(prev: StepState, fd: FormData): Promise<Ste
 export async function saveTermsAction(prev: StepState, fd: FormData): Promise<StepState> {
   await requireAdminOrRedirect();
   const { db } = await ctx();
-  const res = await saveTerms(db, { cancelFeeYen: fd.get("cancelFeeYen"), lines: String(fd.get("lines") ?? "") }, new Date());
+  const res = await saveTerms(
+    db,
+    { cancelFeeYen: fd.get("cancelFeeYen"), feeTaxExcluded: fd.get("feeTaxExcluded") === "yes", lines: String(fd.get("lines") ?? "") },
+    new Date(),
+  );
   revalidatePath("/admin/settings");
   return res.ok
     ? { seq: prev.seq + 1, ok: true, message: `저장했습니다 (판 ${res.terms.version}). 이제부터 확정하는 고객에게 이 조건이 보입니다.` }
     : { seq: prev.seq + 1, ok: false, message: res.message };
+}
+
+/** 회수일 (대표가 넣는다. 비우면 '배송일 + 렌탈 기간' 의 어림으로) */
+export async function savePickupAction(prev: StepState, fd: FormData): Promise<StepState> {
+  await requireAdminOrRedirect();
+  const { svc } = await ctx();
+  const id = String(fd.get("id") ?? "");
+  const raw = String(fd.get("pickupDate") ?? "").trim();
+  const res = await svc.setPickupDate(id, Number(fd.get("version")), fd.get("clear") === "yes" || raw === "" ? null : raw);
+  revalidatePath(`/admin/${id}`);
+  if (!res.ok) return { seq: prev.seq + 1, ok: false, message: res.message };
+  return { seq: prev.seq + 1, ok: true, message: res.changed ? "회수일을 저장했습니다. 캘린더·고객 화면·시트에 나갑니다." : "바뀐 것이 없습니다." };
 }

@@ -84,7 +84,9 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
 
   const closed = view.status === "cancelled" || view.status === "rejected" || view.status === "completed";
   // 확정할 때 동의한 수수료가 있으면 그 금액, 예전(대표가 승인만 한) 신청은 '금액은 대표가 연락'
-  const feeText = view.agreedCancelFee !== null ? confirmedCancelFeeNotice(view.agreedCancelFee).customer : CANCEL_FEE_NOTICE.customer;
+  const feeText = view.agreedCancelFee
+    ? confirmedCancelFeeNotice(view.agreedCancelFee.fee, view.agreedCancelFee.taxExcluded, view.agreedCancelFee.charged).customer
+    : CANCEL_FEE_NOTICE.customer;
   const isView = view.mode === "view";
   const reload = () => (isView ? refreshView(viewLink) : refresh(token));
   const stageCard: Partial<Record<MyView["stage"], { cls: string; text: string; body: string | null }>> = {
@@ -145,6 +147,11 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
           </p>
         )}
         {view.approved && !view.cancelRequested && status.body && view.stage === "payment_awaiting" && <p>{status.body}</p>}
+        {view.pickup && !view.cancelRequested && (
+          <p className="muted my-pickup">
+            회수 {view.pickup.manual ? `일 ${view.pickup.date}` : `예정 ${view.pickup.date} 무렵 (날짜는 따로 연락드립니다)`}
+          </p>
+        )}
         <p className="my-ref">
           신청 번호 <b>{view.refNo}</b>
         </p>

@@ -20,6 +20,15 @@ export type ApplicationData = {
    */
   autoLock: AutoLock | "";
   /**
+   * feat/confirm-flow (대표의 답): 배송 현장용, 모두 선택. 예전 신청은 "".
+   * floor = 층 (예: "3", "B1"), doorCode = 현관(오토록) 비밀번호 — 비밀 값: 기록·카카오 문구·AI 에 넣지 않는다 (관리 화면·캘린더에만),
+   * parking = 주차 (PARKING 의 id), parkingNote = 주차 메모
+   */
+  floor: string;
+  doorCode: string;
+  parking: Parking | "";
+  parkingNote: string;
+  /**
    * 예전의 "연락처" 한 칸 (form-v3 전의 신청). 새 신청은 "" (카카오톡 ID·전화번호로 나눠 받는다).
    * 예전 신청을 고쳐도 이 값은 그대로 남는다.
    */
@@ -85,6 +94,12 @@ export const ANY_TIME_SLOT = "any";
 export const REAL_ESTATE_VIA = ["agency", "direct"] as const;
 
 export const AUTO_LOCK = ["yes", "no", "unknown"] as const;
+/** 주차: 건물에 세울 수 있음 / 근처 유료 주차장 / 없음 / 잘 모름 */
+export const PARKING = ["yes", "paid_nearby", "no", "unknown"] as const;
+export type Parking = (typeof PARKING)[number];
+export const PARKING_LABEL: Record<Parking, string> = { yes: "건물에 세울 수 있음", paid_nearby: "근처 유료 주차장", no: "세울 곳 없음", unknown: "잘 모름" };
+/** 현관 비밀번호를 기록·변경 내역에 남길 때의 표시 */
+export const SECRET_MASK = "***";
 export type AutoLock = (typeof AUTO_LOCK)[number];
 
 /**
@@ -138,6 +153,10 @@ export function withDataDefaults(d: ApplicationData): ApplicationData {
     ...d,
     postalCode: old.postalCode ?? "",
     autoLock: old.autoLock ?? "",
+    floor: typeof old.floor === "string" ? old.floor : "",
+    doorCode: typeof old.doorCode === "string" ? old.doorCode : "",
+    parking: old.parking ?? "",
+    parkingNote: typeof old.parkingNote === "string" ? old.parkingNote : "",
     contact: old.contact ?? "",
     kakaoId: old.kakaoId ?? "",
     phone: old.phone ?? "",
@@ -299,6 +318,17 @@ export function validateApplication(
   const phone = phoneRaw ? normalizePhone(phoneRaw) : "";
   if (phone === null) e.phone = "전화번호는 숫자와 -, + 만으로 적어 주세요 (예: 090-1234-5678). 없으면 비워 두세요.";
 
+  // 배송 현장용 (모두 선택). 층: 전각 숫자는 반각으로, 10자까지. 현관 비밀번호: 30자까지 (비밀 값)
+  const floor = str(raw.floor).replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  if (floor.length > 10) e.floor = "층은 10자 이내로 적어 주세요 (예: 3, B1).";
+  const doorCode = str(raw.doorCode);
+  if (doorCode.length > 30) e.doorCode = "현관 비밀번호는 30자 이내로 적어 주세요.";
+  const parkingRaw = str(raw.parking);
+  const parking = (PARKING as readonly string[]).includes(parkingRaw) ? (parkingRaw as Parking) : "";
+  if (parkingRaw && !parking) e.parking = "주차를 목록에서 골라 주세요.";
+  const parkingNote = str(raw.parkingNote);
+  if (parkingNote.length > MAX_SHORT) e.parkingNote = `${MAX_SHORT}자 이내로 적어 주세요.`;
+
   const value: ApplicationData = {
     moveInDate,
     name: required("name"),
@@ -308,6 +338,10 @@ export function validateApplication(
     roomNumber: required("roomNumber", 50),
     elevator: bool("elevator"),
     autoLock,
+    floor,
+    doorCode,
+    parking,
+    parkingNote,
     contact: previous?.contact ?? "",
     kakaoId,
     phone: phone ?? phoneRaw,

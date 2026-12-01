@@ -42,7 +42,7 @@ export default async function SettingsPage() {
           ))}
         </ul>
       </div>
-      <TermsForm fee={terms.cancelFeeYen} lines={terms.lines} maxLines={TERMS_LIMITS.lines} maxChars={TERMS_LIMITS.lineChars} />
+      <TermsForm fee={terms.cancelFeeYen} taxExcluded={terms.feeTaxExcluded} lines={terms.lines} maxLines={TERMS_LIMITS.lines} maxChars={TERMS_LIMITS.lineChars} />
     </AdminShell>
   );
 }

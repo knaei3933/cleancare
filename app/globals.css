@@ -488,3 +488,6 @@ button.big { width: 100%; min-height: 56px; font-size: 1.0625rem; }
 .terms-agreed { margin: 4px 0 0; padding-left: 1.2em; font-size: 0.875rem; }
 .reschedule-box summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }
 .reschedule-box .approve { border: 0; padding: 0; box-shadow: none; }
+.site-info { margin: 8px 0 14px; padding: 12px; border: 1px dashed var(--line); border-radius: var(--radius-s); }
+.site-info .label { margin: 0 0 8px; font-weight: 700; }
+.site-info select { min-height: 44px; }

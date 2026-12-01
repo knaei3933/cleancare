@@ -281,6 +281,8 @@ alter table applications add column if not exists customer_confirmed_at timestam
 alter table applications add column if not exists confirm_terms_version text;
 alter table applications add column if not exists confirm_terms_at timestamptz;
 alter table applications add column if not exists confirm_terms jsonb;
+-- 대표가 관리 화면에서 넣은 회수일 (없으면 배송일 + 렌탈 기간의 어림)
+alter table applications add column if not exists pickup_date date;
 
 -- 개발용 가짜 캘린더 (실제 Google 에 연결하기 전 화면 확인용)
 create table if not exists dev_calendar_events (

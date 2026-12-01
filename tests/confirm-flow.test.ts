@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { approveInput, FIXED_NOW, sampleForm, setup } from "./helpers";
-import { ApplicationService, CALENDAR_DESCRIPTION_MAX, candidateFit, pickupDate, UNPAID_MARK } from "../src/lib/applications";
+import { ApplicationService, areaOf, CALENDAR_DESCRIPTION_MAX, CALENDAR_TITLE_MAX, candidateFit, pickupDate, UNPAID_MARK } from "../src/lib/applications";
+import { COLUMNS, rowFor } from "../src/lib/sheets/sync";
 import { loadOptions } from "../src/lib/config";
 import { buildTerms, DEFAULT_TERMS, loadTerms, saveTerms, validateTerms } from "../src/lib/confirm-terms";
 import { calendarTemplateOf, CALENDAR_CONTACT_TEMPLATE } from "../src/lib/consent";
@@ -60,7 +61,7 @@ describe("대표가 배송일을 고르면 → 고객 확정 전에는 확정이
     expect(ns.map((n) => n.kind)).toEqual(["date_proposal"]);
     expect(ns[0].text).toContain("12월 7일(월) 오전");
     expect(ns[0].text).toContain("[이 일정으로 확정합니다]");
-    expect(ns[0].text).toContain("취소 수수료 20,000엔");
+    expect(ns[0].text).toContain("취소 수수료 20,000엔 (세금 별도)이 듭니다");
     expect(ns[0].text).not.toContain("계좌");
     expect((await w.svc.history(r.id)).map((h) => h.action)).toContain("date_proposed");
   });
@@ -121,11 +122,12 @@ describe("고객의 확정: 조건에 동의해야 한다", () => {
     expect(v.customerConfirmedAt).toEqual(new Date("2026-12-01T03:00:00Z"));
     expect(v.payment).toMatchObject({ status: "awaiting", amount: 49500, dueDate: "2026-12-04" });
     const t = buildTerms(DEFAULT_TERMS);
-    expect(v.confirmTerms).toEqual({ version: t.version, at: new Date("2026-12-01T03:00:00Z"), cancelFeeYen: 20000, items: t.items });
-    expect(v.confirmTerms!.items[0]).toBe("확정 후 고객 사정으로 취소: 취소 수수료 20,000엔");
+    expect(v.confirmTerms).toEqual({ version: t.version, at: new Date("2026-12-01T03:00:00Z"), cancelFeeYen: 20000, feeTaxExcluded: true, items: t.items });
+    expect(v.confirmTerms!.items[0]).toBe("확정 후 고객 사정으로 취소: 취소 수수료 20,000엔 (세금 별도)");
+    expect(v.confirmTerms!.items).toContain("입금하신 뒤에 취소하시면, 입금하신 금액에서 취소 수수료(세금 포함)를 뺀 나머지를 돌려 드립니다.");
     const h = (await w.svc.history(r.id)).find((x) => x.action === "customer_confirmed")!;
     expect(h.actor).toBe("customer");
-    expect(h.detail).toMatchObject({ seq: 1, termsVersion: t.version, cancelFeeYen: 20000, deliveryDate: "2026-12-07" });
+    expect(h.detail).toMatchObject({ seq: 1, termsVersion: t.version, cancelFeeYen: 20000, feeTaxExcluded: true, deliveryDate: "2026-12-07" });
     const ev = w.calendar.events.get(r.id)!;
     expect(ev.title.startsWith(`${UNPAID_MARK} `)).toBe(true);
     expect(ev.date).toBe("2026-12-07");
@@ -186,7 +188,7 @@ describe("고객의 확정: 조건에 동의해야 한다", () => {
     await propose(w, r.id);
     expect(await w.svc.confirmByCustomer(r.token, await confirmArgs(w, r.id))).toMatchObject({ ok: false, code: "TERMS_REQUIRED" });
     const cur = w.svc.consentDocs().calendar.version;
-    expect(calendarTemplateOf(cur)).toBe(CALENDAR_CONTACT_TEMPLATE);
+    expect(calendarTemplateOf(cur)).toBeGreaterThanOrEqual(CALENDAR_CONTACT_TEMPLATE);
     expect(await w.svc.confirmByCustomer(r.token, await confirmArgs(w, r.id, { calendarConsentVersion: cur }))).toEqual({ ok: true });
     const v = await view(w, r.id);
     expect(v.consent.calendar!.version).toBe(cur);
@@ -270,7 +272,7 @@ describe("취소: 확정 전은 무료, 확정 후는 동의한 수수료 (2만�
     expect(v.cancelFee).toBe(false);
   });
 
-  it("확정 후의 취소: 요청 → 대표가 금액을 넣지 않으면 동의한 20,000엔 · 입금 후면 환불 = 입금 - 20,000", async () => {
+  it("확정 후의 취소: 요청 → 대표가 금액을 넣지 않으면 동의한 20,000엔 (세금 별도) = 22,000엔 · 입금 후면 환불 = 입금 - 22,000", async () => {
     const w = await world();
     const r = await agreed(w);
     await propose(w, r.id);
@@ -282,9 +284,9 @@ describe("취소: 확정 전은 무료, 확정 후는 동의한 수수료 (2만�
     expect(await w.svc.approveCancel(r.id, v.version, { via: "sheet" })).toEqual({ ok: true });
     v = await view(w, r.id);
     expect(v.status).toBe("cancelled");
-    expect(v.cancelFeeAmount).toBe(20000);
+    expect(v.cancelFeeAmount).toBe(22000);
     expect(w.calendar.events.has(r.id)).toBe(false);
-    expect(confirmedCancelFeeNotice(20000).customer).toContain("20,000엔");
+    expect(confirmedCancelFeeNotice(20000, true, 22000).customer).toContain("20,000엔 (세금 별도), 세금 포함 22,000엔");
 
     const r2 = await agreed(w);
     await propose(w, r2.id);
@@ -295,8 +297,8 @@ describe("취소: 확정 전은 무료, 확정 후는 동의한 수수료 (2만�
     v = await view(w, r2.id);
     expect(await w.svc.approveCancel(r2.id, v.version, {}, null)).toEqual({ ok: true });
     v = await view(w, r2.id);
-    expect(v.cancelFeeAmount).toBe(20000);
-    expect(v.payment).toMatchObject({ status: "refund_pending", refundAmount: 29500 });
+    expect(v.cancelFeeAmount).toBe(22000);
+    expect(v.payment).toMatchObject({ status: "refund_pending", refundAmount: 27500 });
   });
 
   it("나중에 설정의 수수료를 바꿔도 이미 확정한 고객의 조건은 그대로", async () => {
@@ -305,13 +307,13 @@ describe("취소: 확정 전은 무료, 확정 후는 동의한 수수료 (2만�
     await propose(w, r.id);
     await w.svc.confirmByCustomer(r.token, await confirmArgs(w, r.id));
     const old = (await view(w, r.id)).confirmTerms!.version;
-    expect((await saveTerms(w.db, { cancelFeeYen: "30,000", lines: "새 조건 한 줄" }, FIXED_NOW)).ok).toBe(true);
+    expect((await saveTerms(w.db, { cancelFeeYen: "30,000", feeTaxExcluded: false, lines: "새 조건 한 줄" }, FIXED_NOW)).ok).toBe(true);
     const now = await loadTerms(w.db);
     expect(now.version).not.toBe(old);
-    expect(now.items).toEqual(["확정 후 고객 사정으로 취소: 취소 수수료 30,000엔", "새 조건 한 줄"]);
+    expect(now.items).toEqual(["확정 후 고객 사정으로 취소: 취소 수수료 30,000엔 (세금 포함)", "새 조건 한 줄"]); // 체크 칸 없이 보내면(false) 세금 포함
     await w.svc.cancelByCustomer(r.token);
     await w.svc.approveCancel(r.id, (await view(w, r.id)).version, { via: "sheet" });
-    expect((await view(w, r.id)).cancelFeeAmount).toBe(20000);
+    expect((await view(w, r.id)).cancelFeeAmount).toBe(22000);
   });
 });
 
@@ -388,8 +390,8 @@ describe("설정·작은 함수", () => {
     expect(validateTerms({ cancelFeeYen: "2000000", lines: "" }).ok).toBe(false);
     expect(validateTerms({ cancelFeeYen: "0", lines: Array(11).fill("x").join("\n") }).ok).toBe(false);
     expect(validateTerms({ cancelFeeYen: "0", lines: "x".repeat(201) }).ok).toBe(false);
-    expect(validateTerms({ cancelFeeYen: "20,000엔", lines: "a\n\n b \n" })).toEqual({ ok: true, value: { cancelFeeYen: 20000, lines: ["a", "b"] } });
-    expect(buildTerms({ cancelFeeYen: 0, lines: [] }).items).toEqual(["확정 후 고객 사정으로 취소: 취소 수수료 없음"]);
+    expect(validateTerms({ cancelFeeYen: "20,000엔", lines: "a\n\n b \n" })).toEqual({ ok: true, value: { cancelFeeYen: 20000, feeTaxExcluded: true, lines: ["a", "b"] } });
+    expect(buildTerms({ cancelFeeYen: 0, feeTaxExcluded: true, lines: [] }).items).toEqual(["확정 후 고객 사정으로 취소: 취소 수수료 없음"]);
     expect(buildTerms(DEFAULT_TERMS).version).toMatch(/^terms-v1-[0-9a-f]{12}$/);
     expect(buildTerms({ ...DEFAULT_TERMS, cancelFeeYen: 20001 }).version).not.toBe(buildTerms(DEFAULT_TERMS).version);
   });
@@ -408,5 +410,105 @@ describe("카카오 [내 신청] 카드", () => {
     await propose(w, r.id);
     const v = await view(w, r.id);
     expect(summaryLines(v, "계좌는 별도 안내")).toContain("배송일 2026-12-07 확인 요청 · [자세히 보기] 에서 확정해 주세요.");
+  });
+});
+
+describe("2차 (대표의 답): 제목의 이름·지역 · 배송 현장 정보 · 현관 비밀번호는 비밀 · 회수일", () => {
+  const SITE = { floor: "３", doorCode: "1234#", parking: "paid_nearby", parkingNote: "건물 앞 10분 OK (가상)" };
+  const col = (k: string) => COLUMNS.findIndex((c) => c.key === k);
+
+  it("지역: 도·부·현을 떼고 첫 시·구 (없으면 정·촌)", () => {
+    expect(areaOf("東京都新宿区西新宿1-2-3")).toBe("新宿区");
+    expect(areaOf("大阪府大阪市北区梅田9-8-7")).toBe("大阪市");
+    expect(areaOf("東京都東村山市本町1")).toBe("東村山市");
+    expect(areaOf("神奈川県横浜市中区1")).toBe("横浜市");
+    expect(areaOf("東京都西多摩郡瑞穂町1")).toBe("西多摩郡瑞穂町");
+    expect(areaOf("")).toBe("");
+  });
+
+  it("제목: '#번호 시간대 · 이름 · 지역' (② v1 의 신청은 이름·지역 없음), 80자 안", async () => {
+    const w = await world();
+    const r = await agreed(w);
+    await propose(w, r.id);
+    await w.svc.confirmByCustomer(r.token, await confirmArgs(w, r.id));
+    const v = await view(w, r.id);
+    const ev = w.calendar.events.get(r.id)!;
+    expect(ev.title).toBe(`${UNPAID_MARK} 입주 배송 #${r.id.slice(0, 8)} 오전 · 테스트 홍길동 · 架空区`);
+    const old = w.svc.buildEvent({ ...v, consent: { ...v.consent, calendar: { version: "calendar-v1-aaaaaaaaaaaa", at: new Date() } } });
+    expect(old.title).toBe(`${UNPAID_MARK} 입주 배송 #${r.id.slice(0, 8)} 오전`);
+    const long = w.svc.buildEvent({ ...v, data: { ...v.data, name: "가".repeat(200) } });
+    expect(Array.from(long.title).length).toBeLessThanOrEqual(CALENDAR_TITLE_MAX);
+  });
+
+  it("층·현관 비밀번호·주차 (모두 선택): 저장·캘린더 설명. 비워도 된다", async () => {
+    const w = await world();
+    const blank = await w.svc.submit(sampleForm());
+    expect(blank.ok).toBe(true);
+    const r = await agreed(w, SITE);
+    let v = await view(w, r.id);
+    expect(v.data).toMatchObject({ floor: "3", doorCode: "1234#", parking: "paid_nearby", parkingNote: "건물 앞 10분 OK (가상)" });
+    expect((await w.svc.submit(sampleForm({ floor: "x".repeat(11) }))).ok).toBe(false);
+    expect((await w.svc.submit(sampleForm({ parking: "helipad" }))).ok).toBe(false);
+    await propose(w, r.id);
+    await w.svc.confirmByCustomer(r.token, await confirmArgs(w, r.id));
+    v = await view(w, r.id);
+    const d = w.calendar.events.get(r.id)!.description;
+    for (const t of ["층: 3", "현관 비밀번호: 1234#", "주차: 근처 유료 주차장 · 건물 앞 10분 OK (가상)"]) expect(d).toContain(t);
+    // ② v2 (현관 비밀번호를 적기 전의 판) 의 일정에는 비밀번호를 넣지 않는다
+    const v2 = w.svc.buildEvent({ ...v, consent: { ...v.consent, calendar: { version: "calendar-v2-a40f59f36f4f", at: new Date() } } });
+    expect(v2.description).not.toContain("1234#");
+    expect(v2.description).toContain("층: 3");
+  });
+
+  it("현관 비밀번호는 기록·카카오 문구·카카오 카드·시트에 값이 나가지 않는다", async () => {
+    const w = await world();
+    const r = await agreed(w, SITE);
+    const v0 = await view(w, r.id);
+    expect((await w.svc.updateByCustomer(r.token, sampleForm({ phone: "090-0000-0000", ...SITE, doorCode: "9876*" }), v0.version)).ok).toBe(true);
+    const hist = JSON.stringify(await w.svc.history(r.id));
+    expect(hist).not.toContain("1234#");
+    expect(hist).not.toContain("9876*");
+    const ch = (await w.svc.history(r.id)).find((h) => h.action === "changed")!;
+    expect(ch.detail.changes!.doorCode).toEqual({ from: "***", to: "***" });
+    await w.svc.saveEstimate(r.id, 1, { tier: "non_affiliate", lines: LINES });
+    await w.svc.agreeEstimate(r.token, 2);
+    await propose(w, r.id);
+    let v = await view(w, r.id);
+    const texts = () => noticesFor(v, { bank: EMPTY_BANK, viewUrl: null, options: opts, today: "2026-12-03" }).map((n) => n.text).join("\n");
+    expect(texts()).not.toContain("9876*");
+    expect(summaryLines(v, "계좌").join("\n")).not.toContain("9876*");
+    await w.svc.confirmByCustomer(r.token, await confirmArgs(w, r.id));
+    v = await view(w, r.id);
+    expect(texts()).not.toContain("9876*");
+    const row = rowFor(v, opts);
+    expect(row.join("|")).not.toContain("9876*");
+    expect(row[col("doorCode")]).toBe("입력됨 (관리 화면에서)");
+    expect(row[col("floor")]).toBe("3");
+    expect(row[col("parking")]).toBe("근처 유료 주차장 · 건물 앞 10분 OK (가상)");
+    // 시트의 열은 뒤에 더했다 (앞의 열은 그대로)
+    expect(COLUMNS.slice(-4).map((c) => c.header)).toEqual(["층", "주차", "현관 비밀번호", "회수일"]);
+    expect(COLUMNS[0].header).toBe("신청 ID");
+  });
+
+  it("회수일: 대표가 넣으면 그 날 (캘린더·시트), 비우면 '배송일 + 기간' 의 어림. 배송일 뒤만", async () => {
+    const w = await world();
+    const r = await agreed(w);
+    await propose(w, r.id);
+    await w.svc.confirmByCustomer(r.token, await confirmArgs(w, r.id));
+    let v = await view(w, r.id);
+    expect(v.pickup).toEqual({ date: "2027-12-07", manual: false });
+    expect(rowFor(v, opts)[col("pickup")]).toBe("2027-12-07 무렵 (어림)");
+    expect(await w.svc.setPickupDate(r.id, v.version, "2026-12-07")).toMatchObject({ ok: false, code: "INVALID" });
+    expect(await w.svc.setPickupDate(r.id, v.version, "2027-11-30")).toEqual({ ok: true, changed: true });
+    v = await view(w, r.id);
+    expect(v.pickup).toEqual({ date: "2027-11-30", manual: true });
+    expect(w.calendar.events.get(r.id)!.description).toContain("■ 회수일: 2027-11-30");
+    expect(rowFor(v, opts)[col("pickup")]).toBe("2027-11-30");
+    expect((await w.svc.history(r.id)).some((h) => h.action === "pickup_date_set")).toBe(true);
+    expect(await w.svc.setPickupDate(r.id, v.version - 1, null)).toMatchObject({ ok: false, code: "VERSION_CONFLICT" });
+    expect(await w.svc.setPickupDate(r.id, v.version, null)).toEqual({ ok: true, changed: true });
+    v = await view(w, r.id);
+    expect(v.pickup).toEqual({ date: "2027-12-07", manual: false });
+    expect(w.calendar.events.get(r.id)!.description).toContain("■ 회수 예정: 2027-12-07 무렵");
   });
 });

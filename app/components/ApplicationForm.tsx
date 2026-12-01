@@ -4,7 +4,7 @@ import { useActionState, useEffect, useRef, useState, type ReactNode } from "rea
 import type { IntakeOptions, Option } from "@/src/lib/config";
 import type { FormState } from "@/src/lib/form";
 import type { ConsentDoc, ConsentDocs } from "@/src/lib/consent";
-import { CANDIDATE_FIELD, PICK_DIRECT, PICK_OTHER, normalizePostalCode, parseCandidates, type FieldErrors, type LegacyOptional, type RawForm } from "@/src/lib/validation";
+import { CANDIDATE_FIELD, PARKING, PARKING_LABEL, PICK_DIRECT, PICK_OTHER, normalizePostalCode, parseCandidates, type FieldErrors, type LegacyOptional, type RawForm } from "@/src/lib/validation";
 import { orderedErrors } from "@/src/lib/field-labels";
 import { lookupPostalCode } from "../apply/actions";
 import { CandidatePicker } from "./CandidatePicker";
@@ -132,6 +132,37 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
         </div>
         <YesNo label="엘리베이터" name="elevator" value={s(values.elevator)} error={err.elevator} yes="있음" no="없음" />
         <AutoLock value={s(values.autoLock)} error={err.autoLock} optional={legacy?.autoLock} />
+        <div className="site-info" role="group" aria-labelledby="site-info-title">
+          <p className="label" id="site-info-title">
+            배송 현장 정보 <span className="muted">(모두 선택 · 배송 담당자가 찾아갈 때 씁니다)</span>
+          </p>
+          <div className="row">
+            <Field label="층 (선택)" name="floor" error={err.floor} hint="예: 3, B1" narrow>
+              <input name="floor" id="floor" maxLength={10} autoComplete="off" defaultValue={s(values.floor)} />
+            </Field>
+            <Field label="주차 (선택)" name="parking" error={err.parking}>
+              <select name="parking" id="parking" defaultValue={s(values.parking)}>
+                <option value="">고르지 않음</option>
+                {PARKING.map((p) => (
+                  <option key={p} value={p}>
+                    {PARKING_LABEL[p]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <Field label="주차 메모 (선택)" name="parkingNote" error={err.parkingNote} hint="예: 건물 앞에 10분까지 세울 수 있어요">
+            <input name="parkingNote" id="parkingNote" maxLength={200} autoComplete="off" defaultValue={s(values.parkingNote)} />
+          </Field>
+          <Field
+            label="현관(오토록) 비밀번호 (선택)"
+            name="doorCode"
+            error={err.doorCode}
+            hint="배송 날 담당자가 들어갈 때만 씁니다. 카카오톡 안내 등 다른 곳에는 나가지 않아요. 모르면 비워 두세요."
+          >
+            <input name="doorCode" id="doorCode" maxLength={30} autoComplete="off" autoCapitalize="none" spellCheck={false} defaultValue={s(values.doorCode)} />
+          </Field>
+        </div>
         <RealEstate
           agencies={agencies}
           pick={pick}
