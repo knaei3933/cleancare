@@ -31,7 +31,8 @@ export type AddonPick = { id: string; qty: number };
 export const ADDON_FIELD = "addons";
 /** 수량 select 의 이름: addonQty_<id> */
 export const addonQtyField = (id: string) => `addonQty_${id}`;
-export const ADDON_ID = /^[a-z0-9_]{1,30}$/;
+/** 품목 id: 영문 소문자로 시작, 30자 이내. 물건의 특별한 이름(__proto__ 등)은 받지 않는다 (REVIEW-addon-prices L3) */
+export const ADDON_ID = /^(?!(?:constructor|prototype)$)[a-z][a-z0-9_]{0,29}$/;
 export const QTY_MAX_LIMIT = 10;
 
 export const qtyMaxOf = (it: AddonItem) => Math.max(1, Math.min(QTY_MAX_LIMIT, it.qtyMax ?? 1));

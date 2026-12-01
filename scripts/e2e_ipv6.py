@@ -46,6 +46,8 @@ with sync_playwright() as p:
         c.fill("#kakaoId", "demo_user_01")
         c.select_option("#entryType", "working_holiday")
         c.select_option("#serviceType", "fighting_rental")
+        # 렌탈 기간은 필수 (feat/term-capup 부터. REVIEW-addon-prices L4)
+        c.check("input[name=rentalTerm][value='1y']", force=True)
         c.check("input[name=bicycle][value=no]", force=True)
         c.check("input[name=wantsDiscount][value=no]", force=True)
         c.check("input[name=wantsUpgrade][value=no]", force=True)

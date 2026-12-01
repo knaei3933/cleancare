@@ -2,7 +2,7 @@ import type { Db } from "./db";
 import type { IntakeOptions } from "./config";
 import type { ApplicationData } from "./validation";
 import { stripControl } from "./text";
-import { ADDON_ID, allAddonItems, findAddon, overlapHit, requiresMissing } from "./addons";
+import { ADDON_ID, QTY_MAX_LIMIT, allAddonItems, findAddon, overlapHit, requiresMissing } from "./addons";
 
 /**
  * 견적 (대표가 관리 화면에서 넣고, 고객이 /my 에서 동의한 뒤 대표가 승인한다).
@@ -135,7 +135,7 @@ export const yen = (n: number) => `${n.toLocaleString("ja-JP")}엔`;
  * - 용량 업 희망: 유료. 세탁기·냉장고 각 줄에 그 기간의 금액 (가격표에 없는 기간이면 0 + 확인)
  * - 바닥 보호 시트·자전거: 크기에 따라 다르므로 처음 값 + 확인
  * - 추가 렌탈·렌탈 가구(체크박스로 고른 품목): 1개 값 × 수량. 금액이 없는 품목(상담·미정)은 0 + 확인.
- *   기본 가전·희망 가전의 무료 칸과 겹치는 품목(청소기·선풍기·오븐·토스터)은 0 + 확인 (무료 칸 대신인지 1대 더인지 대표가 확인. 추가 요금을 붙이지 않는다)
+ *   희망 가전에서도 고른 품목(2개째)·기본 가전과 겹치는 오븐·토스터는 1개 값 + 확인 (무료 칸 대신인지 1대 더인지 대표가 확인. 자세히는 addonLines)
  * - 추가 가전·렌탈 가구·기타 추가(고객이 글로 적은 것): 0 + 확인 (대표가 금액을 넣는다)
  */
 export function draftEstimate(d: ApplicationData, opts: IntakeOptions, p: PriceSettings): { tier: Tier; lines: EstimateLine[] } {
@@ -191,10 +191,13 @@ export function addonLines(d: Pick<ApplicationData, "addons" | "desiredAppliance
     .sort((a, b) => rank(a.id) - rank(b.id))
     .map((pick) => {
       const hit = findAddon(opts, pick.id);
-      const qty = Number.isInteger(pick.qty) && pick.qty >= 1 ? pick.qty : 1;
+      // REVIEW-addon-prices L3: 저장된 수량이 이상하면(손으로 고친 DB 등) 1 로 보되 말없이 넘기지 않고 확인 필요
+      const qtyOk = Number.isInteger(pick.qty) && pick.qty >= 1 && pick.qty <= QTY_MAX_LIMIT;
+      const qty = qtyOk ? pick.qty : 1;
       const name = `${hit?.group.label ?? "추가"}: ${hit?.item.label ?? pick.id}${qty > 1 ? ` ×${qty}` : ""}`;
-      const unit = p.addons[pick.id] ?? null;
+      const unit = Object.hasOwn(p.addons, pick.id) ? (p.addons[pick.id] ?? null) : null;
       if (!hit || unit === null) return { label: clip(`${name} (상담·금액 미정)`), amount: 0, check: true };
+      if (!qtyOk) return { label: clip(`${name} — 저장된 수량이 이상함, 수량 확인`), amount: unit, check: true };
       const each = qty > 1 ? ` (1개 ${yen(unit)})` : "";
       const amount = unit * qty;
       const ov = hit.item.overlap;

@@ -233,3 +233,22 @@ describe("예전 신청·이미 보낸 견적", () => {
     expect(addonsText(d.addons, opts)).toBe("서큘레이터 ×2, 침대 프레임+매트리스+커버 (싱글)");
   });
 });
+
+describe("REVIEW-addon-prices L3: 손으로 고친 DB 의 값", () => {
+  it("설정의 addons 에 __proto__·constructor 가 있어도 버린다 (프로토타입이 바뀌지 않는다)", () => {
+    const p = mergePrices(JSON.parse('{"addons":{"__proto__":null,"constructor":5,"router":5500}}'));
+    expect(Object.getPrototypeOf(p.addons)).toBe(Object.prototype);
+    expect(Object.hasOwn(p.addons, "constructor")).toBe(false);
+    expect(p.addons.router).toBe(5500);
+  });
+
+  it.each([0, -1, 2.5, 99])("저장된 수량이 이상하면(%s) 1개 값 + 확인 필요 (말없이 1 로 하지 않는다)", (qty) => {
+    const [l] = addonLines({ addons: [{ id: "router", qty }], desiredAppliances: [] }, opts, DEFAULT_PRICES);
+    expect(l).toMatchObject({ amount: 5000, check: true, label: expect.stringContaining("수량 확인") });
+  });
+
+  it("품목이 아닌 id(constructor)는 금액 없이 확인 필요", () => {
+    const [l] = addonLines({ addons: [{ id: "constructor", qty: 1 }], desiredAppliances: [] }, opts, DEFAULT_PRICES);
+    expect(l).toMatchObject({ amount: 0, check: true });
+  });
+});

@@ -33,7 +33,9 @@ def capture(fill, path):
         page = browser.new_page()
 
         def handler(route, request):
-            if request.method == "POST" and "next-action" in request.headers and not got:
+            # 신청서를 보내는 action 만 (우편번호로 주소를 찾는 action 도 POST 라서 본문에 동의 칸이 있는 것만. REVIEW-addon-prices L4)
+            body = request.post_data_buffer or b""
+            if request.method == "POST" and "next-action" in request.headers and not got and (b"privacyConsent" in body or b"$token" in body or b"password" in body):
                 got["headers"] = {k: v for k, v in request.headers.items() if k.lower() not in ("content-length", "host", "connection")}
                 got["body"] = request.post_data_buffer
                 route.abort()

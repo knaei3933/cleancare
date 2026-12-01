@@ -125,8 +125,14 @@ describe("FAQ 의 금액 = 가이드의 금액 (가이드의 표에서 읽은 �
   /** FAQ 에 금액을 넣지 않는 가이드의 줄 (통화가 적히지 않음 — 가이드 3장 「원문 통화생략」) */
   const NO_AMOUNT = new Set(["오븐레인지 변경", "스마트TV"]);
 
+  /**
+   * 대표의 새 가격표 (2026-12-01, fix/faq-prices) 가 가이드와 다른 품목: 새 표를 따른다 (신청서·견적의 값 /admin/prices 와 같게).
+   * 가이드의 표(fixture)는 가이드 그대로 둔다 (원본에서 다시 뽑은 값과 같아야 하므로).
+   */
+  const REP_TABLE: Record<string, number[]> = { "서큘레이터6조": [4000] };
+
   it.each(MAP)("가이드 「%s」 → FAQ 「%s」 의 「%s」", (label, key, tmpl) => {
-    const amounts = BASE.has(label) ? baseOf(label) : rowYen(label);
+    const amounts = REP_TABLE[label] ?? (BASE.has(label) ? baseOf(label) : rowYen(label));
     expect(amounts.length, label).toBeGreaterThan(0);
     const want = tmpl.replace(/\{(\d)\}/g, (_m, i) => yen(amounts[Number(i)]));
     expect(want, label).not.toContain("NaN");
