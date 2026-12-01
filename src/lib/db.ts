@@ -182,6 +182,14 @@ create table if not exists sheet_sync_rows (
   updated_at timestamptz not null
 );
 
+-- v6: 신청서의 "이용 부동산" 드롭다운 목록 (대표가 관리 화면에서 더하고 지운다). 신청에는 이름을 그대로 저장한다.
+create table if not exists real_estate_agencies (
+  id bigserial primary key,
+  name text not null unique check (char_length(name) between 1 and 100),
+  sort_order integer not null default 0,
+  created_at timestamptz not null
+);
+
 -- 개발용 가짜 캘린더 (실제 Google 에 연결하기 전 화면 확인용)
 create table if not exists dev_calendar_events (
   key text primary key,

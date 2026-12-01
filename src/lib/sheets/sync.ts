@@ -2,7 +2,7 @@ import type { Db } from "../db";
 import type { ApplicationService, ApplicationView, Fail } from "../applications";
 import { labelOf, type IntakeOptions } from "../config";
 import { isIsoDate } from "../dates";
-import { candidatesText, preferredSlotText, realEstateText } from "../display";
+import { candidatesText, contactText, elevatorText, preferredSlotText, realEstateText } from "../display";
 import { stripControl } from "../text";
 import { SheetsUnavailableError, type SheetsClient } from "./types";
 
@@ -157,12 +157,14 @@ export function rowFor(v: ApplicationView, opts: IntakeOptions): string[] {
     range: `${d.rangeStart} ~ ${d.rangeEnd}`,
     moveInDate: d.moveInDate,
     name: d.name,
-    contact: d.contact,
+    // form-v3: 카카오톡 ID·전화번호는 열을 늘리지 않고 이 칸에 함께 (본번 시트의 머리글을 바꾸지 않기 위해)
+    contact: contactText(d),
     postalCode: d.postalCode,
     addressJa: d.addressJa,
     buildingNameJa: d.buildingNameJa,
     roomNumber: d.roomNumber,
-    elevator: d.elevator ? "있음" : "없음",
+    // form-v3: 오토록도 이 칸에 함께 ("있음, 오토록 있음"). 예전 신청은 전처럼 "있음"/"없음"
+    elevator: elevatorText(d),
     realEstate: realEstateText(d),
     residentsCount: String(d.residentsCount),
     entryType: labelOf(opts.entryTypes, d.entryType),

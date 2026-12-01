@@ -26,3 +26,27 @@ export function candidateText(c: DeliveryCandidate, slots: TimeSlot[]): string {
 export function candidatesText(list: DeliveryCandidate[], slots: TimeSlot[]): string {
   return list.map((c) => candidateText(c, slots)).join(" / ");
 }
+
+const AUTO_LOCK_TEXT: Record<string, string> = { yes: "있음", no: "없음", unknown: "모름" };
+
+/** 오토록의 표시. 예전 신청(이 칸이 생기기 전)은 "" */
+export function autoLockText(v: string): string {
+  return AUTO_LOCK_TEXT[v] ?? "";
+}
+
+/** 엘리베이터와 오토록을 한 칸에 (시트의 "엘리베이터" 열). 예전 신청은 전처럼 "있음"/"없음" 만 */
+export function elevatorText(d: Pick<ApplicationData, "elevator" | "autoLock">): string {
+  const ev = d.elevator ? "있음" : "없음";
+  return d.autoLock ? `${ev}, 오토록 ${autoLockText(d.autoLock)}` : ev;
+}
+
+/**
+ * 연락처를 한 줄로 (시트의 "연락처" 열·관리 목록).
+ * 새 신청: "카카오톡 ID: x / 전화: y". 예전 신청(한 칸)은 전처럼 그 값. 예전 신청에 ID 를 더 적었으면 둘 다.
+ */
+export function contactText(d: Pick<ApplicationData, "contact" | "kakaoId" | "phone">): string {
+  const parts = [d.kakaoId ? `카카오톡 ID: ${d.kakaoId}` : "", d.phone ? `전화: ${d.phone}` : ""].filter(Boolean);
+  if (parts.length === 0) return d.contact;
+  if (d.contact) parts.push(`예전 연락처: ${d.contact}`);
+  return parts.join(" / ");
+}

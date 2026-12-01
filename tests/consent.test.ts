@@ -108,18 +108,18 @@ describe("신청에 동의 시각·문구 판을 남긴다", () => {
     const r = await t1.svc.submit(sampleForm());
     if (!r.ok) throw new Error("submit failed");
     t1.setNow(later);
-    const u = await t1.svc.updateByCustomer(r.token, sampleForm({ contact: "kakao: test_user_001" }), 1);
+    const u = await t1.svc.updateByCustomer(r.token, sampleForm({ kakaoId: "test_user_001" }), 1);
     expect(u.ok).toBe(true);
     expect((await t1.svc.getForAdmin(r.id))!.consent.privacy?.at).toEqual(FIXED_NOW);
 
     // 같은 DB 를 새 문구로 띄운 서비스 (대표가 사업자 이름을 넣고 다시 시작한 상황)
     const { ApplicationService } = await import("../src/lib/applications");
     const svc2 = new ApplicationService(t1.db, t1.calendar, opts, { now: () => later }, { consent: newer });
-    const old = await svc2.updateByCustomer(r.token, sampleForm({ contact: "kakao: test_user_002" }), 2);
+    const old = await svc2.updateByCustomer(r.token, sampleForm({ kakaoId: "test_user_002" }), 2);
     expect(old.ok).toBe(false); // 옛 판을 보고 보냄 → 다시 확인
     const ok = await svc2.updateByCustomer(
       r.token,
-      sampleForm({ contact: "kakao: test_user_002", consentPrivacyVersion: newer.privacy.version, consentCalendarVersion: newer.calendar.version }),
+      sampleForm({ kakaoId: "test_user_002", consentPrivacyVersion: newer.privacy.version, consentCalendarVersion: newer.calendar.version }),
       2,
     );
     expect(ok.ok).toBe(true);

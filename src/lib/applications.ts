@@ -3,12 +3,14 @@ import type { CalendarEvent, CalendarGateway } from "./calendar/types";
 import { CalendarUnavailableError } from "./calendar/types";
 import { labelOf, type IntakeOptions } from "./config";
 import { hashToken, looksLikeToken, newToken } from "./crypto";
+import { agencyNames } from "./agencies";
 import { validateApplication, withDataDefaults, type ApplicationData, type FieldErrors, type RawForm } from "./validation";
 import { addDays, isIsoDate, todayIn } from "./dates";
 import { buildConsentDocs, CONSENT_FIELDS, type ConsentDocs } from "./consent";
 import { RETENTION_OFF, type RetentionPolicy } from "./retention";
 import { CANCEL_FEE_NOTICE } from "./cancel-fee";
 import { stripControl } from "./text";
+import { autoLockText } from "./display";
 
 /**
  * 상태
@@ -253,7 +255,7 @@ export class ApplicationService {
   /** @param meta.source 보낸 곳 (IP 등). 횟수 제한에만 쓰고 해시로만 저장한다. */
   async submit(raw: RawForm, meta: { source?: string } = {}): Promise<{ ok: true; id: string; token: string } | Fail> {
     const now = this.clock.now();
-    const v = validateApplication(raw, this.opts, now);
+    const v = validateApplication(raw, this.opts, now, undefined, await agencyNames(this.db));
     const ce = consentVersionErrors(raw, this.consent);
     if (!v.ok || Object.keys(ce).length > 0) return fail("INVALID", "입력 내용을 확인해 주세요.", { ...ce, ...(v.ok ? {} : v.errors) });
     const token = newToken();
@@ -298,7 +300,7 @@ export class ApplicationService {
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
       if (row.cancel_requested) return fail("CANCEL_REQUESTED", "취소를 요청한 신청은 바꿀 수 없습니다. 대표의 확인을 기다려 주세요.");
       if (row.version !== expectedVersion) return fail("VERSION_CONFLICT", "다른 곳에서 내용이 바뀌었습니다. 새로고침 후 다시 해 주세요.");
-      const v = validateApplication(raw, this.opts, now, withDataDefaults(row.data));
+      const v = validateApplication(raw, this.opts, now, withDataDefaults(row.data), await agencyNames(tx));
       const ce = consentVersionErrors(raw, this.consent);
       if (!v.ok || Object.keys(ce).length > 0) return fail("INVALID", "입력 내용을 확인해 주세요.", { ...ce, ...(v.ok ? {} : v.errors) });
       // 지금 판의 문구에 다시 동의한 것 → 판이 바뀌었으면 새 판·새 시각으로 (같으면 처음 시각 그대로)
@@ -750,6 +752,7 @@ export class ApplicationService {
       `주소: ${d.postalCode ? `〒${d.postalCode} ` : ""}${d.addressJa}`,
       `맨션·호실: ${d.buildingNameJa} ${d.roomNumber}`,
       `엘리베이터: ${d.elevator ? "있음" : "없음"}`,
+      d.autoLock ? `오토록: ${autoLockText(d.autoLock)}` : null,
       `인원: ${d.residentsCount}명`,
       `서비스: ${labelOf(o.serviceTypes, d.serviceType)}`,
       `기본 가전: ${labels(d.basicAppliances, o.basicAppliances.options)}`,

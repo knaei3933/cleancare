@@ -41,13 +41,12 @@ with sync_playwright() as p:
     c.fill("#buildingNameJa", "サンプルハイツ")
     c.fill("#roomNumber", "203")
     c.check("input[name=elevator][value=yes]", force=True)
-    c.check("input[name=realEstateVia][value=agency]", force=True)
+    c.check("input[name=autoLock][value=yes]", force=True)
+    c.select_option("#realEstatePick", "__other__")
     c.fill("#realEstateAgency", "가상부동산")
-    c.fill("#contact", "kakao: demo_user_01")
+    c.fill("#kakaoId", "demo_user_01")
     c.select_option("#entryType", "working_holiday")
     c.select_option("#serviceType", "fighting_rental")
-    for v in ["washer", "fridge", "microwave"]:
-        c.check(f"input[name=basicAppliances][value={v}]", force=True)
     for v in ["kettle", "dryer"]:
         c.check(f"input[name=desiredAppliances][value={v}]", force=True)
     c.check("input[name=bicycle][value=no]", force=True)

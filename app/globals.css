@@ -288,3 +288,45 @@ table.apps { width: 100%; border-collapse: collapse; background: var(--paper); b
 .sheet-status { font-size: 0.875rem; color: var(--muted); margin: 0 0 12px; }
 .sheet-status.bad { color: var(--bad); }
 .pre { white-space: pre-wrap; }
+
+/* ───── form-v3: 우편번호 찾기 · 오토록 · 기본 가전 · 오류 목록 ───── */
+.postal-row { display: flex; gap: 8px; align-items: stretch; max-width: 22em; }
+.postal-row input { flex: 1 1 auto; min-width: 0; }
+.postal-row .postal-find { flex: none; white-space: nowrap; }
+.postal-status { margin: 0; font-size: 0.875rem; min-height: 0; }
+.postal-status:empty { display: none; }
+.postal-busy { color: var(--muted); }
+.postal-ok { color: var(--accent); }
+.postal-fail { color: var(--warn); }
+.postal-offer { display: grid; gap: 6px; }
+.postal-offer button { text-align: left; min-height: 44px; }
+.segmented.three { grid-template-columns: repeat(3, 1fr); }
+.segmented.three span { font-size: 0.9375rem; }
+.chip.fixed span { cursor: default; }
+.chip.fixed input:disabled + span { opacity: 1; }
+.chip.fixed span::after { content: "포함"; margin-left: 8px; font-size: 0.75rem; font-weight: 600; color: var(--muted); }
+.legacy-contact { margin: -10px 0 18px; }
+.legacy-contact span { color: var(--ink); }
+
+/* 고칠 곳이 둘 이상: 폼 맨 위. 한 줄씩 눌러 그 칸으로 (손가락 크기 44px 이상) */
+.error-summary { border: 2px solid var(--bad); border-radius: var(--radius-m); background: var(--bad-soft); padding: 14px 14px 10px; margin: 0 0 20px; }
+.error-summary-title { margin: 0 0 8px; color: var(--bad); font-weight: 700; }
+.error-summary ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.error-jump {
+  display: grid; gap: 2px; width: 100%; min-height: 44px; padding: 8px 10px; text-align: left;
+  border: 0; border-left: 4px solid var(--bad); border-radius: var(--radius-s); background: var(--paper); color: var(--ink);
+}
+.error-jump b { color: var(--bad); font-size: 0.9375rem; }
+.error-jump span { font-size: 0.875rem; color: var(--ink); }
+.error-jump:hover b { text-decoration: underline; }
+/* 옮겨 간 칸이 고정 머리 밑에 숨지 않게 */
+[data-field] { scroll-margin-top: 24px; }
+
+/* 관리: 부동산 목록 */
+.agency-add { display: grid; gap: 6px; margin: 0 0 20px; max-width: 36em; }
+.agency-add label { font-weight: 600; }
+.agency-add-row { display: flex; gap: 8px; }
+.agency-add-row input { flex: 1 1 auto; min-width: 0; }
+.agency-list { list-style: none; margin: 0; padding: 0; max-width: 36em; border-top: 1px solid var(--line); }
+.agency-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+@media (max-width: 480px) { .agency-add-row { flex-direction: column; } }

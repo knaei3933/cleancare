@@ -95,9 +95,13 @@ describe("항목 검사", () => {
     }
   });
 
-  it("기본 가전은 1~4개, 설정에 없는 값은 거절", () => {
-    expect(validateApplication(sampleForm({ basicAppliances: [] }), opts, FIXED_NOW).ok).toBe(false);
-    expect(validateApplication(sampleForm({ basicAppliances: ["washer", "tv"] }), opts, FIXED_NOW).ok).toBe(false);
+  it("기본 가전은 늘 4가지 모두 (form-v3: 뺄 수 없다). 비우거나 다른 값을 보내도 설정의 전부로 저장", () => {
+    const all = opts.basicAppliances.options.map((x) => x.id);
+    for (const sent of [[], ["washer"], ["washer", "tv"]]) {
+      const r = validateApplication(sampleForm({ basicAppliances: sent }), opts, FIXED_NOW);
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.value.basicAppliances).toEqual(all);
+    }
   });
 
   it("서비스 이용 종류는 파이팅렌탈·기타 두 가지 (오너 답변 4)", () => {

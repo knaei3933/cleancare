@@ -6,12 +6,13 @@ import { ApplicationForm } from "../components/ApplicationForm";
 import { SecretLink } from "../components/SecretLink";
 import { submitApplication } from "./actions";
 
-export function ApplyClient({ options, consent, earliest }: { options: IntakeOptions; consent: ConsentDocs; earliest: string }) {
+export function ApplyClient({ options, consent, earliest, agencies }: { options: IntakeOptions; consent: ConsentDocs; earliest: string; agencies: string[] }) {
   return (
     <ApplicationForm
       options={options}
       consent={consent}
       earliest={earliest}
+      agencies={agencies}
       action={submitApplication}
       submitLabel="신청 보내기"
       onDone={(st) =>

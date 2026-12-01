@@ -1,10 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useState, type ReactNode } from "react";
+import { useActionState, useEffect, useRef, useState, type ReactNode } from "react";
 import type { IntakeOptions, Option } from "@/src/lib/config";
 import type { FormState } from "@/src/lib/form";
 import type { ConsentDoc, ConsentDocs } from "@/src/lib/consent";
-import { CANDIDATE_FIELD, parseCandidates, type LegacyOptional, type RawForm } from "@/src/lib/validation";
+import { CANDIDATE_FIELD, PICK_DIRECT, PICK_OTHER, normalizePostalCode, parseCandidates, type FieldErrors, type LegacyOptional, type RawForm } from "@/src/lib/validation";
+import { orderedErrors } from "@/src/lib/field-labels";
+import { lookupPostalCode } from "../apply/actions";
 import { CandidatePicker } from "./CandidatePicker";
 
 type Props = {
@@ -21,18 +23,43 @@ type Props = {
   onSaved?: (state: FormState) => void;
   /** 예전 신청을 고칠 때 비워 둬도 되는 칸 (새 신청이면 없음) */
   legacy?: LegacyOptional;
+  /** 이용 부동산 드롭다운의 목록 (대표가 관리 화면에서 정한 이름). 비어 있으면 기타·직접 신청만 */
+  agencies: string[];
 };
 
 const s = (v: RawForm[string]) => (Array.isArray(v) ? (v[0] ?? "") : (v ?? ""));
 const arr = (v: RawForm[string]) => (Array.isArray(v) ? v : v ? [v] : []);
 
-export function ApplicationForm({ options: o, consent, earliest, action, initial = {}, hidden = {}, submitLabel, onDone, onSaved, legacy }: Props) {
+/** 저장된 값(또는 보낸 값)에서 드롭다운의 처음 값 */
+function initialPick(values: RawForm, agencies: string[]): string {
+  if (values.realEstatePick !== undefined) return s(values.realEstatePick);
+  const via = s(values.realEstateVia);
+  const name = s(values.realEstateAgency);
+  if (via === "direct") return PICK_DIRECT;
+  if (via === "agency") return agencies.includes(name) ? name : PICK_OTHER;
+  return "";
+}
+
+/** 칸 안의 처음 입력 요소로 (스크롤은 따로) */
+function focusIn(el: Element) {
+  const target = el.querySelector<HTMLElement>("input:not([type=hidden]):not([disabled]), select, textarea, button:not([disabled])");
+  target?.focus({ preventScroll: true });
+}
+
+function scrollToField(el: Element) {
+  const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  el.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+  focusIn(el);
+}
+
+export function ApplicationForm({ options: o, consent, earliest, action, initial = {}, hidden = {}, submitLabel, onDone, onSaved, legacy, agencies }: Props) {
   const [state, formAction, pending] = useActionState(action, { seq: 0, ok: false });
   const values = state.values ?? initial;
   const err = state.errors ?? {};
+  const formRef = useRef<HTMLFormElement>(null);
   const [range, setRange] = useState({ start: s(values.rangeStart), end: s(values.rangeEnd) });
   const [moveIn, setMoveIn] = useState(s(values.moveInDate));
-  const [via, setVia] = useState(s(values.realEstateVia));
+  const [pick, setPick] = useState(() => initialPick(values, agencies));
   // 후보일: 기간을 바꿔도 고른 것을 기억해 둔다 (기간 밖이 된 날은 보내지 않는다)
   const [candidates, setCandidates] = useState(() => parseCandidates(arr(values[CANDIDATE_FIELD]), o).list);
   // 배송은 입주일 이후만 (서버도 같은 검사를 한다)
@@ -40,8 +67,19 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
 
   useEffect(() => {
     if (state.ok && state.seq > 0) onSaved?.(state);
+    // 고칠 곳이 있으면 화면에서 가장 위의 칸으로 옮긴다 (스마트폰에서 찾지 않아도 되게)
+    if (!state.ok && state.errors && Object.keys(state.errors).length > 0) {
+      const first = formRef.current?.querySelector(".has-error");
+      if (first) scrollToField(first);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.seq]);
+
+  const jumpTo = (key: string) => {
+    const el = formRef.current?.querySelector(`[data-field="${key}"]`);
+    if (el) scrollToField(el);
+  };
+  const errorList = orderedErrors(err as FieldErrors);
 
   if (state.ok && onDone) {
     const done = onDone(state);
@@ -51,16 +89,17 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
   const version = state.version !== undefined ? String(state.version) : hidden.$version;
 
   return (
-    <form action={formAction} key={state.seq} className="form" noValidate>
+    <form action={formAction} key={state.seq} className="form" noValidate ref={formRef}>
       {Object.entries({ ...hidden, ...(version ? { $version: version } : {}) }).map(([k, v]) => (
         <input key={k} type="hidden" name={k} value={v} />
       ))}
 
-      {state.message && !state.ok && (
+      {state.message && !state.ok && errorList.length < 2 && (
         <p className="banner banner-error" role="alert">
           {state.message}
         </p>
       )}
+      {!state.ok && errorList.length >= 2 && <ErrorSummary items={errorList} onJump={jumpTo} />}
       {state.message && state.ok && (
         <p className="banner banner-ok" role="status">
           {state.message}
@@ -75,22 +114,13 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
         <Field label="이름" name="name" error={err.name}>
           <input name="name" id="name" autoComplete="name" defaultValue={s(values.name)} required />
         </Field>
-        <Field label="우편번호" name="postalCode" error={err.postalCode} hint={legacy?.postalCode ? "123-4567 또는 1234567. 예전 신청이라 비워 둬도 저장됩니다" : "123-4567 또는 1234567"} narrow>
-          <input
-            name="postalCode"
-            id="postalCode"
-            inputMode="numeric"
-            autoComplete="postal-code"
-            maxLength={10}
-            placeholder="000-0000"
-            defaultValue={s(values.postalCode)}
-            required
-            aria-describedby={err.postalCode ? "postalCode-error" : undefined}
-          />
-        </Field>
-        <Field label="주소 (일본어로)" name="addressJa" error={err.addressJa} hint="우편번호 다음부터. 예: 大阪府大阪市北区梅田1-2-3">
-          <input name="addressJa" id="addressJa" lang="ja" defaultValue={s(values.addressJa)} required />
-        </Field>
+        <PostalAndAddress
+          postal={s(values.postalCode)}
+          address={s(values.addressJa)}
+          postalError={err.postalCode}
+          addressError={err.addressJa}
+          postalOptional={legacy?.postalCode}
+        />
         <div className="row">
           <Field label="맨션 이름 (일본어로)" name="buildingNameJa" error={err.buildingNameJa}>
             <input name="buildingNameJa" id="buildingNameJa" lang="ja" defaultValue={s(values.buildingNameJa)} required />
@@ -100,13 +130,59 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
           </Field>
         </div>
         <YesNo label="엘리베이터" name="elevator" value={s(values.elevator)} error={err.elevator} yes="있음" no="없음" />
-        <RealEstate via={via} setVia={setVia} agency={s(values.realEstateAgency)} viaError={err.realEstateVia} agencyError={err.realEstateAgency} optional={legacy?.realEstate} />
+        <AutoLock value={s(values.autoLock)} error={err.autoLock} optional={legacy?.autoLock} />
+        <RealEstate
+          agencies={agencies}
+          pick={pick}
+          setPick={setPick}
+          otherName={pick === PICK_OTHER ? s(values.realEstateAgency) : ""}
+          pickError={err.realEstateVia}
+          nameError={err.realEstateAgency}
+          optional={legacy?.realEstate}
+        />
       </fieldset>
 
       <fieldset>
         <legend>연락처와 입국 정보</legend>
-        <Field label="연락처" name="contact" error={err.contact} hint="카카오톡 ID 등 연락받으실 곳">
-          <input name="contact" id="contact" defaultValue={s(values.contact)} required />
+        <Field
+          label="카카오톡 ID"
+          name="kakaoId"
+          error={err.kakaoId}
+          hint={
+            legacy?.kakaoId
+              ? "카카오톡 > 설정 > 프로필 관리 > 카카오톡 ID 에서 확인할 수 있어요. 예전 신청이라 비워 둬도 저장됩니다."
+              : "카카오톡 > 설정 > 프로필 관리 > 카카오톡 ID 에서 확인할 수 있어요. 대표가 이 ID 로 연락드립니다."
+          }
+        >
+          <input
+            name="kakaoId"
+            id="kakaoId"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            maxLength={40}
+            defaultValue={s(values.kakaoId)}
+            required={!legacy?.kakaoId}
+            aria-describedby={err.kakaoId ? "kakaoId-error" : "kakaoId-hint"}
+          />
+        </Field>
+        {legacy?.kakaoId !== undefined && s(values.contact) && (
+          <p className="hint legacy-contact">
+            예전에 적으신 연락처: <span>{s(values.contact)}</span> (그대로 남습니다)
+          </p>
+        )}
+        <Field label="전화번호 (선택)" name="phone" error={err.phone} hint="일본 전화번호가 아직 없으면 비워 두세요." narrow>
+          <input
+            type="tel"
+            name="phone"
+            id="phone"
+            inputMode="tel"
+            autoComplete="tel"
+            maxLength={30}
+            placeholder="090-0000-0000"
+            defaultValue={s(values.phone)}
+            aria-describedby={err.phone ? "phone-error" : "phone-hint"}
+          />
         </Field>
         <div className="row">
           <Field label="입주 인원" name="residentsCount" error={err.residentsCount} narrow>
@@ -123,7 +199,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
         <Field label="서비스 이용 종류" name="serviceType" error={err.serviceType}>
           <Select name="serviceType" options={o.serviceTypes} value={s(values.serviceType)} />
         </Field>
-        <Checks label="기본 가전" name="basicAppliances" spec={o.basicAppliances} values={arr(values.basicAppliances)} error={err.basicAppliances} />
+        <FixedChecks label="기본 가전" name="basicAppliances" spec={o.basicAppliances} />
         <Checks label="희망 가전" name="desiredAppliances" spec={o.desiredAppliances} values={arr(values.desiredAppliances)} error={err.desiredAppliances} />
         <Field label="추가 가전" name="extraAppliances" error={err.extraAppliances}>
           <textarea name="extraAppliances" id="extraAppliances" rows={2} defaultValue={s(values.extraAppliances)} />
@@ -160,6 +236,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
             <input type="date" name="rangeEnd" id="rangeEnd" min={range.start || startMin} defaultValue={range.end} onChange={(e) => setRange((r) => ({ ...r, end: e.target.value }))} />
           </Field>
         </div>
+        <div data-field="deliveryCandidates">
         <CandidatePicker
           start={range.start}
           end={range.end}
@@ -173,6 +250,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
           error={err.deliveryCandidates}
           optional={legacy?.candidates}
         />
+        </div>
       </fieldset>
 
       <fieldset className="consent">
@@ -188,46 +266,248 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
   );
 }
 
-/** 이용 부동산 (필수): 부동산을 통해 왔으면 이름을 적고, 아니면 "부동산 없이 직접 신청" */
+/** 고칠 곳이 둘 이상일 때 폼 위에 모아 보여 준다. 누르면 그 칸으로 */
+function ErrorSummary({ items, onJump }: { items: { key: string; label: string; message: string }[]; onJump: (key: string) => void }) {
+  return (
+    <div className="error-summary" role="alert" aria-labelledby="error-summary-title">
+      <p className="error-summary-title" id="error-summary-title">
+        고칠 곳이 {items.length}군데 있습니다
+      </p>
+      <ol>
+        {items.map((it) => (
+          <li key={it.key}>
+            <button type="button" className="error-jump" data-jump={it.key} onClick={() => onJump(it.key)}>
+              <b>{it.label}</b>
+              <span>{it.message}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+type PostalNote = { kind: "idle" | "busy" | "ok" | "fail"; text: string };
+type Addr = { prefecture: string; city: string; town: string };
+const joinAddr = (a: Addr) => `${a.prefecture}${a.city}${a.town}`;
+
+/**
+ * 우편번호 → 주소 자동 입력. 7자리가 되면 서버에 묻는다 (서버가 zipcloud 에 숫자만 보낸다).
+ * 주소 칸이 비었거나 전에 자동으로 넣은 값이면 바꿔 넣는다 (뒤에 적은 번지는 남긴다). 고객이 직접 적은 주소는 덮지 않고 "넣기" 버튼을 보인다.
+ * 못 찾거나 실패해도 주소는 직접 적을 수 있다.
+ */
+function PostalAndAddress({
+  postal,
+  address,
+  postalError,
+  addressError,
+  postalOptional,
+}: {
+  postal: string;
+  address: string;
+  postalError?: string;
+  addressError?: string;
+  postalOptional?: boolean;
+}) {
+  const addressRef = useRef<HTMLInputElement>(null);
+  const lastAuto = useRef("");
+  const asked = useRef(normalizePostalCode(postal) ?? "");
+  const seq = useRef(0);
+  const [note, setNote] = useState<PostalNote>({ kind: "idle", text: "" });
+  const [offer, setOffer] = useState<Addr[]>([]);
+
+  const put = (a: Addr) => {
+    const el = addressRef.current;
+    if (!el) return;
+    const base = joinAddr(a);
+    const cur = el.value.trim();
+    const prev = lastAuto.current;
+    if (!cur || cur === prev) el.value = base;
+    else if (prev && cur.startsWith(prev)) el.value = base + cur.slice(prev.length);
+    else el.value = base;
+    lastAuto.current = base;
+    setOffer([]);
+    setNote({ kind: "ok", text: "주소를 넣었습니다. 번지·건물 번호를 이어서 적어 주세요. 틀리면 직접 고쳐도 됩니다." });
+  };
+
+  const find = async (raw: string, force = false) => {
+    const code = normalizePostalCode(raw);
+    if (!code) {
+      if (force) setNote({ kind: "fail", text: "우편번호 7자리를 적은 뒤 눌러 주세요." });
+      return;
+    }
+    if (!force && code === asked.current) return;
+    asked.current = code;
+    const my = ++seq.current;
+    setNote({ kind: "busy", text: "주소를 찾는 중…" });
+    let r: Awaited<ReturnType<typeof lookupPostalCode>>;
+    try {
+      r = await lookupPostalCode(code);
+    } catch {
+      r = { ok: false, reason: "UNAVAILABLE" };
+    }
+    if (my !== seq.current) return; // 그사이 다른 번호를 적었다
+    if (!r.ok) {
+      setOffer([]);
+      const text =
+        r.reason === "NOT_FOUND"
+          ? "이 우편번호로 주소를 찾지 못했습니다. 번호를 확인하거나 주소를 직접 적어 주세요."
+          : r.reason === "RATE_LIMITED"
+            ? "잠시 뒤에 다시 찾을 수 있습니다. 주소를 직접 적어도 됩니다."
+            : "지금은 주소를 자동으로 찾을 수 없습니다. 주소를 직접 적어 주세요.";
+      setNote({ kind: "fail", text });
+      return;
+    }
+    const el = addressRef.current;
+    const cur = el?.value.trim() ?? "";
+    const mine = cur && cur !== lastAuto.current && !(lastAuto.current && cur.startsWith(lastAuto.current));
+    if (r.addresses.length === 1 && !mine) return put(r.addresses[0]);
+    setOffer(r.addresses);
+    setNote({
+      kind: "ok",
+      text: r.addresses.length > 1 ? "이 우편번호에는 동네가 여러 곳 있습니다. 맞는 곳을 골라 주세요." : "찾은 주소를 주소 칸에 넣으려면 눌러 주세요 (적어 둔 주소를 바꿉니다).",
+    });
+  };
+
+  return (
+    <>
+      <div className={`field narrow${postalError ? " has-error" : ""}`} data-field="postalCode">
+        <label htmlFor="postalCode">우편번호</label>
+        <div className="postal-row">
+          <input
+            name="postalCode"
+            id="postalCode"
+            inputMode="numeric"
+            autoComplete="postal-code"
+            maxLength={10}
+            placeholder="000-0000"
+            defaultValue={postal}
+            required={!postalOptional}
+            onChange={(e) => void find(e.target.value)}
+            aria-describedby={[postalError ? "postalCode-error" : "postalCode-hint", "postalCode-status"].join(" ")}
+          />
+          <button type="button" className="postal-find" onClick={() => void find((document.getElementById("postalCode") as HTMLInputElement | null)?.value ?? "", true)}>
+            주소 찾기
+          </button>
+        </div>
+        {!postalError && (
+          <p className="hint" id="postalCode-hint">
+            {postalOptional ? "123-4567 또는 1234567. 예전 신청이라 비워 둬도 저장됩니다" : "7자리를 넣으면 주소가 자동으로 들어갑니다 (123-4567 또는 1234567)"}
+          </p>
+        )}
+        {postalError && (
+          <p className="error" id="postalCode-error">
+            {postalError}
+          </p>
+        )}
+        <p className={`postal-status postal-${note.kind}`} id="postalCode-status" role="status" aria-live="polite">
+          {note.text}
+        </p>
+        {offer.length > 0 && (
+          <div className="postal-offer">
+            {offer.map((a) => (
+              <button type="button" key={joinAddr(a)} lang="ja" onClick={() => put(a)}>
+                {joinAddr(a)}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <Field label="주소 (일본어로)" name="addressJa" error={addressError} hint="도·시·동네 다음에 번지까지 적어 주세요. 예: 大阪府大阪市北区梅田1-2-3">
+        <input name="addressJa" id="addressJa" lang="ja" defaultValue={address} required ref={addressRef} />
+      </Field>
+    </>
+  );
+}
+
+/** 오토록 (일본 맨션의 공동현관 자동 잠금). 한국에는 드물어 설명을 함께 */
+function AutoLock({ value, error, optional }: { value: string; error?: string; optional?: boolean }) {
+  return (
+    <div className={`field${error ? " has-error" : ""}`} role="radiogroup" aria-labelledby="autoLock-label" aria-describedby="autoLock-hint" data-field="autoLock">
+      <span className="label" id="autoLock-label">
+        오토록 (공동현관 자동 잠금)
+      </span>
+      <p className="hint" id="autoLock-hint">
+        건물 1층 입구 문이 늘 잠겨 있어서, 열쇠·카드키를 대거나 방에서 인터폰으로 열어 줘야 들어갈 수 있는 구조예요. 배송 기사가 들어가는 방법을 미리 알기 위해 여쭙니다.
+      </p>
+      <div className="segmented three">
+        <label>
+          <input type="radio" name="autoLock" value="yes" defaultChecked={value === "yes"} />
+          <span>있어요</span>
+        </label>
+        <label>
+          <input type="radio" name="autoLock" value="no" defaultChecked={value === "no"} />
+          <span>없어요</span>
+        </label>
+        <label>
+          <input type="radio" name="autoLock" value="unknown" defaultChecked={value === "unknown"} />
+          <span>잘 모르겠어요</span>
+        </label>
+      </div>
+      {error && (
+        <p className="error" id="autoLock-error">
+          {error}
+        </p>
+      )}
+      {optional && !value && <p className="hint">예전 신청이라 고르지 않아도 저장됩니다.</p>}
+    </div>
+  );
+}
+
+/** 이용 부동산 (필수): 목록에서 고르기 / 기타(이름을 적음) / 부동산 없이 직접 신청 */
 function RealEstate({
-  via,
-  setVia,
-  agency,
-  viaError,
-  agencyError,
+  agencies,
+  pick,
+  setPick,
+  otherName,
+  pickError,
+  nameError,
   optional,
 }: {
-  via: string;
-  setVia: (v: string) => void;
-  agency: string;
-  viaError?: string;
-  agencyError?: string;
+  agencies: string[];
+  pick: string;
+  setPick: (v: string) => void;
+  otherName: string;
+  pickError?: string;
+  nameError?: string;
   optional?: boolean;
 }) {
   return (
-    <div className={`field${viaError || agencyError ? " has-error" : ""}`} role="radiogroup" aria-labelledby="realEstateVia-label">
-      <span className="label" id="realEstateVia-label">
-        이용 부동산
-      </span>
-      <div className="segmented">
-        <label>
-          <input type="radio" name="realEstateVia" value="agency" checked={via === "agency"} onChange={() => setVia("agency")} />
-          <span>부동산을 통해 왔어요</span>
-        </label>
-        <label>
-          <input type="radio" name="realEstateVia" value="direct" checked={via === "direct"} onChange={() => setVia("direct")} />
-          <span>부동산 없이 직접 신청</span>
-        </label>
-      </div>
-      {viaError && <p className="error">{viaError}</p>}
-      {optional && !via && <p className="hint">예전 신청이라 고르지 않아도 저장됩니다.</p>}
-      {via === "agency" && (
-        <div className="sub-field">
+    <div className={`field${pickError ? " has-error" : ""}`} data-field="realEstateVia">
+      <label htmlFor="realEstatePick">이용 부동산</label>
+      <select
+        name="realEstatePick"
+        id="realEstatePick"
+        value={pick}
+        onChange={(e) => setPick(e.target.value)}
+        aria-describedby={pickError ? "realEstateVia-error" : undefined}
+      >
+        <option value="">골라 주세요</option>
+        {agencies.length > 0 && (
+          <optgroup label="부동산">
+            {agencies.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        <option value={PICK_OTHER}>기타 (목록에 없는 부동산)</option>
+        <option value={PICK_DIRECT}>부동산 없이 직접 신청</option>
+      </select>
+      {pickError && (
+        <p className="error" id="realEstateVia-error">
+          {pickError}
+        </p>
+      )}
+      {optional && !pick && <p className="hint">예전 신청이라 고르지 않아도 저장됩니다.</p>}
+      {pick === PICK_OTHER && (
+        <div className={`sub-field${nameError ? " has-error" : ""}`} data-field="realEstateAgency">
           <label htmlFor="realEstateAgency">부동산 이름</label>
-          <input name="realEstateAgency" id="realEstateAgency" defaultValue={agency} required aria-describedby={agencyError ? "realEstateAgency-error" : undefined} />
-          {agencyError ? (
+          <input name="realEstateAgency" id="realEstateAgency" defaultValue={otherName} maxLength={200} required aria-describedby={nameError ? "realEstateAgency-error" : undefined} />
+          {nameError ? (
             <p className="error" id="realEstateAgency-error">
-              {agencyError}
+              {nameError}
             </p>
           ) : (
             <p className="hint">제휴 부동산이 아니어도 적어 주세요.</p>
@@ -240,7 +520,7 @@ function RealEstate({
 
 function ConsentBox({ doc, name, versionName, checked, error }: { doc: ConsentDoc; name: string; versionName: string; checked: boolean; error?: string }) {
   return (
-    <div className={`consent-item${error ? " has-error" : ""}`}>
+    <div className={`consent-item${error ? " has-error" : ""}`} data-field={name}>
       <input type="hidden" name={versionName} value={doc.version} />
       <details className="consent-doc">
         <summary>{doc.title} — 전문 보기</summary>
@@ -274,10 +554,14 @@ function ConsentBox({ doc, name, versionName, checked, error }: { doc: ConsentDo
 
 function Field({ label, name, error, hint, narrow, children }: { label: string; name: string; error?: string; hint?: string; narrow?: boolean; children: ReactNode }) {
   return (
-    <div className={`field${narrow ? " narrow" : ""}${error ? " has-error" : ""}`}>
+    <div className={`field${narrow ? " narrow" : ""}${error ? " has-error" : ""}`} data-field={name}>
       <label htmlFor={name}>{label}</label>
       {children}
-      {hint && !error && <p className="hint">{hint}</p>}
+      {hint && !error && (
+        <p className="hint" id={`${name}-hint`}>
+          {hint}
+        </p>
+      )}
       {error && (
         <p className="error" id={`${name}-error`}>
           {error}
@@ -302,7 +586,7 @@ function Select({ name, options, value }: { name: string; options: Option[]; val
 
 function YesNo({ label, name, value, error, yes, no }: { label: string; name: string; value: string; error?: string; yes: string; no: string }) {
   return (
-    <div className={`field${error ? " has-error" : ""}`} role="radiogroup" aria-labelledby={`${name}-label`}>
+    <div className={`field${error ? " has-error" : ""}`} role="radiogroup" aria-labelledby={`${name}-label`} data-field={name}>
       <span className="label" id={`${name}-label`}>
         {label}
       </span>
@@ -324,7 +608,7 @@ function YesNo({ label, name, value, error, yes, no }: { label: string; name: st
 function Checks({ label, name, spec, values, error }: { label: string; name: string; spec: IntakeOptions["basicAppliances"]; values: string[]; error?: string }) {
   const range = spec.min === spec.max ? `${spec.max}개` : spec.min === 0 ? `최대 ${spec.max}개` : `${spec.min}~${spec.max}개`;
   return (
-    <div className={`field${error ? " has-error" : ""}`} role="group" aria-labelledby={`${name}-label`}>
+    <div className={`field${error ? " has-error" : ""}`} role="group" aria-labelledby={`${name}-label`} data-field={name}>
       <span className="label" id={`${name}-label`}>
         {label} <span className="muted">({range})</span>
       </span>
@@ -337,6 +621,29 @@ function Checks({ label, name, spec, values, error }: { label: string; name: str
         ))}
       </div>
       {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
+/** 기본 가전: 서비스에 모두 들어 있어 늘 골라진 채로 둔다 (뺄 수 없다). 서버도 보낸 값과 상관없이 전부로 저장한다 */
+function FixedChecks({ label, name, spec }: { label: string; name: string; spec: IntakeOptions["basicAppliances"] }) {
+  return (
+    <div className="field" role="group" aria-labelledby={`${name}-label`} aria-describedby={`${name}-hint`} data-field={name}>
+      <span className="label" id={`${name}-label`}>
+        {label} <span className="muted">({spec.options.length}가지 모두 포함)</span>
+      </span>
+      <div className="chips">
+        {spec.options.map((x) => (
+          <label key={x.id} className="chip fixed">
+            <input type="checkbox" checked disabled readOnly aria-label={`${x.label} (포함, 뺄 수 없음)`} />
+            <span>{x.label}</span>
+            <input type="hidden" name={name} value={x.id} />
+          </label>
+        ))}
+      </div>
+      <p className="hint" id={`${name}-hint`}>
+        기본 가전은 렌탈 서비스에 기본으로 들어 있어 뺄 수 없습니다.
+      </p>
     </div>
   );
 }

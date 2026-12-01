@@ -470,6 +470,8 @@ describe("캘린더 일정에 넣는 내용 (개인정보 최소)", () => {
     const all = JSON.stringify(ev);
     expect(all).not.toContain("가상 이름표");
     expect(all).not.toContain("secret_contact_77");
+    expect(all).not.toContain("090-0000-7777");
+    expect(ev.description).toContain("오토록: 있음");
     expect(all).not.toContain(res.token);
     // 대표가 배송에 필요한 것: 주소·맨션·호실·엘리베이터·물품, 관리 화면 위치
     expect(ev.description).toContain("東京都架空区サンプル町1-2-3");

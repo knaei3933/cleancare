@@ -78,7 +78,7 @@ describe("보관 기간이 지난 신청 지우기 (purgeExpired)", () => {
     const t = await setup(undefined, { retention: { doneDays: 1, closedDays: 1 } });
     await t.svc.submit(sampleForm()); // 승인 대기
     const changed = await delivered(t);
-    expect((await t.svc.updateByCustomer(changed.token, sampleForm({ contact: "kakao: test_user_009" }), 2)).ok).toBe(true); // 변경 확인 중
+    expect((await t.svc.updateByCustomer(changed.token, sampleForm({ kakaoId: "test_user_009" }), 2)).ok).toBe(true); // 변경 확인 중
     const cancelReq = await delivered(t);
     expect((await t.svc.cancelByCustomer(cancelReq.token)).ok).toBe(true); // 취소 요청 중 (승인 후)
     t.setNow(jst("2027-06-01T00:00:00"));

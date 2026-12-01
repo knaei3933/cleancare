@@ -12,7 +12,7 @@ function tokenFromHash(): string {
   return m ? m[1] : "";
 }
 
-export function MyClient({ options, consent, earliest }: { options: IntakeOptions; consent: ConsentDocs; earliest: string }) {
+export function MyClient({ options, consent, earliest, agencies }: { options: IntakeOptions; consent: ConsentDocs; earliest: string; agencies: string[] }) {
   const [token, setToken] = useState("");
   const [view, setView] = useState<MyView | null | undefined>(undefined);
   const [editing, setEditing] = useState(false);
@@ -170,6 +170,7 @@ export function MyClient({ options, consent, earliest }: { options: IntakeOption
           options={options}
           consent={consent}
           earliest={earliest}
+          agencies={agencies}
           action={updateMine}
           initial={view.values}
           hidden={{ $token: token, $version: String(view.version) }}

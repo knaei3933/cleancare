@@ -2,7 +2,8 @@ import { notFound } from "next/navigation";
 import { ctx, requireAdminOrRedirect } from "@/src/lib/server";
 import { labelOf, loadOptions } from "@/src/lib/config";
 import type { ApplicationData } from "@/src/lib/validation";
-import { candidatesText, preferredSlotText, realEstateText } from "@/src/lib/display";
+import { autoLockText, candidatesText, preferredSlotText, realEstateText } from "@/src/lib/display";
+import { FIELD_LABELS } from "@/src/lib/field-labels";
 import type { DeliveryCandidate } from "@/src/lib/validation";
 import { CANCEL_FEE_NOTICE } from "@/src/lib/cancel-fee";
 import { AdminShell } from "../AdminShell";
@@ -14,35 +15,6 @@ import { CancelRequestPanel, RejectPanel } from "./ClosePanel";
 import { retryCalendar } from "../actions";
 
 export const dynamic = "force-dynamic";
-
-const FIELD_LABELS: Record<keyof ApplicationData, string> = {
-  moveInDate: "입주일",
-  name: "이름",
-  postalCode: "우편번호",
-  addressJa: "주소",
-  buildingNameJa: "맨션",
-  roomNumber: "호실",
-  elevator: "엘리베이터",
-  contact: "연락처",
-  realEstateVia: "부동산 이용",
-  realEstateAgency: "이용 부동산",
-  residentsCount: "입주 인원",
-  entryType: "입국 형태",
-  serviceType: "서비스 종류",
-  basicAppliances: "기본 가전",
-  desiredAppliances: "희망 가전",
-  extraAppliances: "추가 가전",
-  rentalFurniture: "렌탈 가구",
-  floorSheet: "바닥 보호 시트",
-  bicycle: "자전거",
-  otherExtras: "기타 추가",
-  wantsDiscount: "할인 희망",
-  wantsUpgrade: "용량 업 희망",
-  rangeStart: "희망 시작일",
-  rangeEnd: "희망 마지막 날",
-  preferredTimeSlot: "희망 시간대",
-  deliveryCandidates: "배송 후보일",
-};
 
 const ACTION_LABELS: Record<string, string> = {
   created: "고객이 신청",
@@ -91,6 +63,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
     if (k === "entryType") return labelOf(o.entryTypes, String(v));
     if (k === "serviceType") return labelOf(o.serviceTypes, String(v));
     if (k === "floorSheet") return labelOf(o.floorSheet, String(v));
+    if (k === "autoLock") return autoLockText(String(v ?? "")) || "(비움)";
     if (k === "realEstateVia") return v === "direct" ? "부동산 없이 직접" : v === "agency" ? "부동산을 통해" : "(비움)";
     if (k === "preferredTimeSlot") return v ? preferredSlotText(o.timeSlots, String(v)) : "(비움)";
     return String(v ?? "") || "(비움)";
@@ -165,8 +138,18 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             </dd>
             <dt>엘리베이터</dt>
             <dd>{yn(d.elevator)}</dd>
-            <dt>연락처</dt>
-            <dd>{d.contact}</dd>
+            <dt>오토록</dt>
+            <dd>{autoLockText(d.autoLock) || <span className="muted">(예전 신청: 묻지 않음)</span>}</dd>
+            <dt>카카오톡 ID</dt>
+            <dd>{d.kakaoId || <span className="muted">(예전 신청: 없음)</span>}</dd>
+            <dt>전화번호</dt>
+            <dd>{d.phone || "-"}</dd>
+            {d.contact && (
+              <>
+                <dt>연락처 (예전)</dt>
+                <dd>{d.contact}</dd>
+              </>
+            )}
             <dt>이용 부동산</dt>
             <dd>{realEstateText(d)}</dd>
             <dt>인원·입국 형태</dt>

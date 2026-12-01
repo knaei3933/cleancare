@@ -14,7 +14,19 @@ export type ApplicationData = {
   buildingNameJa: string;
   roomNumber: string;
   elevator: boolean;
+  /**
+   * 오토록(공동현관 자동 잠금): yes 있음 / no 없음 / unknown 잘 모름. 예전 신청(이 칸이 생기기 전)은 ""
+   */
+  autoLock: AutoLock | "";
+  /**
+   * 예전의 "연락처" 한 칸 (form-v3 전의 신청). 새 신청은 "" (카카오톡 ID·전화번호로 나눠 받는다).
+   * 예전 신청을 고쳐도 이 값은 그대로 남는다.
+   */
   contact: string;
+  /** 카카오톡 ID (새 신청은 필수). 예전 신청은 "" */
+  kakaoId: string;
+  /** 전화번호 (선택, 일본 번호가 없는 사람도 있다). 비면 "" */
+  phone: string;
   /** 어떻게 왔는지: 부동산을 통해(agency) / 부동산 없이 직접(direct). 예전 신청(이 칸이 생기기 전)은 "" */
   realEstateVia: RealEstateVia | "";
   /** 이용 부동산의 이름. direct 이면 "" */
@@ -57,6 +69,36 @@ export function encodeCandidates(list: DeliveryCandidate[]): string[] {
 export const ANY_TIME_SLOT = "any";
 
 export const REAL_ESTATE_VIA = ["agency", "direct"] as const;
+
+export const AUTO_LOCK = ["yes", "no", "unknown"] as const;
+export type AutoLock = (typeof AUTO_LOCK)[number];
+
+/**
+ * 이용 부동산 드롭다운의 값 (폼의 realEstatePick). 목록의 부동산은 그 이름 그대로 보낸다.
+ * 기타 = 목록에 없는 부동산 (이름은 realEstateAgency 칸에 적는다)
+ */
+export const PICK_OTHER = "__other__";
+export const PICK_DIRECT = "__direct__";
+
+/** 카카오톡 ID: 영문·숫자·. _ - (앞뒤 빈칸은 뗀다) */
+export const KAKAO_ID_RE = /^[A-Za-z0-9._-]{2,30}$/;
+
+/**
+ * 전화번호: 전각 숫자·전각 +·－ 는 반각으로, 빈칸은 하나로. 숫자·+·-·()·빈칸만, 숫자는 9~15개. 아니면 null.
+ */
+export function normalizePhone(input: string): string | null {
+  const half = input
+    .trim()
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[－‐−–]/g, "-")
+    .replace(/＋/g, "+")
+    .replace(/[（]/g, "(")
+    .replace(/[）]/g, ")")
+    .replace(/\s+/g, " ");
+  if (!/^\+?[0-9() -]+$/.test(half)) return null;
+  const digits = half.replace(/\D/g, "").length;
+  return digits >= 9 && digits <= 15 ? half : null;
+}
 export type RealEstateVia = (typeof REAL_ESTATE_VIA)[number];
 
 /**
@@ -81,6 +123,10 @@ export function withDataDefaults(d: ApplicationData): ApplicationData {
   return {
     ...d,
     postalCode: old.postalCode ?? "",
+    autoLock: old.autoLock ?? "",
+    contact: old.contact ?? "",
+    kakaoId: old.kakaoId ?? "",
+    phone: old.phone ?? "",
     realEstateAgency: old.realEstateAgency ?? "",
     realEstateVia: old.realEstateVia ?? (old.realEstateAgency ? "agency" : ""),
     preferredTimeSlot: old.preferredTimeSlot ?? "",
@@ -92,12 +138,15 @@ export function withDataDefaults(d: ApplicationData): ApplicationData {
  * 예전 신청(이 칸이 생기기 전)을 고칠 때 비어 있어도 되는 칸. 고객이 처음 보는 칸 때문에 저장을 못 하는 일이 없게 한다.
  * 비워 두면 예전처럼 빈 값으로 남고, 채우면 새 신청과 같이 검사한다.
  */
-export type LegacyOptional = { postalCode: boolean; realEstate: boolean; candidates: boolean };
+export type LegacyOptional = { postalCode: boolean; realEstate: boolean; candidates: boolean; autoLock: boolean; kakaoId: boolean };
 export function legacyOptional(previous: ApplicationData | undefined): LegacyOptional {
   return {
     postalCode: !!previous && !previous.postalCode,
     realEstate: !!previous && !previous.realEstateVia,
     candidates: !!previous && previous.deliveryCandidates.length === 0,
+    autoLock: !!previous && !previous.autoLock,
+    // 예전 연락처(한 칸)가 있는 신청만. 카카오톡 ID 를 한 번 적은 뒤에는 다시 필수
+    kakaoId: !!previous && !previous.kakaoId && !!previous.contact,
   };
 }
 
@@ -127,7 +176,14 @@ function yesNo(v: RawForm[string]): boolean | null {
  * @param previous 수정일 때 지금 저장된 값 (withDataDefaults 를 거친 것).
  *   범위·후보를 바꾸지 않았으면 '오늘 이후' 검사를 하지 않는다. 예전 신청의 새 칸은 비워 둬도 된다 (legacyOptional).
  */
-export function validateApplication(raw: RawForm, opts: IntakeOptions, now: Date, previous?: ApplicationData): ValidationResult {
+export function validateApplication(
+  raw: RawForm,
+  opts: IntakeOptions,
+  now: Date,
+  previous?: ApplicationData,
+  /** 대표가 관리 화면에서 정한 부동산 목록 (이름). 드롭다운에서 고른 이름은 이 안에 있어야 한다 */
+  agencies: readonly string[] = [],
+): ValidationResult {
   const e: FieldErrors = {};
   const legacy = legacyOptional(previous);
 
@@ -179,16 +235,48 @@ export function validateApplication(raw: RawForm, opts: IntakeOptions, now: Date
     if (!legacy.postalCode) e.postalCode = "필수 항목입니다.";
   } else if (!postalCode) e.postalCode = "우편번호 7자리를 123-4567 또는 1234567 로 적어 주세요.";
 
-  // 이용 부동산은 필수: 부동산 이름을 적거나, 부동산 없이 직접 신청을 고른다
-  const viaRaw = str(raw.realEstateVia);
-  const realEstateVia = (REAL_ESTATE_VIA as readonly string[]).includes(viaRaw) ? (viaRaw as RealEstateVia) : "";
-  if (!realEstateVia && !legacy.realEstate) e.realEstateVia = "골라 주세요.";
+  // 이용 부동산은 필수: 목록에서 고르거나, 기타(이름을 적음), 또는 부동산 없이 직접 신청.
+  // realEstatePick 이 없으면 예전 폼(라디오 + 이름 칸)으로 본다 (배포 사이에 열어 둔 화면).
+  let realEstateVia: RealEstateVia | "" = "";
   let realEstateAgency = "";
-  if (realEstateVia === "agency") {
+  let needName = false;
+  if (raw.realEstatePick !== undefined) {
+    const pick = str(raw.realEstatePick);
+    if (pick === PICK_DIRECT) realEstateVia = "direct";
+    else if (pick === PICK_OTHER) {
+      realEstateVia = "agency";
+      needName = true;
+    } else if (pick) {
+      if (agencies.includes(pick)) {
+        realEstateVia = "agency";
+        realEstateAgency = pick;
+      } else e.realEstateVia = "목록이 바뀌었습니다. 부동산을 다시 골라 주세요.";
+    }
+  } else {
+    const viaRaw = str(raw.realEstateVia);
+    realEstateVia = (REAL_ESTATE_VIA as readonly string[]).includes(viaRaw) ? (viaRaw as RealEstateVia) : "";
+    needName = realEstateVia === "agency";
+  }
+  if (!realEstateVia && !e.realEstateVia && !legacy.realEstate) e.realEstateVia = "이용하신 부동산을 골라 주세요.";
+  if (needName) {
     realEstateAgency = str(raw.realEstateAgency);
     if (!realEstateAgency) e.realEstateAgency = "이용하신 부동산의 이름을 적어 주세요.";
     else if (realEstateAgency.length > MAX_SHORT) e.realEstateAgency = `${MAX_SHORT}자 이내로 적어 주세요.`;
   }
+
+  // 오토록 (있음 / 없음 / 잘 모름)
+  const autoLockRaw = str(raw.autoLock);
+  const autoLock = (AUTO_LOCK as readonly string[]).includes(autoLockRaw) ? (autoLockRaw as AutoLock) : "";
+  if (!autoLock && !legacy.autoLock) e.autoLock = "오토록이 있는지 골라 주세요. 모르면 '잘 모르겠어요'를 골라 주세요.";
+
+  // 연락처: 카카오톡 ID (필수) + 전화번호 (선택). 예전의 한 칸 연락처는 고객이 고칠 수 없고 그대로 남는다
+  const kakaoId = str(raw.kakaoId);
+  if (!kakaoId) {
+    if (!legacy.kakaoId) e.kakaoId = "카카오톡 ID 를 적어 주세요. 대표가 이 ID 로 연락드립니다.";
+  } else if (!KAKAO_ID_RE.test(kakaoId)) e.kakaoId = "카카오톡 ID 는 영문·숫자·마침표(.)·밑줄(_)·하이픈(-)으로 2~30자입니다. 이름이나 전화번호가 아닌 ID 를 적어 주세요.";
+  const phoneRaw = str(raw.phone);
+  const phone = phoneRaw ? normalizePhone(phoneRaw) : "";
+  if (phone === null) e.phone = "전화번호는 숫자와 -, + 만으로 적어 주세요 (예: 090-1234-5678). 없으면 비워 두세요.";
 
   const value: ApplicationData = {
     moveInDate,
@@ -198,13 +286,17 @@ export function validateApplication(raw: RawForm, opts: IntakeOptions, now: Date
     buildingNameJa: required("buildingNameJa"),
     roomNumber: required("roomNumber", 50),
     elevator: bool("elevator"),
-    contact: required("contact"),
+    autoLock,
+    contact: previous?.contact ?? "",
+    kakaoId,
+    phone: phone ?? phoneRaw,
     realEstateVia,
     realEstateAgency,
     residentsCount,
     entryType: choice("entryType", opts.entryTypes),
     serviceType: choice("serviceType", opts.serviceTypes),
-    basicAppliances: multi("basicAppliances", opts.basicAppliances),
+    // 기본 가전은 서비스에 모두 들어 있다 (뺄 수 없다). 보낸 값과 상관없이 설정의 전부
+    basicAppliances: opts.basicAppliances.options.map((x) => x.id),
     desiredAppliances: multi("desiredAppliances", opts.desiredAppliances),
     extraAppliances: optional("extraAppliances"),
     rentalFurniture: optional("rentalFurniture"),

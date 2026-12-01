@@ -16,6 +16,7 @@ import { validateCookieEnv } from "./cookie";
 import { sheetsConfigFromEnv } from "./sheets/config";
 import { GoogleSheetsClient, SHEETS_SCOPE } from "./sheets/google";
 import { SheetSync } from "./sheets/sync";
+import { PostalRateLimit, postalLookupFromEnv, type PostalLookup } from "./postal";
 
 export const ADMIN_COOKIE = "cc_admin";
 
@@ -31,6 +32,8 @@ type Ctx = {
   calendarProvider: "fake" | "google";
   consent: ConsentDocs;
   sheets: SheetsInfo;
+  /** 우편번호 → 주소 (POSTAL_PROVIDER). 횟수 제한은 같은 곳(IP)마다 */
+  postal: { lookup: PostalLookup; limit: PostalRateLimit };
 };
 
 /** 키 파일은 서버가 시작할 때만 읽는다 (저장소 밖에 두고, 값은 어디에도 찍지 않는다) */
@@ -75,6 +78,7 @@ async function build(): Promise<Ctx> {
   const consent = buildConsentDocs(settings);
   const sheetsCfg = sheetsConfigFromEnv(process.env); // 설정이 이상하면 시작을 멈춘다 (값은 찍지 않음)
   const options = withSubmitLimit(loadOptions(), process.env);
+  const postal = { lookup: postalLookupFromEnv(process.env), limit: new PostalRateLimit() }; // 모르는 값이면 시작을 멈춘다
   const svc = new ApplicationService(db, calendar, options, undefined, { consent, retention: settings.retention });
   await svc.migrateLegacyTimeSlots();
 
@@ -110,7 +114,7 @@ async function build(): Promise<Ctx> {
   const username = process.env.ADMIN_USERNAME;
   const passwordHash = process.env.ADMIN_PASSWORD_HASH;
   const auth = new AdminAuth(db, username && passwordHash ? { username, passwordHash } : null);
-  return { db, svc, auth, devCalendar, calendarProvider: cal.provider, consent, sheets };
+  return { db, svc, auth, devCalendar, calendarProvider: cal.provider, consent, sheets, postal };
 }
 
 export function ctx(): Promise<Ctx> {

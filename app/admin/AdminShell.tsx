@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { logout } from "./actions";
 
-export function AdminShell({ children, current }: { children: React.ReactNode; current: "list" | "calendar" | "detail" | "reply" }) {
+export function AdminShell({ children, current }: { children: React.ReactNode; current: "list" | "calendar" | "detail" | "reply" | "agencies" }) {
   return (
     <div className="admin">
       <nav className="admin-nav">
@@ -11,6 +11,9 @@ export function AdminShell({ children, current }: { children: React.ReactNode; c
         </Link>
         <Link href="/admin/reply-draft" aria-current={current === "reply" ? "page" : undefined}>
           AI 답변 초안
+        </Link>
+        <Link href="/admin/agencies" aria-current={current === "agencies" ? "page" : undefined}>
+          부동산 목록
         </Link>
         <Link href="/admin/calendar" aria-current={current === "calendar" ? "page" : undefined}>
           캘린더 (개발용)
