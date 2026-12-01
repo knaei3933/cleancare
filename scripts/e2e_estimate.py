@@ -47,6 +47,7 @@ def apply(page, name, upgrade=True, bicycle=True):
     page.check(f"input[name=bicycle][value={'yes' if bicycle else 'no'}]", force=True)
     page.check("input[name=wantsDiscount][value=no]", force=True)
     page.check(f"input[name=wantsUpgrade][value={'yes' if upgrade else 'no'}]", force=True)
+    page.check("input[name=rentalTerm][value='1y']", force=True)
     page.fill("#rangeStart", start.isoformat())
     page.fill("#rangeEnd", end.isoformat())
     page.wait_for_selector(".cal-day")
@@ -101,7 +102,9 @@ with sync_playwright() as p:
     labels = a.eval_on_selector_all(".estimate-rows li > input:first-child", "els => els.map(e => e.value)")
     amounts = a.eval_on_selector_all(".estimate-rows li > input.amount", "els => els.map(e => e.value)")
     check("초안: 기본 요금(비제휴 45,000)·용량 업 2줄·자전거", labels[0].startswith("기본 가전렌탈 1년 (비제휴)") and amounts[:4] == ["45000", "7000", "7000", "10000"], f"{labels} {amounts}")
-    check("초안: 확인 필요가 남으면 보낼 수 없음", a.locator(".estimate-rows .check-flag").count() == 3 and a.locator(".estimate-form button.primary").is_disabled())
+    # 용량 업은 유료 (1년 7,000엔, 확인 필요 없음). 확인 필요는 크기마다 다른 자전거 1줄
+    check("초안: 용량 업 줄은 유료 금액, 확인 필요 아님", all("유료" in l for l in labels[1:3]) and a.locator(".estimate-rows li").nth(1).locator(".check-flag").count() == 0, f"{labels}")
+    check("초안: 확인 필요가 남으면 보낼 수 없음", a.locator(".estimate-rows .check-flag").count() == 1 and a.locator(".estimate-form button.primary").is_disabled())
     shot(a, "est_01_admin_draft.png")
     clear_checks(a)
     a.locator(".estimate-rows li > input.amount").nth(row_index(a, "자전거")).fill("15000")
@@ -175,7 +178,7 @@ with sync_playwright() as p:
     shot(c2, "est_06_my_revised.png")
 
     # ── 5. 고객이 신청을 바꾸면 견적은 다시 (동의할 수 없음)
-    c2.click("text=신청 내용 바꾸기")
+    c2.click("button:has-text('신청 내용 바꾸기')")
     c2.wait_for_selector("#roomNumber")
     c2.fill("#roomNumber", "777")
     c2.check("input[name=privacyConsent]", force=True)
@@ -189,7 +192,7 @@ with sync_playwright() as p:
 
     # ── 6. 가격 설정
     a.goto(f"{BASE}/admin/prices")
-    a.fill("#price-base\\.non_affiliate", "46000")
+    a.fill("#price-term\\.1y\\.base\\.non_affiliate", "46000")
     a.click(".price-form button.primary")
     a.wait_for_selector(".price-form .banner-ok")
     shot(a, "est_07_admin_prices.png")

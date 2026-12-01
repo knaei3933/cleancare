@@ -34,6 +34,11 @@ export type ApplicationData = {
   residentsCount: number;
   entryType: string;
   serviceType: string;
+  /**
+   * 렌탈 기간: 설정 rentalTerms 의 id (예: "1y"). 새 신청은 필수.
+   * 예전 신청(이 칸이 생기기 전)은 "" — 1년으로 바꿔 넣지 않는다 (고객이 고른 적이 없으므로). 견적 초안은 1년 요금 + 확인 필요로 채운다.
+   */
+  rentalTerm: string;
   basicAppliances: string[];
   desiredAppliances: string[];
   extraAppliances: string;
@@ -130,6 +135,7 @@ export function withDataDefaults(d: ApplicationData): ApplicationData {
     realEstateAgency: old.realEstateAgency ?? "",
     realEstateVia: old.realEstateVia ?? (old.realEstateAgency ? "agency" : ""),
     preferredTimeSlot: old.preferredTimeSlot ?? "",
+    rentalTerm: typeof old.rentalTerm === "string" ? old.rentalTerm : "",
     deliveryCandidates: Array.isArray(old.deliveryCandidates) ? old.deliveryCandidates : [],
   };
 }
@@ -138,7 +144,7 @@ export function withDataDefaults(d: ApplicationData): ApplicationData {
  * 예전 신청(이 칸이 생기기 전)을 고칠 때 비어 있어도 되는 칸. 고객이 처음 보는 칸 때문에 저장을 못 하는 일이 없게 한다.
  * 비워 두면 예전처럼 빈 값으로 남고, 채우면 새 신청과 같이 검사한다.
  */
-export type LegacyOptional = { postalCode: boolean; realEstate: boolean; candidates: boolean; autoLock: boolean; kakaoId: boolean };
+export type LegacyOptional = { postalCode: boolean; realEstate: boolean; candidates: boolean; autoLock: boolean; kakaoId: boolean; rentalTerm: boolean };
 export function legacyOptional(previous: ApplicationData | undefined): LegacyOptional {
   return {
     postalCode: !!previous && !previous.postalCode,
@@ -147,6 +153,8 @@ export function legacyOptional(previous: ApplicationData | undefined): LegacyOpt
     autoLock: !!previous && !previous.autoLock,
     // 예전 연락처(한 칸)가 있는 신청만. 카카오톡 ID 를 한 번 적은 뒤에는 다시 필수
     kakaoId: !!previous && !previous.kakaoId && !!previous.contact,
+    // 렌탈 기간이 생기기 전의 신청. 한 번 고른 뒤에는 다시 필수
+    rentalTerm: !!previous && !previous.rentalTerm,
   };
 }
 
@@ -295,6 +303,7 @@ export function validateApplication(
     residentsCount,
     entryType: choice("entryType", opts.entryTypes),
     serviceType: choice("serviceType", opts.serviceTypes),
+    rentalTerm: "",
     // 기본 가전은 서비스에 모두 들어 있다 (뺄 수 없다). 보낸 값과 상관없이 설정의 전부
     basicAppliances: opts.basicAppliances.options.map((x) => x.id),
     desiredAppliances: multi("desiredAppliances", opts.desiredAppliances),
@@ -311,6 +320,13 @@ export function validateApplication(
     preferredTimeSlot: raw.preferredTimeSlot === undefined ? (previous?.preferredTimeSlot ?? "") : str(raw.preferredTimeSlot),
     deliveryCandidates: [],
   };
+  // 렌탈 기간: 설정의 id 만 (서버에서도 검사). 예전 신청은 비워 둘 수 있다
+  const termRaw = str(raw.rentalTerm);
+  if (termRaw) {
+    if (opts.rentalTerms.some((t) => t.id === termRaw)) value.rentalTerm = termRaw;
+    else e.rentalTerm = "렌탈 기간을 목록에서 골라 주세요.";
+  } else if (!legacy.rentalTerm) e.rentalTerm = "렌탈 기간을 골라 주세요.";
+
   if (value.preferredTimeSlot && value.preferredTimeSlot !== ANY_TIME_SLOT && !opts.timeSlots.some((t) => t.id === value.preferredTimeSlot)) {
     e.preferredTimeSlot = "희망 시간대를 골라 주세요.";
   }

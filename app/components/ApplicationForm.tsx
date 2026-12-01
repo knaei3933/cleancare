@@ -199,6 +199,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
         <Field label="서비스 이용 종류" name="serviceType" error={err.serviceType}>
           <Select name="serviceType" options={o.serviceTypes} value={s(values.serviceType)} />
         </Field>
+        <RentalTerm terms={o.rentalTerms} value={s(values.rentalTerm)} error={err.rentalTerm} optional={legacy?.rentalTerm} />
         <FixedChecks label="기본 가전" name="basicAppliances" spec={o.basicAppliances} />
         <Checks label="희망 가전" name="desiredAppliances" spec={o.desiredAppliances} values={arr(values.desiredAppliances)} error={err.desiredAppliances} />
         <Field label="추가 가전" name="extraAppliances" error={err.extraAppliances}>
@@ -217,8 +218,8 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
       </fieldset>
 
       <fieldset>
-        <legend>할인·이벤트 적용 희망</legend>
-        <p className="note">적용 여부는 대표가 확인한 뒤 정합니다.</p>
+        <legend>할인·용량 업 희망</legend>
+        <p className="note">적용 여부는 대표가 확인한 뒤 정합니다. 용량 업은 유료이며, 금액은 고른 렌탈 기간에 맞춰 견적에 따로 적습니다.</p>
         <YesNo label={o.discountLabel} name="wantsDiscount" value={s(values.wantsDiscount)} error={err.wantsDiscount} yes="희망해요" no="아니요" />
         <YesNo label={o.upgradeLabel} name="wantsUpgrade" value={s(values.wantsUpgrade)} error={err.wantsUpgrade} yes="희망해요" no="아니요" />
       </fieldset>
@@ -421,6 +422,34 @@ function PostalAndAddress({
 }
 
 /** 오토록 (일본 맨션의 공동현관 자동 잠금). 한국에는 드물어 설명을 함께 */
+/** 렌탈 기간 (필수). 스마트폰에서 한 번에 누를 수 있게 큰 버튼으로 */
+function RentalTerm({ terms, value, error, optional }: { terms: Option[]; value: string; error?: string; optional?: boolean }) {
+  return (
+    <div className={`field${error ? " has-error" : ""}`} role="radiogroup" aria-labelledby="rentalTerm-label" aria-describedby="rentalTerm-hint" data-field="rentalTerm">
+      <span className="label" id="rentalTerm-label">
+        렌탈 기간
+      </span>
+      <div className={`segmented term-pick${terms.length === 3 ? " three" : ""}`}>
+        {terms.map((t) => (
+          <label key={t.id}>
+            <input type="radio" name="rentalTerm" value={t.id} defaultChecked={value === t.id} required={!optional} />
+            <span>{t.label}</span>
+          </label>
+        ))}
+      </div>
+      <p className="hint" id="rentalTerm-hint">
+        요금은 기간에 따라 다릅니다. 고른 기간의 요금으로 견적을 보내 드려요.
+      </p>
+      {error && (
+        <p className="error" id="rentalTerm-error">
+          {error}
+        </p>
+      )}
+      {optional && !value && <p className="hint">예전 신청이라 고르지 않아도 저장됩니다. 고르면 그 기간으로 견적을 다시 확인합니다.</p>}
+    </div>
+  );
+}
+
 function AutoLock({ value, error, optional }: { value: string; error?: string; optional?: boolean }) {
   return (
     <div className={`field${error ? " has-error" : ""}`} role="radiogroup" aria-labelledby="autoLock-label" aria-describedby="autoLock-hint" data-field="autoLock">

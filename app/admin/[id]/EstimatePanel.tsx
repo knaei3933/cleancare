@@ -22,7 +22,12 @@ export type EstimatePanelProps = {
   };
   /** 가격 설정과 고객이 고른 항목으로 만든 초안 */
   draft: { tier: Tier; lines: EstimateLine[]; taxRate: number };
-  basePrices: Record<Tier, number>;
+  /** 고객이 고른 렌탈 기간의 기본 요금 (null = 가격표에 없음) */
+  basePrices: Record<Tier, number | null>;
+  /** 고객이 고른 렌탈 기간 (예: "2년"). 예전 신청은 "" */
+  term: string;
+  /** 초안·기본 요금 줄에 쓰는 기간 (예전 신청은 1년) */
+  draftTerm: string;
   /** 승인 대기이고 취소 요청이 없을 때만 고칠 수 있다 */
   canEdit: boolean;
   inquiries: { at: string; estimateVersion: number | null; message: string }[];
@@ -58,14 +63,24 @@ export function EstimatePanel(p: EstimatePanelProps) {
 
   const set = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const changeTier = (t: Tier) => {
-    // 첫 줄이 기본 요금 줄이면 이름·금액을 새 종류로 바꾼다 (대표가 이미 손댄 줄은 그대로)
-    setRows((rs) => rs.map((r, j) => (j === 0 && r.label === baseLabel(tier) && amountOf(r.amount) === p.basePrices[tier] ? { label: baseLabel(t), amount: String(p.basePrices[t]), check: false } : r)));
+    // 첫 줄이 기본 요금 줄이면 이름·금액을 새 종류로 바꾼다 (대표가 이미 손댄 줄은 그대로). 가격표에 없는 값이면 0 + 확인 필요
+    setRows((rs) =>
+      rs.map((r, j) =>
+        j === 0 && r.label === baseLabel(tier, p.draftTerm) && amountOf(r.amount) === (p.basePrices[tier] ?? 0)
+          ? { label: baseLabel(t, p.draftTerm), amount: String(p.basePrices[t] ?? 0), check: p.basePrices[t] === null }
+          : r,
+      ),
+    );
     setTier(t);
   };
 
   return (
     <section className="sheet estimate-panel" aria-labelledby="estimate-title">
       <h2 id="estimate-title">견적</h2>
+      <p className="estimate-term">
+        렌탈 기간 <strong>{p.term || "기록 없음"}</strong>
+        {!p.term && <span className="muted"> (예전 신청. 초안은 {p.draftTerm} 요금이라 고객에게 기간을 확인해 주세요)</span>}
+      </p>
       {state.message && (
         <p className={`banner ${state.ok ? "banner-ok" : "banner-error"}`} role={state.ok ? "status" : "alert"}>
           {state.message}
@@ -108,7 +123,7 @@ export function EstimatePanel(p: EstimatePanelProps) {
             <select id="estimate-tier" name="tier" value={tier} onChange={(e) => changeTier(e.target.value as Tier)}>
               {TIERS.map((t) => (
                 <option key={t} value={t}>
-                  {TIER_LABEL[t]} ({yen(p.basePrices[t])})
+                  {TIER_LABEL[t]} ({p.basePrices[t] === null ? `${p.draftTerm} 가격표에 없음` : `${p.draftTerm} ${yen(p.basePrices[t])}`})
                 </option>
               ))}
             </select>

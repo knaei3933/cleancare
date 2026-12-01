@@ -35,6 +35,16 @@
       "label": "기타"
     }
   ],
+  "rentalTerms": [
+    {
+      "id": "1y",
+      "label": "1년"
+    },
+    {
+      "id": "2y",
+      "label": "2년"
+    }
+  ],
   "serviceTypes": [
     {
       "id": "fighting_rental",
@@ -116,5 +126,5 @@
     }
   ],
   "discountLabel": "제휴 부동산 + 리뷰 작성 7,000엔 할인",
-  "upgradeLabel": "용량 업 이벤트 (세탁기 6.0~7.0kg · 냉장고 140~170L)"
+  "upgradeLabel": "용량 업 (유료) — 세탁기 6.0~7.0kg · 냉장고 140~170L"
 }

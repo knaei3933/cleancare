@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { ctx, requireAdminOrRedirect } from "@/src/lib/server";
+import { loadOptions } from "@/src/lib/config";
 import { parsePriceForm, savePrices } from "@/src/lib/estimate";
 
 export type PriceState = { seq: number; ok: boolean; message?: string };
@@ -9,7 +10,7 @@ export type PriceState = { seq: number; ok: boolean; message?: string };
 export async function savePricesAction(prev: PriceState, fd: FormData): Promise<PriceState> {
   await requireAdminOrRedirect();
   const { db } = await ctx();
-  const r = parsePriceForm((k) => fd.get(k));
+  const r = parsePriceForm((k) => fd.get(k), loadOptions());
   if (!r.ok) return { seq: prev.seq + 1, ok: false, message: r.message };
   await savePrices(db, r.value);
   revalidatePath("/admin/prices");

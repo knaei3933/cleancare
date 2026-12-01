@@ -15,7 +15,7 @@ import { CancelRequestPanel, RejectPanel } from "./ClosePanel";
 import { retryCalendar } from "../actions";
 import { EstimatePanel } from "./EstimatePanel";
 import { estimateStage } from "@/src/lib/applications";
-import { loadPrices } from "@/src/lib/estimate";
+import { LEGACY_TERM, loadPrices, termLabelOf, termPrices } from "@/src/lib/estimate";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +71,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
     if (Array.isArray(v)) return names(v as string[], k === "basicAppliances" ? o.basicAppliances.options : o.desiredAppliances.options);
     if (k === "entryType") return labelOf(o.entryTypes, String(v));
     if (k === "serviceType") return labelOf(o.serviceTypes, String(v));
+    if (k === "rentalTerm") return v ? termLabelOf(o, String(v)) : "(비움)";
     if (k === "floorSheet") return labelOf(o.floorSheet, String(v));
     if (k === "autoLock") return autoLockText(String(v ?? "")) || "(비움)";
     if (k === "realEstateVia") return v === "direct" ? "부동산 없이 직접" : v === "agency" ? "부동산을 통해" : "(비움)";
@@ -167,6 +168,8 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             </dd>
             <dt>서비스 종류</dt>
             <dd>{labelOf(o.serviceTypes, d.serviceType)}</dd>
+            <dt>렌탈 기간</dt>
+            <dd>{d.rentalTerm ? termLabelOf(o, d.rentalTerm) : <span className="muted">기록 없음 (예전 신청)</span>}</dd>
             <dt>기본 가전</dt>
             <dd>{names(d.basicAppliances, o.basicAppliances.options)}</dd>
             <dt>희망 가전</dt>
@@ -184,7 +187,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             <dt>할인 희망</dt>
             <dd>{d.wantsDiscount ? "희망" : "아니요"}</dd>
             <dt>용량 업 희망</dt>
-            <dd>{d.wantsUpgrade ? "희망" : "아니요"}</dd>
+            <dd>{d.wantsUpgrade ? "희망 (유료)" : "아니요"}</dd>
             <dt>배송 희망 기간</dt>
             <dd>
               {d.rangeStart} ~ {d.rangeEnd}
@@ -233,7 +236,9 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
                   : null
               }
               draft={draft}
-              basePrices={prices.base}
+              basePrices={termPrices(prices, d.rentalTerm && o.rentalTerms.some((t) => t.id === d.rentalTerm) ? d.rentalTerm : LEGACY_TERM).base}
+              term={d.rentalTerm ? termLabelOf(o, d.rentalTerm) : ""}
+              draftTerm={termLabelOf(o, d.rentalTerm && o.rentalTerms.some((t) => t.id === d.rentalTerm) ? d.rentalTerm : LEGACY_TERM)}
               canEdit={app.status === "pending" && !app.cancelRequested}
               optional={stage === "none"}
               inquiries={inquiries.map((q) => ({ at: fmt(q.at), estimateVersion: q.estimateVersion, message: q.message }))}

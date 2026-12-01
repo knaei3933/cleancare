@@ -226,9 +226,9 @@ describe("예전 신청 (form-v3 전: 연락처 한 칸·오토록 없음·부�
 });
 
 describe("시트: 열을 늘리지 않고 기존 칸에 함께 (본번 시트의 머리글 그대로)", () => {
-  it("form-v3 는 머리글을 늘리지 않았다 (37개 + 나중의 견적 열 2개만)", () => {
-    expect(HEADER).toHaveLength(39);
-    expect(HEADER.slice(37)).toEqual(["견적 상태", "견적 합계 (세금 포함)"]);
+  it("form-v3 는 머리글을 늘리지 않았다 (37개 + 나중의 견적 열 2개 + 렌탈 기간 1개만, 모두 addable)", () => {
+    expect(HEADER).toHaveLength(40);
+    expect(HEADER.slice(37)).toEqual(["견적 상태", "견적 합계 (세금 포함)", "렌탈 기간"]);
     expect(HEADER).toContain("연락처");
     expect(HEADER).toContain("엘리베이터");
     expect(HEADER.some((h) => /카카오|오토록|전화/.test(h))).toBe(false);

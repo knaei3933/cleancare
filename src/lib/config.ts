@@ -26,6 +26,11 @@ export type IntakeOptions = {
   residentsMax: number;
   entryTypes: Option[];
   serviceTypes: Option[];
+  /**
+   * 렌탈 기간 (고객이 고른다. 필수). 가격표(서비스·가격 CS 가이드 1장)의 계약 기간에 맞춘다.
+   * 기간마다의 요금은 DB 설정(/admin/prices)에 이 id 로 둔다. 한번 쓴 id 는 바꾸지 않는다.
+   */
+  rentalTerms: Option[];
   basicAppliances: MultiSelect;
   desiredAppliances: MultiSelect;
   floorSheet: Option[];
@@ -42,11 +47,14 @@ function assertOptions(o: IntakeOptions): IntakeOptions {
   if (!(o.moveIn.maxPastDays >= 0 && o.moveIn.maxFutureDays > 0 && o.submitLimit.max >= 1 && o.submitLimit.windowMinutes >= 1)) {
     throw new Error("intake-options.json: moveIn / submitLimit 값이 잘못되었습니다");
   }
-  for (const list of [o.entryTypes, o.serviceTypes, o.floorSheet, o.timeSlots, o.basicAppliances.options, o.desiredAppliances.options]) {
+  for (const list of [o.entryTypes, o.serviceTypes, o.rentalTerms, o.floorSheet, o.timeSlots, o.basicAppliances.options, o.desiredAppliances.options]) {
     const ids = list.map((x) => x.id);
     if (ids.length === 0 || new Set(ids).size !== ids.length) {
       throw new Error("intake-options.json: 선택지 id 가 비었거나 겹칩니다");
     }
+  }
+  if (o.rentalTerms.some((t) => !/^[a-z0-9_]{1,20}$/.test(t.id))) {
+    throw new Error("intake-options.json: rentalTerms 의 id 는 영문 소문자·숫자·_ 20자 이내입니다");
   }
   return o;
 }

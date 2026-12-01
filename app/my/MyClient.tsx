@@ -88,6 +88,9 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
         <p className="muted">
           희망 기간 {view.rangeStart} ~ {view.rangeEnd}
         </p>
+        <p className="muted my-term">
+          {view.rentalTerm ? `렌탈 기간 ${view.rentalTerm}` : !closed ? "렌탈 기간이 아직 없습니다. '신청 내용 바꾸기'에서 고를 수 있어요." : null}
+        </p>
         {view.candidates.length > 0 && !view.approved && (
           <div className="muted">
             고른 후보일

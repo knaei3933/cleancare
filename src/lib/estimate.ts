@@ -21,28 +21,49 @@ export const TIER_LABEL: Record<Tier, string> = {
   affiliate_review: "제휴 부동산＋후기",
 };
 
+/**
+ * 렌탈 기간 하나의 요금 (세금 별도). null = 가격표에 없는 값 → 견적 초안은 0엔 + 확인 필요 (대표가 금액을 넣는다).
+ * 가격표에 없는 2년 값(제휴＋후기, 옵션)은 1년 값에서 계산해 채우지 않는다 (대표가 정한다).
+ */
+export type TermPrices = {
+  /** 기본 가전렌탈. 기본 가전·희망 가전·배송·설치·회수 포함 */
+  base: Record<Tier, number | null>;
+  /** 용량 업 (유료. 기본품 대체 추가금) */
+  upgradeWasher: number | null;
+  upgradeFridge: number | null;
+};
+
 export type PriceSettings = {
   /** 소비세 (%) */
   taxRatePercent: number;
-  /** 기본 가전렌탈 1년 (세금 별도). 기본 가전·희망 가전·배송·설치·회수 포함 */
-  base: Record<Tier, number>;
-  /** 용량 업 (기본품 대체 추가금) */
-  upgradeWasher: number;
-  upgradeFridge: number;
-  /** 바닥 보호 시트(카펫) 6~10조 — 가격표는 조 수마다 다르다. 처음 값은 6조 */
+  /** 렌탈 기간(설정 rentalTerms 의 id) → 그 기간의 요금 */
+  terms: Record<string, TermPrices>;
+  /** 바닥 보호 시트(카펫) 6~10조 — 가격표는 조 수마다 다르다. 처음 값은 6조 (1년) */
   floorSheet: number;
-  /** 자전거 — 가격표는 인치마다 다르다. 처음 값은 20인치 */
+  /** 자전거 — 가격표는 인치마다 다르다. 처음 값은 20인치 (1년) */
   bicycle: number;
 };
 
+/** 예전 신청(렌탈 기간이 없음)의 견적 초안이 쓰는 기간. 고객의 data 에는 넣지 않는다 */
+export const LEGACY_TERM = "1y";
+
 export const DEFAULT_PRICES: PriceSettings = {
   taxRatePercent: 10,
-  base: { non_affiliate: 45000, affiliate: 40000, affiliate_review: 38000 },
-  upgradeWasher: 7000,
-  upgradeFridge: 7000,
+  terms: {
+    "1y": { base: { non_affiliate: 45000, affiliate: 40000, affiliate_review: 38000 }, upgradeWasher: 7000, upgradeFridge: 7000 },
+    // 2년: 가격표 1장의 비제휴·제휴만. 제휴＋후기 2년·용량 업 2년은 가격표에 없다 → 대표가 정해 /admin/prices 에 넣는다
+    "2y": { base: { non_affiliate: 67500, affiliate: 60000, affiliate_review: null }, upgradeWasher: null, upgradeFridge: null },
+  },
   floorSheet: 12000,
   bicycle: 10000,
 };
+
+const EMPTY_TERM: TermPrices = { base: { non_affiliate: null, affiliate: null, affiliate_review: null }, upgradeWasher: null, upgradeFridge: null };
+
+/** 기간의 요금 (설정에 없는 기간이면 모두 null) */
+export function termPrices(p: PriceSettings, termId: string): TermPrices {
+  return p.terms[termId] ?? EMPTY_TERM;
+}
 
 /** 견적의 한 줄. check = 가격표만으로 정할 수 없어 대표가 확인해야 하는 줄 (확인하기 전에는 보낼 수 없다) */
 export type EstimateLine = { label: string; amount: number; check?: boolean };
@@ -63,9 +84,10 @@ export const yen = (n: number) => `${n.toLocaleString("ja-JP")}엔`;
 
 /**
  * 고객이 고른 항목 → 견적 초안 (대표가 고칠 수 있다).
- * - 기본 요금: 할인을 희망하면 제휴＋후기, 아니면 비제휴 (대표가 바꾼다). 서비스 종류가 '기타'면 0 + 확인
+ * - 기본 요금: 고객이 고른 렌탈 기간의 요금. 할인을 희망하면 제휴＋후기, 아니면 비제휴 (대표가 바꾼다). 서비스 종류가 '기타'면 0 + 확인
+ *   예전 신청(기간 없음)은 1년 요금 + 확인 (기간을 고객에게 확인한다). 가격표에 없는 값(null)은 0 + 확인
  * - 기본 가전 4종·희망 가전(최대 4개)은 기본 요금에 포함 (이중 청구 금지)
- * - 용량 업 희망: 세탁기·냉장고 각 줄 (이벤트 적용 여부는 대표가 확인)
+ * - 용량 업 희망: 유료. 세탁기·냉장고 각 줄에 그 기간의 금액 (가격표에 없는 기간이면 0 + 확인)
  * - 바닥 보호 시트·자전거: 크기에 따라 다르므로 처음 값 + 확인
  * - 추가 가전·렌탈 가구·기타 추가(고객이 글로 적은 것): 0 + 확인 (대표가 금액을 넣는다)
  */
@@ -73,15 +95,28 @@ export function draftEstimate(d: ApplicationData, opts: IntakeOptions, p: PriceS
   const tier: Tier = d.wantsDiscount ? "affiliate_review" : "non_affiliate";
   const lines: EstimateLine[] = [];
   const label = (s: string) => clip(s.replace(/\s+/g, " ").trim());
+  const known = !!d.rentalTerm && opts.rentalTerms.some((t) => t.id === d.rentalTerm);
+  const termId = known ? d.rentalTerm : LEGACY_TERM;
+  const term = termLabelOf(opts, termId);
+  const tp = termPrices(p, termId);
   if (d.serviceType === "fighting_rental") {
-    lines.push({ label: baseLabel(tier), amount: p.base[tier] });
+    const amount = tp.base[tier];
+    lines.push({
+      label: known ? baseLabel(tier, term) : label(`${baseLabel(tier, term)} · 예전 신청이라 기간 기록 없음 (확인)`),
+      amount: amount ?? 0,
+      ...(amount === null || !known ? { check: true } : {}),
+    });
   } else {
     const svc = opts.serviceTypes.find((s) => s.id === d.serviceType)?.label ?? d.serviceType;
-    lines.push({ label: label(`서비스: ${svc}`), amount: 0, check: true });
+    lines.push({ label: label(`서비스: ${svc} (렌탈 ${term})`), amount: 0, check: true });
   }
   if (d.wantsUpgrade) {
-    lines.push({ label: "용량 업: 세탁기 6~7kg", amount: p.upgradeWasher, check: true });
-    lines.push({ label: "용량 업: 냉장고 140~170L", amount: p.upgradeFridge, check: true });
+    for (const [what, amount] of [
+      ["세탁기 6~7kg", tp.upgradeWasher],
+      ["냉장고 140~170L", tp.upgradeFridge],
+    ] as const) {
+      lines.push({ label: `${UPGRADE_PREFIX} ${what} (${term})`, amount: amount ?? 0, ...(amount === null || !known ? { check: true } : {}) });
+    }
   }
   if (d.floorSheet && d.floorSheet !== "none") {
     const fs = opts.floorSheet.find((x) => x.id === d.floorSheet)?.label ?? d.floorSheet;
@@ -94,8 +129,15 @@ export function draftEstimate(d: ApplicationData, opts: IntakeOptions, p: PriceS
   return { tier, lines };
 }
 
-export function baseLabel(tier: Tier): string {
-  return `기본 가전렌탈 1년 (${TIER_LABEL[tier]}) — 기본 가전 4종·희망 가전·배송·설치·회수 포함`;
+/** 용량 업 줄의 앞머리 (유료). 승인 화면이 "견적에 용량 업이 있는가"를 이 앞머리로 본다 */
+export const UPGRADE_PREFIX = "용량 업 (유료):";
+
+export function termLabelOf(opts: Pick<IntakeOptions, "rentalTerms">, termId: string): string {
+  return opts.rentalTerms.find((t) => t.id === termId)?.label ?? termId;
+}
+
+export function baseLabel(tier: Tier, term: string): string {
+  return `기본 가전렌탈 ${term} (${TIER_LABEL[tier]}) — 기본 가전 4종·희망 가전·배송·설치·회수 포함`;
 }
 
 function clip(s: string): string {
@@ -128,45 +170,83 @@ export async function loadPrices(db: Db): Promise<PriceSettings> {
   return mergePrices(row?.value);
 }
 
-/** 저장된 값에서 모양이 맞는 것만 쓰고, 나머지는 처음 값 */
+const TERM_ID = /^[a-z0-9_]{1,20}$/;
+const TERM_KEYS = ["upgradeWasher", "upgradeFridge"] as const;
+
+/**
+ * 저장된 값에서 모양이 맞는 것만 쓰고, 나머지는 처음 값.
+ * 렌탈 기간 전의 모양({ base, upgradeWasher, upgradeFridge, ... }) 은 1년의 값으로 읽는다 (대표가 고친 값을 잃지 않게).
+ */
 export function mergePrices(v: unknown): PriceSettings {
   const p = structuredClone(DEFAULT_PRICES);
   if (!v || typeof v !== "object") return p;
   const o = v as Record<string, unknown>;
   const ok = (x: unknown): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0 && x <= AMOUNT_MAX;
+  const okOrNull = (x: unknown): x is number | null => x === null || ok(x);
   if (ok(o.taxRatePercent) && o.taxRatePercent <= 100) p.taxRatePercent = o.taxRatePercent;
-  const base = (o.base ?? {}) as Record<string, unknown>;
-  for (const t of TIERS) if (ok(base[t])) p.base[t] = base[t];
-  for (const k of ["upgradeWasher", "upgradeFridge", "floorSheet", "bicycle"] as const) if (ok(o[k])) p[k] = o[k];
+  for (const k of ["floorSheet", "bicycle"] as const) if (ok(o[k])) p[k] = o[k];
+  const readTerm = (into: TermPrices, src: Record<string, unknown>, allowNull: boolean) => {
+    const good = allowNull ? okOrNull : ok;
+    const base = (src.base ?? {}) as Record<string, unknown>;
+    for (const t of TIERS) if (good(base[t])) into.base[t] = base[t];
+    for (const k of TERM_KEYS) if (good(src[k])) into[k] = src[k];
+  };
+  if (o.terms && typeof o.terms === "object") {
+    for (const [id, raw] of Object.entries(o.terms as Record<string, unknown>)) {
+      if (!TERM_ID.test(id) || !raw || typeof raw !== "object") continue;
+      const into = p.terms[id] ?? (p.terms[id] = structuredClone(EMPTY_TERM));
+      readTerm(into, raw as Record<string, unknown>, true);
+    }
+  } else if (o.base && typeof o.base === "object") {
+    // 예전 모양 (1년만 있던 때)
+    readTerm(p.terms[LEGACY_TERM], o, false);
+  }
   return p;
 }
 
-export const PRICE_FIELDS: { key: string; label: string; max: number }[] = [
-  { key: "base.non_affiliate", label: "기본 가전렌탈 1년 · 비제휴", max: AMOUNT_MAX },
-  { key: "base.affiliate", label: "기본 가전렌탈 1년 · 제휴 부동산", max: AMOUNT_MAX },
-  { key: "base.affiliate_review", label: "기본 가전렌탈 1년 · 제휴 부동산＋후기", max: AMOUNT_MAX },
-  { key: "upgradeWasher", label: "용량 업: 세탁기 6~7kg", max: AMOUNT_MAX },
-  { key: "upgradeFridge", label: "용량 업: 냉장고 140~170L", max: AMOUNT_MAX },
-  { key: "floorSheet", label: "바닥 보호 시트 (처음 값)", max: AMOUNT_MAX },
-  { key: "bicycle", label: "자전거 (처음 값)", max: AMOUNT_MAX },
-  { key: "taxRatePercent", label: "소비세 (%)", max: 100 },
-];
+export type PriceField = { key: string; label: string; max: number; group: string; optional: boolean };
 
-export function readPriceField(p: PriceSettings, key: string): number {
-  if (key.startsWith("base.")) return p.base[key.slice(5) as Tier];
+/** /admin/prices 의 칸. 기간마다 기본 요금 3종·용량 업 2종 (비우면 '가격표에 없음'), 그리고 시트·자전거·소비세 */
+export function priceFields(opts: Pick<IntakeOptions, "rentalTerms">): PriceField[] {
+  const out: PriceField[] = [];
+  for (const t of opts.rentalTerms) {
+    const g = `렌탈 ${t.label}`;
+    for (const tier of TIERS) out.push({ key: `term.${t.id}.base.${tier}`, label: `기본 가전렌탈 ${t.label} · ${TIER_LABEL[tier]}`, max: AMOUNT_MAX, group: g, optional: true });
+    out.push({ key: `term.${t.id}.upgradeWasher`, label: `용량 업 ${t.label}: 세탁기 6~7kg`, max: AMOUNT_MAX, group: g, optional: true });
+    out.push({ key: `term.${t.id}.upgradeFridge`, label: `용량 업 ${t.label}: 냉장고 140~170L`, max: AMOUNT_MAX, group: g, optional: true });
+  }
+  out.push({ key: "floorSheet", label: "바닥 보호 시트 (처음 값)", max: AMOUNT_MAX, group: "그 밖", optional: false });
+  out.push({ key: "bicycle", label: "자전거 (처음 값)", max: AMOUNT_MAX, group: "그 밖", optional: false });
+  out.push({ key: "taxRatePercent", label: "소비세 (%)", max: 100, group: "그 밖", optional: false });
+  return out;
+}
+
+export function readPriceField(p: PriceSettings, key: string): number | null {
+  const m = /^term\.([a-z0-9_]{1,20})\.(?:base\.(\w+)|(\w+))$/.exec(key);
+  if (m) {
+    const tp = termPrices(p, m[1]);
+    return m[2] ? (tp.base[m[2] as Tier] ?? null) : (tp[m[3] as (typeof TERM_KEYS)[number]] ?? null);
+  }
   return (p as unknown as Record<string, number>)[key];
 }
 
-/** 관리 화면의 폼 → 설정. 하나라도 틀리면 저장하지 않는다 */
-export function parsePriceForm(get: (k: string) => unknown): { ok: true; value: PriceSettings } | { ok: false; message: string } {
-  const p = structuredClone(DEFAULT_PRICES);
-  for (const f of PRICE_FIELDS) {
+/** 관리 화면의 폼 → 설정. 하나라도 틀리면 저장하지 않는다. 기간의 칸은 비우면 null (가격표에 없음) */
+export function parsePriceForm(get: (k: string) => unknown, opts: Pick<IntakeOptions, "rentalTerms">): { ok: true; value: PriceSettings } | { ok: false; message: string } {
+  const p: PriceSettings = { ...structuredClone(DEFAULT_PRICES), terms: {} };
+  for (const t of opts.rentalTerms) p.terms[t.id] = structuredClone(EMPTY_TERM);
+  for (const f of priceFields(opts)) {
     const v = get(f.key);
     const s = typeof v === "string" ? v.replace(/[,\s엔円%]/g, "") : "";
-    if (!/^\d{1,8}$/.test(s) || Number(s) > f.max) return { ok: false, message: `'${f.label}'는 0 이상 ${f.max.toLocaleString("ja-JP")} 이하의 정수로 적어 주세요.` };
-    const n = Number(s);
-    if (f.key.startsWith("base.")) p.base[f.key.slice(5) as Tier] = n;
-    else (p as unknown as Record<string, number>)[f.key] = n;
+    let n: number | null;
+    if (s === "" && f.optional) n = null;
+    else if (!/^\d{1,8}$/.test(s) || Number(s) > f.max) {
+      return { ok: false, message: `'${f.label}'는 0 이상 ${f.max.toLocaleString("ja-JP")} 이하의 정수로 적어 주세요.${f.optional ? " 가격표에 없으면 비워 두세요." : ""}` };
+    } else n = Number(s);
+    const m = /^term\.([a-z0-9_]{1,20})\.(?:base\.(\w+)|(\w+))$/.exec(f.key);
+    if (m) {
+      if (m[2]) p.terms[m[1]].base[m[2] as Tier] = n;
+      else p.terms[m[1]][m[3] as (typeof TERM_KEYS)[number]] = n;
+    } else (p as unknown as Record<string, number>)[f.key] = n as number;
   }
   return { ok: true, value: p };
 }

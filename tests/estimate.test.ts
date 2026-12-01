@@ -45,12 +45,12 @@ describe("가격표 → 견적 초안", () => {
     expect(b.lines[0].amount).toBe(45000);
   });
 
-  it("용량 업·바닥 시트·자전거는 가격표의 값 + 확인 필요, 글로 적은 추가 가전·가구·기타는 0 + 확인 필요", () => {
+  it("용량 업은 유료 (1년은 가격표의 값, 확인 필요 없음). 바닥 시트·자전거는 가격표의 값 + 확인 필요, 글로 적은 추가 가전·가구·기타는 0 + 확인 필요", () => {
     const d = savedData({ wantsUpgrade: "yes", floorSheet: "6to10", bicycle: "yes", extraAppliances: "선풍기", rentalFurniture: "싱글침대", otherExtras: "냉장고 시트" });
     const { lines } = draftEstimate(d, opts, DEFAULT_PRICES);
     const by = (s: string) => lines.find((l) => l.label.includes(s))!;
-    expect(by("세탁기 6~7kg")).toMatchObject({ amount: 7000, check: true });
-    expect(by("냉장고 140~170L")).toMatchObject({ amount: 7000, check: true });
+    expect(by("세탁기 6~7kg")).toEqual({ label: "용량 업 (유료): 세탁기 6~7kg (1년)", amount: 7000 });
+    expect(by("냉장고 140~170L")).toEqual({ label: "용량 업 (유료): 냉장고 140~170L (1년)", amount: 7000 });
     expect(by("바닥 보호 시트 6~10조")).toMatchObject({ amount: 12000, check: true });
     expect(by("자전거")).toMatchObject({ amount: 10000, check: true });
     expect(by("추가 가전: 선풍기")).toMatchObject({ amount: 0, check: true });
@@ -66,17 +66,17 @@ describe("가격표 → 견적 초안", () => {
   it("대표가 고친 가격 설정을 쓴다. 이상한 저장값은 처음 값으로", async () => {
     const { db } = await setup();
     expect(await loadPrices(db)).toEqual(DEFAULT_PRICES);
-    const f = parsePriceForm((k) => ({ "base.non_affiliate": "50,000", taxRatePercent: "10" })[k] ?? "1000");
+    const f = parsePriceForm((k) => ({ "term.1y.base.non_affiliate": "50,000", taxRatePercent: "10" })[k] ?? "1000", opts);
     expect(f.ok).toBe(true);
     if (!f.ok) return;
     await savePrices(db, f.value);
     const p = await loadPrices(db);
-    expect(p.base.non_affiliate).toBe(50000);
+    expect(p.terms["1y"].base.non_affiliate).toBe(50000);
     expect(p.bicycle).toBe(1000);
     expect(draftEstimate(savedData({ wantsDiscount: "no" }), opts, p).lines[0].amount).toBe(50000);
     expect(mergePrices({ taxRatePercent: -1, bicycle: 1.5, base: { affiliate: "x" } })).toEqual(DEFAULT_PRICES);
-    expect(parsePriceForm(() => "-5").ok).toBe(false);
-    expect(parsePriceForm((k) => (k === "taxRatePercent" ? "101" : "1")).ok).toBe(false);
+    expect(parsePriceForm(() => "-5", opts).ok).toBe(false);
+    expect(parsePriceForm((k) => (k === "taxRatePercent" ? "101" : "1"), opts).ok).toBe(false);
   });
 });
 
@@ -294,6 +294,7 @@ describe("시트: 견적 상태·합계 열 (시트에서 고칠 수 없다)", (
     expect(layout.appendHeaders).toEqual([
       { col: 39, header: "견적 상태" },
       { col: 40, header: "견적 합계 (세금 포함)" },
+      { col: 41, header: "렌탈 기간" },
     ]);
     const sheet = new FakeSheetsClient();
     sheet.grid = [[...old]];

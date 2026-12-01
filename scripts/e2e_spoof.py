@@ -47,6 +47,7 @@ with sync_playwright() as p:
         c.check("input[name=bicycle][value=no]", force=True)
         c.check("input[name=wantsDiscount][value=no]", force=True)
         c.check("input[name=wantsUpgrade][value=no]", force=True)
+        c.check("input[name=rentalTerm][value='1y']", force=True)
         c.fill("#rangeStart", start.isoformat())
         c.fill("#rangeEnd", (start + timedelta(days=7)).isoformat())
         c.wait_for_selector(".cal-day")

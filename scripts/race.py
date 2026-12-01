@@ -68,6 +68,7 @@ def fill_apply(page):
     page.check("input[name=bicycle][value=no]", force=True)
     page.check("input[name=wantsDiscount][value=no]", force=True)
     page.check("input[name=wantsUpgrade][value=no]", force=True)
+    page.check("input[name=rentalTerm][value='1y']", force=True)
     page.fill("#rangeStart", start.isoformat())
     page.fill("#rangeEnd", (start + timedelta(days=7)).isoformat())
     page.wait_for_selector(".cal-day")

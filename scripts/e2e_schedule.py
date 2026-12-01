@@ -51,6 +51,7 @@ def fill_base(page, name, postal="100-0000"):
     page.check("input[name=bicycle][value=no]", force=True)
     page.check("input[name=wantsDiscount][value=yes]", force=True)
     page.check("input[name=wantsUpgrade][value=no]", force=True)
+    page.check("input[name=rentalTerm][value='1y']", force=True)
     page.fill("#rangeStart", start.isoformat())
     page.fill("#rangeEnd", end.isoformat())
     page.check("input[name=privacyConsent]", force=True)
@@ -148,7 +149,7 @@ with sync_playwright() as p:
     c.wait_for_selector(".status-card")
     card = c.locator(".status-card").text_content() or ""
     check("내 신청: 고른 후보일이 보임", "고른 후보일" in card and "오전·오후" in card and "오후" in card, card[:120])
-    c.click("text=신청 내용 바꾸기")
+    c.click("button:has-text('신청 내용 바꾸기')")
     c.wait_for_selector(".cand-list li")
     check("고치기: 후보 3일이 그대로", c.locator(".cand-list li").count() == 3 and c.locator("input[name=deliveryCandidates]").count() == 5)
     shot(c, "s3_my_edit_candidates_phone.png", full=False)

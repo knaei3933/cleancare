@@ -932,6 +932,8 @@ export class ApplicationService {
       d.autoLock ? `오토록: ${autoLockText(d.autoLock)}` : null,
       `인원: ${d.residentsCount}명`,
       `서비스: ${labelOf(o.serviceTypes, d.serviceType)}`,
+      // 예전 신청(기간 없음)은 줄을 넣지 않는다
+      d.rentalTerm ? `렌탈 기간: ${labelOf(o.rentalTerms, d.rentalTerm)}` : null,
       `기본 가전: ${labels(d.basicAppliances, o.basicAppliances.options)}`,
       `희망 가전: ${labels(d.desiredAppliances, o.desiredAppliances.options)}`,
       d.extraAppliances ? `추가 가전: ${d.extraAppliances}` : null,

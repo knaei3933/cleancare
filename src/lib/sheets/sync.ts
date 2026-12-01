@@ -60,7 +60,8 @@ export type ColumnKey =
   | "createdAt"
   | "updatedAt"
   | "estimateStatus"
-  | "estimateTotal";
+  | "estimateTotal"
+  | "rentalTerm";
 
 /**
  * editable = 시트에서 고칠 수 있는 칸 (머리글 끝에 ✎)
@@ -108,6 +109,8 @@ export const COLUMNS: { key: ColumnKey; header: string; editable?: boolean; adda
   // 견적 (estimate). 시트에서 고칠 수 없다 (견적은 관리 화면에서만)
   { key: "estimateStatus", header: "견적 상태", addable: true },
   { key: "estimateTotal", header: "견적 합계 (세금 포함)", addable: true },
+  // 렌탈 기간 (feat/term-capup). 예전 신청은 빈 칸. 시트에서 고칠 수 없다
+  { key: "rentalTerm", header: "렌탈 기간", addable: true },
 ];
 
 export const HEADER = COLUMNS.map((c) => c.header);
@@ -209,6 +212,7 @@ export function rowFor(v: ApplicationView, opts: IntakeOptions): string[] {
     updatedAt: jst(v.updatedAt),
     estimateStatus: estimateStatusText(v),
     estimateTotal: v.estimate ? String(v.estimate.total) : "",
+    rentalTerm: d.rentalTerm ? labelOf(opts.rentalTerms, d.rentalTerm) : "",
   };
   return COLUMNS.map((c) => values[c.key]);
 }

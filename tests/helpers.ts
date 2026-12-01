@@ -51,6 +51,8 @@ export function sampleForm(over: Partial<RawForm> = {}): RawForm {
     residentsCount: "1",
     entryType: "working_holiday",
     serviceType: "fighting_rental",
+    // 렌탈 기간 (feat/term-capup). 예전 신청의 시험은 rentalTerm: undefined 로 뺀다
+    rentalTerm: "1y",
     basicAppliances: ["washer", "fridge"],
     desiredAppliances: ["kettle"],
     extraAppliances: "",

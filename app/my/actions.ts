@@ -31,6 +31,8 @@ export type MyView = {
   values: ReturnType<typeof dataToRaw>;
   rangeStart: string;
   rangeEnd: string;
+  /** 고른 렌탈 기간의 이름 (예: "1년"). 예전 신청은 "" */
+  rentalTerm: string;
   /** 고른 후보일 (한 줄에 하나, 예: "2026-12-05(토) 오전·오후"). 예전 신청은 [] */
   candidates: string[];
   /** 예전 신청을 고칠 때 비워 둬도 되는 칸 */
@@ -59,6 +61,7 @@ export async function loadMine(token: string): Promise<MyView | null> {
     values: dataToRaw(v.data),
     rangeStart: v.data.rangeStart,
     rangeEnd: v.data.rangeEnd,
+    rentalTerm: v.data.rentalTerm ? labelOf(opts.rentalTerms, v.data.rentalTerm) : "",
     candidates: v.data.deliveryCandidates.map((c) => candidateText(c, opts.timeSlots)),
     legacy: legacyOptional(v.data),
     estimateStage: estimateStage(v),

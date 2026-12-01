@@ -3,8 +3,11 @@
 import { useActionState } from "react";
 import { savePricesAction } from "./actions";
 
-export function PriceForm({ fields }: { fields: { key: string; label: string; value: number; unit: string }[] }) {
+type F = { key: string; label: string; group: string; optional: boolean; value: string; unit: string };
+
+export function PriceForm({ fields }: { fields: F[] }) {
   const [st, action, pending] = useActionState(savePricesAction, { seq: 0, ok: false });
+  const groups = [...new Set(fields.map((f) => f.group))];
   return (
     <form action={action} className="form price-form">
       {st.message && (
@@ -12,14 +15,28 @@ export function PriceForm({ fields }: { fields: { key: string; label: string; va
           {st.message}
         </p>
       )}
-      {fields.map((f) => (
-        <div className="field price-row" key={f.key}>
-          <label htmlFor={`price-${f.key}`}>{f.label}</label>
-          <div className="price-input">
-            <input id={`price-${f.key}`} name={f.key} inputMode="numeric" defaultValue={String(f.value)} required />
-            <span>{f.unit}</span>
-          </div>
-        </div>
+      {groups.map((g) => (
+        <fieldset key={g}>
+          <legend>{g}</legend>
+          {fields
+            .filter((f) => f.group === g)
+            .map((f) => (
+              <div className="field price-row" key={f.key}>
+                <label htmlFor={`price-${f.key}`}>{f.label}</label>
+                <div className="price-input">
+                  <input
+                    id={`price-${f.key}`}
+                    name={f.key}
+                    inputMode="numeric"
+                    defaultValue={f.value}
+                    required={!f.optional}
+                    placeholder={f.optional ? "가격표에 없음" : undefined}
+                  />
+                  <span>{f.unit}</span>
+                </div>
+              </div>
+            ))}
+        </fieldset>
       ))}
       <button type="submit" className="primary" disabled={pending}>
         저장
