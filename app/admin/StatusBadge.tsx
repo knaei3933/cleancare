@@ -1,12 +1,15 @@
-import type { ApplicationView } from "@/src/lib/applications";
+import { estimateStage, type ApplicationView } from "@/src/lib/applications";
 
-type S = Pick<ApplicationView, "status" | "changeRequested" | "cancelRequested">;
+type S = Pick<ApplicationView, "status" | "changeRequested" | "cancelRequested" | "estimate" | "estimateRequired">;
 
 export function statusInfo(a: S) {
   if (a.status === "cancelled") return { cls: "st-cancelled", text: "취소 확정" };
   if (a.status === "rejected") return { cls: "st-rejected", text: "거절함" };
   if (a.cancelRequested) return { cls: "st-cancelreq", text: "취소 요청 (확인 필요)" };
   if (a.status === "approved") return { cls: "st-approved", text: "승인됨" };
+  const stage = estimateStage(a);
+  if (stage === "draft") return { cls: "st-estimate", text: a.estimate ? "견적 다시 작성 (고객 변경)" : "견적 작성 대기" };
+  if (stage === "awaiting") return { cls: "st-estimate", text: "견적 확인 대기 (고객)" };
   if (a.changeRequested) return { cls: "st-changed", text: "재승인 대기 (변경 요청)" };
   return { cls: "st-pending", text: "승인 대기" };
 }

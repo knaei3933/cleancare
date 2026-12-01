@@ -1,0 +1,17 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { ctx, requireAdminOrRedirect } from "@/src/lib/server";
+import { parsePriceForm, savePrices } from "@/src/lib/estimate";
+
+export type PriceState = { seq: number; ok: boolean; message?: string };
+
+export async function savePricesAction(prev: PriceState, fd: FormData): Promise<PriceState> {
+  await requireAdminOrRedirect();
+  const { db } = await ctx();
+  const r = parsePriceForm((k) => fd.get(k));
+  if (!r.ok) return { seq: prev.seq + 1, ok: false, message: r.message };
+  await savePrices(db, r.value);
+  revalidatePath("/admin/prices");
+  return { seq: prev.seq + 1, ok: true, message: "저장했습니다. 다음에 만드는 견적 초안부터 이 값을 씁니다 (이미 보낸 견적은 그대로)." };
+}

@@ -90,3 +90,26 @@ export async function reject(prev: CloseState, fd: FormData): Promise<CloseState
   revalidatePath("/admin");
   return res.ok ? { seq: prev.seq + 1, ok: true, message: "거절했습니다. 고객의 링크 화면에 코멘트가 보입니다." } : { seq: prev.seq + 1, ok: false, message: res.message };
 }
+
+export type EstimateState = { seq: number; ok: boolean; message?: string };
+
+/** 견적 보내기 (처음 또는 고침). 줄은 JSON 한 칸으로 받는다 (크기 제한) */
+export async function saveEstimateAction(prev: EstimateState, fd: FormData): Promise<EstimateState> {
+  await requireAdminOrRedirect();
+  const { svc } = await ctx();
+  const id = String(fd.get("id") ?? "");
+  const rawLines = String(fd.get("lines") ?? "");
+  let lines: unknown;
+  try {
+    lines = rawLines.length <= 20_000 ? JSON.parse(rawLines) : null;
+  } catch {
+    lines = null;
+  }
+  if (!Array.isArray(lines)) return { seq: prev.seq + 1, ok: false, message: "견적의 줄을 읽지 못했습니다. 새로고침한 뒤 다시 해 주세요." };
+  const res = await svc.saveEstimate(id, Number(fd.get("expectedVersion")), { tier: String(fd.get("tier") ?? ""), lines });
+  revalidatePath(`/admin/${id}`);
+  revalidatePath("/admin");
+  return res.ok
+    ? { seq: prev.seq + 1, ok: true, message: `견적 v${res.version} 을 보냈습니다. 고객이 내 신청 링크에서 확인하고 동의하면 승인할 수 있습니다. 카카오톡으로 알려 주세요.` }
+    : { seq: prev.seq + 1, ok: false, message: res.message };
+}

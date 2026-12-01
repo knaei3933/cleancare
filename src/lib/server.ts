@@ -16,6 +16,7 @@ import { validateCookieEnv } from "./cookie";
 import { sheetsConfigFromEnv } from "./sheets/config";
 import { GoogleSheetsClient, SHEETS_SCOPE } from "./sheets/google";
 import { SheetSync } from "./sheets/sync";
+import { estimateRequiredFromEnv } from "./estimate";
 import { PostalRateLimit, postalLookupFromEnv, type PostalLookup } from "./postal";
 
 export const ADMIN_COOKIE = "cc_admin";
@@ -79,7 +80,7 @@ async function build(): Promise<Ctx> {
   const sheetsCfg = sheetsConfigFromEnv(process.env); // 설정이 이상하면 시작을 멈춘다 (값은 찍지 않음)
   const options = withSubmitLimit(loadOptions(), process.env);
   const postal = { lookup: postalLookupFromEnv(process.env), limit: new PostalRateLimit() }; // 모르는 값이면 시작을 멈춘다
-  const svc = new ApplicationService(db, calendar, options, undefined, { consent, retention: settings.retention });
+  const svc = new ApplicationService(db, calendar, options, undefined, { consent, retention: settings.retention, requireEstimate: estimateRequiredFromEnv(process.env) });
   await svc.migrateLegacyTimeSlots();
 
   // 스프레드시트 동기화 (SHEETS_PROVIDER=google 일 때만). 시트에 닿지 않아도 앱은 그대로 돈다 (관리 화면에 오류 코드).

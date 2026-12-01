@@ -1,5 +1,5 @@
 import type { Db } from "../db";
-import type { ApplicationService, ApplicationView, Fail } from "../applications";
+import { estimateStage, type ApplicationService, type ApplicationView, type Fail } from "../applications";
 import { labelOf, type IntakeOptions } from "../config";
 import { isIsoDate } from "../dates";
 import { candidatesText, contactText, elevatorText, preferredSlotText, realEstateText } from "../display";
@@ -58,10 +58,16 @@ export type ColumnKey =
   | "cancelFee"
   | "calendar"
   | "createdAt"
-  | "updatedAt";
+  | "updatedAt"
+  | "estimateStatus"
+  | "estimateTotal";
 
-/** editable = 시트에서 고칠 수 있는 칸 (머리글 끝에 ✎) */
-export const COLUMNS: { key: ColumnKey; header: string; editable?: boolean }[] = [
+/**
+ * editable = 시트에서 고칠 수 있는 칸 (머리글 끝에 ✎)
+ * addable = 나중에 더한 열. 본번 시트에 이 머리글이 없으면(다른 머리글은 모두 있을 때만) 앱이 1행의 오른쪽 끝(쓰인 칸의 다음)에 머리글을 더한다.
+ *   → 머리글이 바뀌는 사이에도 동기화가 멈추지 않는다. 대표가 그 열을 다른 곳으로 옮겨도 이름으로 찾는다.
+ */
+export const COLUMNS: { key: ColumnKey; header: string; editable?: boolean; addable?: boolean }[] = [
   { key: "id", header: "신청 ID" },
   { key: "status", header: "상태 ✎", editable: true },
   { key: "deliveryDate", header: "확정 배송일 ✎", editable: true },
@@ -99,6 +105,9 @@ export const COLUMNS: { key: ColumnKey; header: string; editable?: boolean }[] =
   { key: "calendar", header: "캘린더 반영" },
   { key: "createdAt", header: "신청 일시" },
   { key: "updatedAt", header: "마지막 변경" },
+  // 견적 (estimate). 시트에서 고칠 수 없다 (견적은 관리 화면에서만)
+  { key: "estimateStatus", header: "견적 상태", addable: true },
+  { key: "estimateTotal", header: "견적 합계 (세금 포함)", addable: true },
 ];
 
 export const HEADER = COLUMNS.map((c) => c.header);
@@ -108,6 +117,8 @@ const DRAFT_KEYS: ColumnKey[] = ["deliveryDate", "timeSlot", "discount", "upgrad
 const EDITABLE_KEYS = COLUMNS.filter((c) => c.editable).map((c) => c.key);
 
 export const STATUS_LABEL = {
+  estimateDraft: "견적 작성 대기",
+  estimateAwaiting: "견적 확인 대기",
   pending: "승인 대기",
   changed: "재승인 대기",
   approved: "승인됨",
@@ -123,7 +134,20 @@ export function statusLabel(v: ApplicationView): string {
   if (v.status === "rejected") return STATUS_LABEL.rejected;
   if (v.cancelRequested) return STATUS_LABEL.cancelRequested;
   if (v.status === "approved") return STATUS_LABEL.approved;
+  const stage = estimateStage(v);
+  if (stage === "draft") return STATUS_LABEL.estimateDraft;
+  if (stage === "awaiting") return STATUS_LABEL.estimateAwaiting;
   return v.changeRequested ? STATUS_LABEL.changed : STATUS_LABEL.pending;
+}
+
+/** 견적 상태 칸 */
+export function estimateStatusText(v: ApplicationView): string {
+  const e = v.estimate;
+  const stage = estimateStage(v);
+  if (!e) return stage === "draft" ? "작성 대기" : "";
+  if (e.stale) return `다시 확인 필요 (고객 변경, v${e.version})`;
+  if (e.agreedVersion === e.version) return `동의함 (v${e.version}, ${jst(e.agreedAt!)})`;
+  return `고객 확인 대기 (v${e.version})`;
 }
 
 /** 일본 시간 YYYY-MM-DD HH:mm */
@@ -183,6 +207,8 @@ export function rowFor(v: ApplicationView, opts: IntakeOptions): string[] {
     calendar: v.calendarStatus === "synced" ? "반영됨" : v.calendarStatus === "error" ? `실패 (${v.calendarError ?? ""})` : "",
     createdAt: jst(v.createdAt),
     updatedAt: jst(v.updatedAt),
+    estimateStatus: estimateStatusText(v),
+    estimateTotal: v.estimate ? String(v.estimate.total) : "",
   };
   return COLUMNS.map((c) => values[c.key]);
 }
@@ -363,6 +389,7 @@ export class SheetSync {
     // 2) 앱 → 시트: 머리글 + 신청마다 한 행 (없으면 빈 행을 쓰거나 끝에 붙인다)
     const writes: CellWrite[] = [];
     if (layout.writeHeader) writes.push(...diffCells(1, raw[0] ?? [], HEADER));
+    for (const h of layout.appendHeaders) writes.push({ row: 1, col: h.col, values: [h.header] });
     const freeRows: number[] = [...clearRows];
     // 빈 행 = 대표의 열까지 모두 빈 행 (대표가 자기 열에만 적은 행은 쓰지 않는다)
     for (let i = 1; i < grid.length; i++) if (physicalBlank(i)) freeRows.push(i + 1);
@@ -530,11 +557,12 @@ export class SheetLayoutError extends Error {
 /**
  * 1행에서 우리 열의 위치를 찾는다. pos[j] = COLUMNS[j] 가 있는 실제 열 번호(0 = A).
  * - 시트가 아주 비었으면: A 열부터 우리 순서대로 (머리글을 쓴다)
- * - 아니면 우리 머리글 37개가 모두 꼭 한 번씩 있어야 한다. 없거나 겹치면 SHEETS_HEADER_MISMATCH (읽지도 쓰지도 않음)
+ * - 아니면 우리 머리글이 모두 꼭 한 번씩 있어야 한다. 없거나 겹치면 SHEETS_HEADER_MISMATCH (읽지도 쓰지도 않음)
+ * - 다만 나중에 더한 열(addable)만 없으면 오른쪽 끝에 머리글을 더하고 그대로 돈다 (견적 열을 더한 때의 옮겨 가기)
  */
-export function sheetLayout(raw: string[][]): { pos: number[]; writeHeader: boolean } {
+export function sheetLayout(raw: string[][]): { pos: number[]; writeHeader: boolean; appendHeaders: { col: number; header: string }[] } {
   const blank = raw.every((r) => r.every((c) => !c.trim()));
-  if (blank) return { pos: COLUMNS.map((_, j) => j), writeHeader: true };
+  if (blank) return { pos: COLUMNS.map((_, j) => j), writeHeader: true, appendHeaders: [] };
   const first = (raw[0] ?? []).map((c) => c.trim());
   const missing: string[] = [];
   const twice: string[] = [];
@@ -545,11 +573,25 @@ export function sheetLayout(raw: string[][]): { pos: number[]; writeHeader: bool
     return at;
   });
   if (missing.length === HEADER.length) throw new SheetLayoutError("SHEETS_HEADER_MISMATCH", "1행이 이 앱의 머리글이 아닙니다");
+  // 나중에 더한 열(addable)만 없으면: 쓰인 칸(어느 행이든)의 오른쪽 끝 다음부터 머리글을 더한다 (대표의 칸을 덮지 않는다)
+  const addable = new Set(COLUMNS.filter((c) => c.addable).map((c) => c.header));
+  const appendHeaders: { col: number; header: string }[] = [];
+  if (!twice.length && missing.length > 0 && missing.every((h) => addable.has(h))) {
+    let width = 0;
+    for (const r of raw) for (let i = r.length - 1; i >= 0; i--) if ((r[i] ?? "").trim()) { width = Math.max(width, i + 1); break; }
+    for (const h of missing) {
+      const j = HEADER.indexOf(h);
+      pos[j] = width;
+      appendHeaders.push({ col: width, header: h });
+      width++;
+    }
+    return { pos, writeHeader: false, appendHeaders };
+  }
   if (missing.length || twice.length) {
     const parts = [missing.length ? `없는 머리글: ${missing.join(", ")}` : "", twice.length ? `두 번 있는 머리글: ${twice.join(", ")}` : ""];
     throw new SheetLayoutError("SHEETS_HEADER_MISMATCH", parts.filter(Boolean).join(" / "));
   }
-  return { pos, writeHeader: false };
+  return { pos, writeHeader: false, appendHeaders };
 }
 
 /** 논리 열(COLUMNS 순서)의 쓰기 → 실제 열의 쓰기 (이어진 실제 열끼리 다시 묶는다) */

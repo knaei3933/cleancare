@@ -27,6 +27,10 @@ type Props = {
   candidates: DeliveryCandidate[];
   /** 지금의 대표 메모 (승인 전에 시트에서 적었을 수도 있다) */
   adminNote: string;
+  /** 견적 동의가 없어 승인할 수 없을 때의 이유 (있으면 승인 버튼을 끈다. 서버도 같은 검사를 한다) */
+  blocked?: string;
+  /** 동의한 견적에서 정한 할인·용량 업 (처음 체크 값) */
+  estimateDefaults?: { discount: boolean; upgrade: boolean };
 };
 
 export function ApprovePanel(p: Props) {
@@ -97,13 +101,13 @@ export function ApprovePanel(p: Props) {
           </div>
         </div>
         <label className="check">
-          <input type="checkbox" name="discountApplied" value="yes" defaultChecked={p.previous?.discountApplied ?? false} />
+          <input type="checkbox" name="discountApplied" value="yes" defaultChecked={p.previous?.discountApplied ?? p.estimateDefaults?.discount ?? false} />
           <span>
             {p.discountLabel} 적용 <span className="muted">(고객 {p.wantsDiscount ? "희망" : "희망 안 함"})</span>
           </span>
         </label>
         <label className="check">
-          <input type="checkbox" name="upgradeApplied" value="yes" defaultChecked={p.previous?.upgradeApplied ?? false} />
+          <input type="checkbox" name="upgradeApplied" value="yes" defaultChecked={p.previous?.upgradeApplied ?? p.estimateDefaults?.upgrade ?? false} />
           <span>
             {p.upgradeLabel} 적용 <span className="muted">(고객 {p.wantsUpgrade ? "희망" : "희망 안 함"})</span>
           </span>
@@ -112,7 +116,12 @@ export function ApprovePanel(p: Props) {
           <label htmlFor="adminNote">메모 (캘린더에 들어갑니다)</label>
           <textarea id="adminNote" name="adminNote" rows={2} defaultValue={p.adminNote} />
         </div>
-        <button type="submit" className="primary" disabled={pending || !date || !slot}>
+        {p.blocked && (
+          <p className="banner banner-warn estimate-block" role="note">
+            {p.blocked}
+          </p>
+        )}
+        <button type="submit" className="primary" disabled={pending || !date || !slot || !!p.blocked}>
           {pending ? "승인하는 중…" : "승인하고 캘린더에 넣기"}
         </button>
       </form>

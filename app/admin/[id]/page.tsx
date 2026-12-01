@@ -13,6 +13,9 @@ import { ReissueLink } from "./ReissueLink";
 import { customerLinkOrigin } from "@/src/lib/public-entry.mjs";
 import { CancelRequestPanel, RejectPanel } from "./ClosePanel";
 import { retryCalendar } from "../actions";
+import { EstimatePanel } from "./EstimatePanel";
+import { estimateStage } from "@/src/lib/applications";
+import { loadPrices } from "@/src/lib/estimate";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +34,10 @@ const ACTION_LABELS: Record<string, string> = {
   note_changed: "대표가 메모를 고침",
   sheet_rejected: "시트에서 고친 것을 넣지 않음",
   time_slot_migrated: "예전 시간대를 옮김",
+  estimate_issued: "대표가 견적을 보냄",
+  estimate_agreed: "고객이 견적에 동의",
+  estimate_stale: "고객 변경으로 견적을 다시 봐야 함",
+  estimate_inquiry: "고객이 견적에 문의",
 };
 
 /** 일본 시간 YYYY-MM-DD HH:mm (서버의 ICU 언어 데이터에 기대지 않음) */
@@ -46,9 +53,11 @@ const fmt = (d: Date) => {
 export default async function AdminDetail({ params }: { params: Promise<{ id: string }> }) {
   await requireAdminOrRedirect();
   const { id } = await params;
-  const { svc } = await ctx();
+  const { svc, db } = await ctx();
   const app = await svc.getForAdmin(id);
   if (!app) notFound();
+  const [draft, prices, inquiries] = await Promise.all([svc.draftEstimateFor(id), loadPrices(db), svc.estimateInquiries(id)]);
+  const stage = estimateStage(app);
   const history = await svc.history(id);
   const wasUnseen = app.adminAttention;
   if (app.adminAttention) await svc.markSeen(id);
@@ -204,8 +213,46 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
           {app.cancelRequested && app.cancelRequestedAt && (
             <CancelRequestPanel id={app.id} version={app.version} requestedAt={fmt(app.cancelRequestedAt)} hasEvent={!!app.approved} fee={app.cancelFee} />
           )}
+          {(app.estimate || (app.status === "pending" && !app.cancelRequested)) && draft && (
+            <EstimatePanel
+              id={app.id}
+              current={
+                app.estimate && stage !== "none"
+                  ? {
+                      version: app.estimate.version,
+                      tier: app.estimate.tier,
+                      lines: app.estimate.lines,
+                      taxRate: app.estimate.taxRate,
+                      subtotal: app.estimate.subtotal,
+                      tax: app.estimate.tax,
+                      total: app.estimate.total,
+                      stage,
+                      issuedAt: fmt(app.estimate.issuedAt),
+                      agreedAt: app.estimate.agreedAt ? fmt(app.estimate.agreedAt) : null,
+                    }
+                  : null
+              }
+              draft={draft}
+              basePrices={prices.base}
+              canEdit={app.status === "pending" && !app.cancelRequested}
+              optional={stage === "none"}
+              inquiries={inquiries.map((q) => ({ at: fmt(q.at), estimateVersion: q.estimateVersion, message: q.message }))}
+            />
+          )}
           {app.status === "pending" && !app.cancelRequested ? (
             <ApprovePanel
+              blocked={
+                stage === "draft"
+                  ? "견적을 먼저 보내 주세요. 고객이 견적에 동의해야 승인할 수 있습니다."
+                  : stage === "awaiting"
+                    ? "고객이 아직 견적에 동의하지 않았습니다. 동의하면 승인할 수 있습니다."
+                    : undefined
+              }
+              estimateDefaults={
+                app.estimate && stage === "agreed"
+                  ? { discount: app.estimate.tier === "affiliate_review", upgrade: app.estimate.lines.some((l) => l.label.startsWith("용량 업") && l.amount > 0) }
+                  : undefined
+              }
               id={app.id}
               version={app.version}
               rangeStart={d.rangeStart}

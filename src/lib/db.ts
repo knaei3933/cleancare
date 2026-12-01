@@ -190,6 +190,40 @@ create table if not exists real_estate_agencies (
   created_at timestamptz not null
 );
 
+-- v7: 견적. 신청마다 하나 (대표가 고치면 version + 1, 고객의 동의는 그 version 에 한다).
+--     stale = 고객이 신청 내용을 바꿔 대표가 견적을 다시 봐야 함. 금액은 엔·정수·0 이상 (lines 의 금액은 세금 별도).
+--     estimate_required: 이 기능 뒤의 새 신청은 true (견적 동의 없이는 승인할 수 없다). 예전 신청은 false (전처럼 승인할 수 있다).
+alter table applications add column if not exists estimate_required boolean not null default false;
+create table if not exists application_estimates (
+  application_id uuid primary key references applications (id) on delete cascade,
+  version integer not null check (version >= 1),
+  tier text not null,
+  lines jsonb not null,
+  tax_rate integer not null check (tax_rate between 0 and 100),
+  subtotal integer not null check (subtotal >= 0),
+  tax integer not null check (tax >= 0),
+  total integer not null check (total >= 0),
+  stale boolean not null default false,
+  issued_at timestamptz not null,
+  agreed_version integer,
+  agreed_at timestamptz
+);
+-- 고객이 견적에 남긴 문의 (대표는 카카오톡으로 답한다). 신청이 지워지면 함께 지운다
+create table if not exists estimate_inquiries (
+  id bigserial primary key,
+  application_id uuid not null references applications (id) on delete cascade,
+  at timestamptz not null,
+  estimate_version integer,
+  message text not null check (char_length(message) between 1 and 1000)
+);
+create index if not exists estimate_inquiries_app_idx on estimate_inquiries (application_id, id);
+-- 대표가 관리 화면에서 고치는 설정 (지금은 견적의 가격: key = 'prices')
+create table if not exists app_settings (
+  key text primary key,
+  value jsonb not null,
+  updated_at timestamptz not null
+);
+
 -- 개발용 가짜 캘린더 (실제 Google 에 연결하기 전 화면 확인용)
 create table if not exists dev_calendar_events (
   key text primary key,

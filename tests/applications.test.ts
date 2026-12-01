@@ -311,7 +311,7 @@ describe("캘린더 반영과 상태 변화가 겹칠 때 (M1)", () => {
     if (!res.ok) throw new Error();
     // 승인 쪽 upsert 를 멈춰 둔다 (Google 왕복이 느린 상황)
     const hold = ctx.calendar.holdNextUpsert();
-    const other = twoProcesses ? new ApplicationService(ctx.db, ctx.calendar, loadOptions(), { now: () => new Date("2026-12-01T01:00:00Z") }) : ctx.svc;
+    const other = twoProcesses ? new ApplicationService(ctx.db, ctx.calendar, loadOptions(), { now: () => new Date("2026-12-01T01:00:00Z") }, { requireEstimate: false }) : ctx.svc;
     const approving = ctx.svc.approve(res.id, approveInput());
     await hold.started;
     return { ...ctx, id: res.id, token: res.token, approving, other, release: hold.release };
@@ -493,7 +493,7 @@ describe("시간대 옮기기를 두 프로세스가 동시에 (L-r3-3)", () => 
     for (const x of [a, b]) await svc.markSeen(x.id);
     const before = Object.fromEntries(await Promise.all([a, b].map(async (x) => [x.id, (await svc.getForAdmin(x.id))!.version])));
 
-    const other = new ApplicationService(db, calendar, loadOptions(), { now: () => new Date("2026-12-01T01:00:00Z") });
+    const other = new ApplicationService(db, calendar, loadOptions(), { now: () => new Date("2026-12-01T01:00:00Z") }, { requireEstimate: false });
     const [r1, r2] = await Promise.all([svc.migrateLegacyTimeSlots(), other.migrateLegacyTimeSlots()]);
     expect(r1.moved + r2.moved).toBe(2);
 

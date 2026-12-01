@@ -13,12 +13,16 @@ export const DEFAULT_CONSENT: ConsentDocs = buildConsentDocs({ businessName: nul
 /** 2026-12-01 10:00 JST 로 고정한 시계 */
 export const FIXED_NOW = new Date("2026-12-01T01:00:00Z");
 
-export async function setup(now: Date = FIXED_NOW, policy: { consent?: ConsentDocs; retention?: RetentionPolicy } = {}) {
+/**
+ * 앞서 있던 시험은 견적 기능 전의 흐름(견적 없이 승인)을 본다 → requireEstimate 기본 false.
+ * 견적 흐름의 시험은 { requireEstimate: true } 를 넘긴다 (tests/estimate.test.ts).
+ */
+export async function setup(now: Date = FIXED_NOW, policy: { consent?: ConsentDocs; retention?: RetentionPolicy; requireEstimate?: boolean } = {}) {
   const db = await createTestDb();
   const calendar = new FakeCalendar();
   let current = now;
   const clock = { now: () => current };
-  const svc = new ApplicationService(db, calendar, loadOptions(), clock, { consent: DEFAULT_CONSENT, ...policy });
+  const svc = new ApplicationService(db, calendar, loadOptions(), clock, { consent: DEFAULT_CONSENT, requireEstimate: false, ...policy });
   return {
     db,
     calendar,

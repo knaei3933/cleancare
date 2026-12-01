@@ -5,7 +5,8 @@ import type { IntakeOptions } from "@/src/lib/config";
 import type { ConsentDocs } from "@/src/lib/consent";
 import { ApplicationForm } from "../components/ApplicationForm";
 import { CANCEL_FEE_NOTICE } from "@/src/lib/cancel-fee";
-import { cancelMine, loadMine, updateMine, withdrawCancelMine, type MyView } from "./actions";
+import { agreeMine, cancelMine, inquireMine, loadMine, updateMine, withdrawCancelMine, type MyView } from "./actions";
+import { yen } from "@/src/lib/estimate";
 
 function tokenFromHash(): string {
   const m = /(?:^|[#&])t=([A-Za-z0-9_-]+)/.exec(window.location.hash);
@@ -53,9 +54,13 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
           ? { cls: "st-changed", text: "취소 요청 확인 중", body: "취소 요청을 받았습니다. 대표가 확인하면 취소가 확정됩니다. 그때까지 정해진 일정은 그대로 있고, 대표가 확인하기 전이면 요청을 거둘 수 있습니다." }
           : view.status === "approved"
             ? { cls: "st-approved", text: "배송일 확정", body: null }
-            : view.changeRequested
-              ? { cls: "st-changed", text: "변경 확인 중", body: "바꾸신 내용을 대표가 확인하고 있습니다. 확인이 끝나면 배송일을 다시 알려 드립니다." }
-              : { cls: "st-pending", text: "확인 중", body: "대표가 신청 내용을 확인하고 있습니다. 배송일이 정해지면 카카오톡으로 알려 드립니다." };
+            : view.estimateStage === "awaiting"
+              ? { cls: "st-estimate", text: "견적 확인 대기", body: "대표가 견적을 보냈습니다. 아래 견적을 확인하고 동의해 주세요. 동의하신 뒤 대표가 배송일을 정해 승인합니다." }
+              : view.estimateStage === "draft"
+                ? { cls: "st-pending", text: view.changeRequested ? "변경 확인 중" : "확인 중", body: "대표가 신청 내용을 보고 견적을 만들고 있습니다. 견적이 나오면 이 화면에서 확인하고 동의해 주세요." }
+                : view.changeRequested
+                  ? { cls: "st-changed", text: "변경 확인 중", body: "바꾸신 내용을 대표가 확인하고 있습니다. 확인이 끝나면 배송일을 다시 알려 드립니다." }
+                  : { cls: "st-pending", text: "확인 중", body: view.estimateStage === "agreed" ? "견적에 동의하셨습니다. 대표가 배송일을 정해 승인하면 카카오톡으로 알려 드립니다." : "대표가 신청 내용을 확인하고 있습니다. 배송일이 정해지면 카카오톡으로 알려 드립니다." };
 
   return (
     <div className="my">
@@ -99,6 +104,23 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
         <p className="banner banner-ok" role="status">
           {notice}
         </p>
+      )}
+
+      {view.estimate && !closed && !editing && (
+        <EstimateCard
+          view={view}
+          onAgree={async () => {
+            const r = await agreeMine(token, view.estimate!.version);
+            setNotice(r.message);
+            await refresh(token);
+          }}
+          onInquire={async (msg) => {
+            const r = await inquireMine(token, msg);
+            setNotice(r.message);
+            if (r.ok) await refresh(token);
+            return r.ok;
+          }}
+        />
       )}
 
       {!closed && !view.cancelRequested && !editing && (
@@ -184,5 +206,87 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
         />
       )}
     </div>
+  );
+}
+
+function EstimateCard({ view, onAgree, onInquire }: { view: MyView; onAgree: () => Promise<void>; onInquire: (msg: string) => Promise<boolean> }) {
+  const e = view.estimate!;
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const canAgree = view.estimateStage === "awaiting" && !view.cancelRequested;
+  return (
+    <section className="estimate-card" aria-labelledby="estimate-card-title">
+      <h2 id="estimate-card-title">견적 <span className="muted">v{e.version}</span></h2>
+      {e.stale && <p className="banner banner-warn">신청 내용을 바꾸셔서 대표가 견적을 다시 확인하고 있습니다. 새 견적이 오면 다시 동의해 주세요.</p>}
+      <table className="estimate-table">
+        <tbody>
+          {e.lines.map((l, i) => (
+            <tr key={i}>
+              <th scope="row">{l.label}</th>
+              <td>{yen(l.amount)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row">소계 (세금 별도)</th>
+            <td>{yen(e.subtotal)}</td>
+          </tr>
+          <tr>
+            <th scope="row">소비세 {e.taxRate}%</th>
+            <td>{yen(e.tax)}</td>
+          </tr>
+          <tr className="grand">
+            <th scope="row">합계 (세금 포함)</th>
+            <td>{yen(e.total)}</td>
+          </tr>
+        </tfoot>
+      </table>
+      {e.agreedAt && <p className="estimate-agreed">{e.agreedAt} 에 이 견적에 동의하셨습니다.</p>}
+      {canAgree && (
+        <button
+          type="button"
+          className="primary"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            await onAgree();
+            setBusy(false);
+          }}
+        >
+          이 견적에 동의합니다
+        </button>
+      )}
+      {!e.stale && (
+        <form
+          className="estimate-ask"
+          onSubmit={async (ev) => {
+            ev.preventDefault();
+            if (!msg.trim()) return;
+            setBusy(true);
+            if (await onInquire(msg)) setMsg("");
+            setBusy(false);
+          }}
+        >
+          <label htmlFor="estimate-question">견적에 궁금한 점 (선택)</label>
+          <textarea id="estimate-question" rows={2} maxLength={1000} value={msg} onChange={(ev) => setMsg(ev.target.value)} placeholder="예: 자전거는 26인치로 바꿀 수 있나요?" />
+          <button type="submit" disabled={busy || !msg.trim()}>
+            문의 보내기
+          </button>
+        </form>
+      )}
+      {view.inquiries.length > 0 && (
+        <div className="estimate-sent">
+          <p className="muted">보낸 문의 (답은 카카오톡으로 옵니다)</p>
+          <ul>
+            {view.inquiries.map((q, i) => (
+              <li key={i}>
+                <span className="muted">{q.at}</span> {q.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
   );
 }

@@ -220,7 +220,7 @@ describe("GoogleCalendarGateway (가짜 서버, 실제 Google 연결 없음)", (
     const ctx = await setup();
     const g = fakeGoogle();
     const gw = new GoogleCalendarGateway({ calendarId: CAL_ID, getAccessToken: async () => "t", fetch: g.fetchImpl as typeof fetch });
-    const svc = new ApplicationService(ctx.db, gw, loadOptions(), { now: () => new Date("2026-12-01T01:00:00Z") });
+    const svc = new ApplicationService(ctx.db, gw, loadOptions(), { now: () => new Date("2026-12-01T01:00:00Z") }, { requireEstimate: false });
     const res = await svc.submit(sampleForm());
     if (!res.ok) throw new Error();
     await svc.approve(res.id, approveInput({ timeSlotId: "am" }));

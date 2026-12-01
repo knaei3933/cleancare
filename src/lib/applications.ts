@@ -11,6 +11,7 @@ import { RETENTION_OFF, type RetentionPolicy } from "./retention";
 import { CANCEL_FEE_NOTICE } from "./cancel-fee";
 import { stripControl } from "./text";
 import { autoLockText } from "./display";
+import { draftEstimate, loadPrices, totalsOf, validateEstimateInput, yen, type EstimateInput, type EstimateLine, type Tier } from "./estimate";
 
 /**
  * 상태
@@ -58,9 +59,43 @@ export type ApplicationView = {
   cancelledAt: Date | null;
   /** 동의한 문구의 판과 시각. 동의를 둘로 나누기 전의 신청은 null */
   consent: { privacy: ConsentRecord | null; calendar: ConsentRecord | null };
+  /** 견적 동의 없이는 승인할 수 없는 신청 (견적 기능 뒤의 새 신청). 예전 신청은 false — 견적을 내면 그때부터 동의가 필요 */
+  estimateRequired: boolean;
+  estimate: EstimateView | null;
 };
 
 export type ConsentRecord = { version: string; at: Date };
+
+export type EstimateView = {
+  version: number;
+  tier: Tier;
+  lines: EstimateLine[];
+  taxRate: number;
+  subtotal: number;
+  tax: number;
+  total: number;
+  /** 고객이 신청 내용을 바꿔 대표가 견적을 다시 봐야 함 (동의할 수 없다) */
+  stale: boolean;
+  issuedAt: Date;
+  /** 고객이 동의한 견적의 version 과 시각. 지금 version 과 같을 때만 "동의함" */
+  agreedVersion: number | null;
+  agreedAt: Date | null;
+};
+
+/**
+ * 견적 단계 (승인 대기 중의 신청에서만 뜻이 있다)
+ * - none: 견적이 필요 없는 예전 신청 (견적도 없음)
+ * - draft: 대표가 견적을 만들어야 함 (없음, 또는 고객이 내용을 바꿔 다시 봐야 함)
+ * - awaiting: 고객의 동의를 기다림
+ * - agreed: 고객이 지금 견적에 동의함 → 대표가 승인할 수 있다
+ */
+export type EstimateStage = "none" | "draft" | "awaiting" | "agreed";
+export function estimateStage(v: Pick<ApplicationView, "estimate" | "estimateRequired">): EstimateStage {
+  const e = v.estimate;
+  if (!e) return v.estimateRequired ? "draft" : "none";
+  if (e.stale) return "draft";
+  return e.agreedVersion === e.version ? "agreed" : "awaiting";
+}
 
 export type HistoryEntry = {
   at: Date;
@@ -90,7 +125,9 @@ export type FailCode =
   | "CANCEL_REQUESTED"
   | "NO_CANCEL_REQUEST"
   | "RATE_LIMITED"
-  | "NOTE_CONFLICT";
+  | "NOTE_CONFLICT"
+  | "ESTIMATE_REQUIRED"
+  | "ESTIMATE_CONFLICT";
 export type Fail = { ok: false; code: FailCode; message: string; errors?: FieldErrors };
 
 export const CHANGE_MARK = "[변경 요청·재승인 대기]";
@@ -128,13 +165,25 @@ type Row = {
   consent_privacy_at: Date | null;
   consent_calendar_version: string | null;
   consent_calendar_at: Date | null;
+  estimate_required: boolean;
+  estimate: EstimateJson | null;
 };
+
+type EstimateJson = Omit<EstimateView, "issuedAt" | "agreedAt"> & { issuedAt: string; agreedAt: string | null };
 
 const COLS = `id, status, change_requested, cancel_requested, cancel_requested_at, cancel_fee, reject_comment, rejected_at, version, data,
   range_start::text as range_start, range_end::text as range_end,
   approved_delivery_date::text as approved_delivery_date, approved_time_slot, discount_applied, upgrade_applied, admin_note,
   approved_at, cancelled_at, admin_attention, calendar_status, calendar_error, calendar_version, created_at, updated_at,
-  consent_privacy_version, consent_privacy_at, consent_calendar_version, consent_calendar_at`;
+  consent_privacy_version, consent_privacy_at, consent_calendar_version, consent_calendar_at, estimate_required,
+  (select jsonb_build_object('version', e.version, 'tier', e.tier, 'lines', e.lines, 'taxRate', e.tax_rate, 'subtotal', e.subtotal,
+     'tax', e.tax, 'total', e.total, 'stale', e.stale, 'issuedAt', e.issued_at, 'agreedVersion', e.agreed_version, 'agreedAt', e.agreed_at)
+   from application_estimates e where e.application_id = applications.id) as estimate`;
+
+function toEstimate(j: EstimateJson | null): EstimateView | null {
+  if (!j) return null;
+  return { ...j, issuedAt: new Date(j.issuedAt), agreedAt: j.agreedAt ? new Date(j.agreedAt) : null };
+}
 
 /**
  * 예전(직전 버전) 시간대 id 와 그 시작 시각. 지금 설정에 없는 id 는 migrateLegacyTimeSlots 가
@@ -183,6 +232,8 @@ function toView(r: Row): ApplicationView {
       privacy: r.consent_privacy_version && r.consent_privacy_at ? { version: r.consent_privacy_version, at: r.consent_privacy_at } : null,
       calendar: r.consent_calendar_version && r.consent_calendar_at ? { version: r.consent_calendar_version, at: r.consent_calendar_at } : null,
     },
+    estimateRequired: r.estimate_required,
+    estimate: toEstimate(r.estimate),
   };
 }
 
@@ -216,6 +267,8 @@ export class ApplicationService {
 
   private readonly consent: ConsentDocs;
   private readonly retention: RetentionPolicy;
+  /** 새 신청에 견적 동의를 요구하는가 (ESTIMATE_REQUIRED, 기본 켬). 끄면 전처럼 견적 없이 승인할 수 있다 (보낸 견적은 그래도 동의가 필요) */
+  private readonly requireEstimate: boolean;
   /** 신청이 바뀔 때마다 (커밋 뒤) 불린다. 스프레드시트 동기화가 쓴다. 실패해도 앱의 처리에는 영향이 없다 */
   private listeners: ((id: string | null) => void)[] = [];
 
@@ -224,8 +277,9 @@ export class ApplicationService {
     private readonly calendar: CalendarGateway,
     private readonly opts: IntakeOptions,
     private readonly clock: { now(): Date } = { now: () => new Date() },
-    policy: { consent?: ConsentDocs; retention?: RetentionPolicy } = {},
+    policy: { consent?: ConsentDocs; retention?: RetentionPolicy; requireEstimate?: boolean } = {},
   ) {
+    this.requireEstimate = policy.requireEstimate ?? true;
     this.retention = policy.retention ?? RETENTION_OFF;
     this.consent = policy.consent ?? buildConsentDocs({ businessName: null, contact: null, retention: this.retention });
   }
@@ -274,9 +328,9 @@ export class ApplicationService {
       }
       const [row] = await tx.query<{ id: string }>(
         `insert into applications (token_hash, status, data, range_start, range_end, created_at, updated_at,
-           consent_privacy_version, consent_privacy_at, consent_calendar_version, consent_calendar_at)
-         values ($1, 'pending', $2, $3, $4, $5, $5, $6, $5, $7, $5) returning id`,
-        [hashToken(token), JSON.stringify(v.value), v.value.rangeStart, v.value.rangeEnd, now, this.consent.privacy.version, this.consent.calendar.version],
+           consent_privacy_version, consent_privacy_at, consent_calendar_version, consent_calendar_at, estimate_required)
+         values ($1, 'pending', $2, $3, $4, $5, $5, $6, $5, $7, $5, $8) returning id`,
+        [hashToken(token), JSON.stringify(v.value), v.value.rangeStart, v.value.rangeEnd, now, this.consent.privacy.version, this.consent.calendar.version, this.requireEstimate],
       );
       await this.log(tx, row.id, now, "customer", "created", {});
       return { ok: true, id: row.id };
@@ -331,6 +385,11 @@ export class ApplicationService {
         [row.id, JSON.stringify(v.value), v.value.rangeStart, v.value.rangeEnd, wasApproved || row.change_requested, now],
       );
       await this.log(tx, row.id, now, "customer", "changed", { changes, previousStatus: row.status });
+      // 내용이 바뀌면 견적은 대표가 다시 본다 (고객의 동의도 다시 받는다)
+      if (row.estimate && !row.estimate.stale) {
+        await tx.query("update application_estimates set stale = true, agreed_version = null, agreed_at = null where application_id = $1", [row.id]);
+        await this.log(tx, row.id, now, "system", "estimate_stale", { estimateVersion: row.estimate.version, wasAgreed: row.estimate.agreedVersion === row.estimate.version });
+      }
       return { ok: true, id: row.id, changed: true };
     });
     if (!result.ok) return result;
@@ -441,6 +500,9 @@ export class ApplicationService {
       }
       if (row.cancel_requested) return fail("CANCEL_REQUESTED", "고객이 취소를 요청했습니다. 취소를 승인하거나 거절로 처리해 주세요.");
       if (row.status !== "pending") return fail("NOT_PENDING", "이미 승인된 신청입니다.");
+      const stage = estimateStage({ estimate: toEstimate(row.estimate), estimateRequired: row.estimate_required });
+      if (stage === "draft") return fail("ESTIMATE_REQUIRED", "견적을 먼저 보내 주세요. 고객이 견적에 동의해야 승인할 수 있습니다.");
+      if (stage === "awaiting") return fail("ESTIMATE_REQUIRED", "고객이 아직 견적에 동의하지 않았습니다. 동의한 뒤에 승인할 수 있습니다.");
       if (input.deliveryDate < row.range_start || input.deliveryDate > row.range_end) {
         return fail("INVALID", `배송일은 고객 희망 범위(${row.range_start} ~ ${row.range_end}) 안에서 골라 주세요.`);
       }
@@ -460,6 +522,7 @@ export class ApplicationService {
         discountApplied: input.discountApplied,
         upgradeApplied: input.upgradeApplied,
         reapproval: row.change_requested,
+        ...(row.estimate ? { estimateVersion: row.estimate.version, estimateTotal: row.estimate.total } : {}),
         ...(meta.via === "sheet" ? { via: "sheet" } : {}),
       });
       return { ok: true };
@@ -577,6 +640,120 @@ export class ApplicationService {
       if (rows.length === 0) return;
       await this.log(tx, id, now, "system", "sheet_rejected", detail);
     });
+  }
+
+  // ───────── 견적 ─────────
+
+  /** 가격 설정과 고객이 고른 항목으로 만든 초안 (저장하지 않는다) */
+  async draftEstimateFor(id: string): Promise<{ tier: Tier; lines: EstimateLine[]; taxRate: number } | null> {
+    const v = await this.getForAdmin(id);
+    if (!v) return null;
+    const prices = await loadPrices(this.db);
+    return { ...draftEstimate(v.data, this.opts, prices), taxRate: prices.taxRatePercent };
+  }
+
+  /**
+   * 대표가 견적을 보낸다 (처음 또는 고침). 고치면 version + 1 이고 고객의 동의는 다시 받는다.
+   * @param expectedVersion 대표가 본 견적의 version (처음이면 0). 다르면 ESTIMATE_CONFLICT
+   */
+  async saveEstimate(id: string, expectedVersion: number, input: EstimateInput): Promise<{ ok: true; version: number } | Fail> {
+    if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+    const v = validateEstimateInput(input);
+    if (!v.ok) return fail("INVALID", v.message);
+    if (v.lines.some((l) => l.check)) return fail("INVALID", "'확인 필요' 표시가 남은 줄이 있습니다. 금액을 확인하고 표시를 끈 뒤 보내 주세요.");
+    const now = this.clock.now();
+    const prices = await loadPrices(this.db);
+    const t = totalsOf(v.lines, prices.taxRatePercent);
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; version: number } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where id = $1 for update`, [id]);
+      if (!row) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+      if (isClosed(row.status)) return fail("CLOSED", row.status === "cancelled" ? "취소된 신청입니다." : "거절한 신청입니다.");
+      if (row.cancel_requested) return fail("CANCEL_REQUESTED", "고객이 취소를 요청한 신청입니다.");
+      if (row.status !== "pending") return fail("NOT_PENDING", "승인된 신청의 견적은 고칠 수 없습니다. 고객이 내용을 바꾸면 다시 고칠 수 있습니다.");
+      const cur = row.estimate?.version ?? 0;
+      if (cur !== expectedVersion) return fail("ESTIMATE_CONFLICT", "그사이 견적이 바뀌었습니다. 새로고침한 뒤 다시 해 주세요.");
+      const next = cur + 1;
+      await tx.query(
+        `insert into application_estimates (application_id, version, tier, lines, tax_rate, subtotal, tax, total, stale, issued_at, agreed_version, agreed_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, false, $9, null, null)
+         on conflict (application_id) do update set version = excluded.version, tier = excluded.tier, lines = excluded.lines,
+           tax_rate = excluded.tax_rate, subtotal = excluded.subtotal, tax = excluded.tax, total = excluded.total,
+           stale = false, issued_at = excluded.issued_at, agreed_version = null, agreed_at = null`,
+        [id, next, v.tier, JSON.stringify(v.lines), prices.taxRatePercent, t.subtotal, t.tax, t.total, now],
+      );
+      await tx.query("update applications set updated_at = $2 where id = $1", [id, now]);
+      await this.log(tx, id, now, "admin", "estimate_issued", { estimateVersion: next, total: t.total, agreementReset: !!row.estimate?.agreedVersion });
+      return { ok: true, version: next };
+    });
+    if (res.ok) this.changed(id);
+    return res;
+  }
+
+  /** 고객이 견적에 동의한다. estimateVersion = 고객이 본 견적 (그사이 대표가 고쳤으면 거절) */
+  async agreeEstimate(token: string, estimateVersion: number): Promise<{ ok: true } | Fail> {
+    if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+    const now = this.clock.now();
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
+      if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+      if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
+      if (row.cancel_requested) return fail("CANCEL_REQUESTED", "취소를 요청한 신청입니다.");
+      const e = row.estimate;
+      if (!e || e.stale) return fail("ESTIMATE_CONFLICT", "대표가 견적을 다시 확인하고 있습니다. 새 견적이 오면 다시 동의해 주세요.");
+      if (e.version !== estimateVersion) return fail("ESTIMATE_CONFLICT", "견적이 바뀌었습니다. 새로고침한 뒤 새 견적을 확인해 주세요.");
+      if (e.agreedVersion === e.version) return fail("ESTIMATE_CONFLICT", "이미 이 견적에 동의하셨습니다.");
+      await tx.query("update application_estimates set agreed_version = version, agreed_at = $2 where application_id = $1", [row.id, now]);
+      await tx.query("update applications set admin_attention = true, updated_at = $2 where id = $1", [row.id, now]);
+      await this.log(tx, row.id, now, "customer", "estimate_agreed", { estimateVersion: e.version, total: e.total });
+      return { ok: true, id: row.id };
+    });
+    if (!res.ok) return res;
+    this.changed(res.id);
+    return { ok: true };
+  }
+
+  /** 고객이 견적에 문의를 남긴다 (대표는 카카오톡으로 답한다). 한 신청에 하루 10건까지 */
+  async inquireEstimate(token: string, message: string): Promise<{ ok: true } | Fail> {
+    if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+    const text = stripControl(message, { multiline: true }).trim();
+    if (!text) return fail("INVALID", "문의 내용을 적어 주세요.");
+    if (text.length > 1000) return fail("INVALID", "문의는 1000자 이내로 적어 주세요.");
+    const now = this.clock.now();
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
+      if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+      if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
+      if (!row.estimate) return fail("INVALID", "아직 견적이 없습니다.");
+      const [{ n }] = await tx.query<{ n: number }>("select count(*)::int as n from estimate_inquiries where application_id = $1 and at > $2", [
+        row.id,
+        new Date(now.getTime() - 24 * 3600_000),
+      ]);
+      if (n >= 10) return fail("RATE_LIMITED", "문의가 많습니다. 카카오톡으로 연락해 주세요.");
+      await tx.query("insert into estimate_inquiries (application_id, at, estimate_version, message) values ($1, $2, $3, $4)", [row.id, now, row.estimate.version, text]);
+      await tx.query("update applications set admin_attention = true where id = $1", [row.id]);
+      // 기록에는 내용을 넣지 않는다 (문의 목록에만)
+      await this.log(tx, row.id, now, "customer", "estimate_inquiry", { estimateVersion: row.estimate.version });
+      return { ok: true, id: row.id };
+    });
+    if (!res.ok) return res;
+    this.changed(res.id);
+    return { ok: true };
+  }
+
+  async estimateInquiries(id: string): Promise<{ at: Date; estimateVersion: number | null; message: string }[]> {
+    if (!UUID.test(id)) return [];
+    const rows = await this.db.query<{ at: Date; estimate_version: number | null; message: string }>(
+      "select at, estimate_version, message from estimate_inquiries where application_id = $1 order by id",
+      [id],
+    );
+    return rows.map((r) => ({ at: r.at, estimateVersion: r.estimate_version, message: r.message }));
+  }
+
+  /** 고객 화면용: 자기 신청의 문의 */
+  async estimateInquiriesForCustomer(token: string): Promise<{ at: Date; message: string }[]> {
+    const v = await this.getForCustomer(token);
+    if (!v) return [];
+    return (await this.estimateInquiries(v.id)).map((x) => ({ at: x.at, message: x.message }));
   }
 
   async history(id: string): Promise<HistoryEntry[]> {
@@ -764,6 +941,10 @@ export class ApplicationService {
       d.otherExtras ? `기타: ${d.otherExtras}` : null,
       `할인 적용: ${a.discountApplied ? "적용" : "미적용"} / 용량 업: ${a.upgradeApplied ? "적용" : "미적용"}`,
       a.adminNote ? `메모: ${a.adminNote}` : null,
+      // 고객이 동의한 견적의 합계 (이름·연락처는 넣지 않는다)
+      view.estimate && view.estimate.agreedVersion === view.estimate.version
+        ? `견적 합계: ${yen(view.estimate.total)} (세금 포함, 세전 ${yen(view.estimate.subtotal)}, 견적 v${view.estimate.version})`
+        : null,
     ];
     return {
       key: view.id,

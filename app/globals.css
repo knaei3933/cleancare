@@ -330,3 +330,41 @@ table.apps { width: 100%; border-collapse: collapse; background: var(--paper); b
 .agency-list { list-style: none; margin: 0; padding: 0; max-width: 36em; border-top: 1px solid var(--line); }
 .agency-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 @media (max-width: 480px) { .agency-add-row { flex-direction: column; } }
+
+/* ───── 견적 ───── */
+.st-estimate .status-pill, .status-pill.st-estimate { background: #efe7f7; color: #5a3d86; }
+.status-card.st-estimate { border-left-color: #8b6bbd; }
+.estimate-table { width: 100%; border-collapse: collapse; margin: 4px 0 14px; font-variant-numeric: tabular-nums; }
+.estimate-table th { text-align: left; font-weight: 400; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.estimate-table td { text-align: right; padding: 8px 0; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: top; }
+.estimate-table tfoot th, .estimate-table tfoot td { color: var(--muted); border-bottom: 0; padding-top: 6px; padding-bottom: 2px; }
+.estimate-table tr.grand th, .estimate-table tr.grand td { color: var(--ink); font-weight: 700; font-size: 1.125rem; border-top: 2px solid var(--ink); padding-top: 10px; }
+.estimate-card { background: var(--paper); border-radius: var(--radius-m); padding: 16px; margin: 0 0 20px; border: 1px solid var(--line); }
+.estimate-card h2 { margin: 0 0 8px; font-size: 1.125rem; }
+.estimate-card > .primary { width: 100%; }
+.estimate-agreed { margin: 0 0 12px; color: var(--accent); font-weight: 600; }
+.estimate-ask { display: grid; gap: 6px; margin-top: 16px; }
+.estimate-ask label { font-weight: 600; font-size: 0.9375rem; }
+.estimate-ask button { justify-self: start; }
+.estimate-sent ul { margin: 4px 0 0; padding-left: 18px; }
+.estimate-stage { margin: 0 0 10px; font-weight: 600; }
+.stage-agreed { color: var(--accent); }
+.stage-awaiting { color: #5a3d86; }
+.stage-draft { color: var(--warn); }
+.estimate-rows { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
+.estimate-rows li { display: grid; grid-template-columns: 1fr 8em auto; gap: 6px; align-items: center; }
+.estimate-rows li.needs-check { background: var(--warn-soft); border-radius: var(--radius-s); padding: 6px; }
+.estimate-rows .amount { text-align: right; font-variant-numeric: tabular-nums; }
+.estimate-rows .check-flag { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; color: var(--warn); font-size: 0.875rem; font-weight: 600; }
+.estimate-rows .check-flag input { width: 20px; height: 20px; }
+.estimate-sum { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 12px 0; font-variant-numeric: tabular-nums; }
+.estimate-sum dd { margin: 0; text-align: right; }
+.estimate-sum .grand { font-weight: 700; font-size: 1.125rem; }
+.estimate-inquiries { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 10px; }
+.estimate-inquiries h3 { margin: 0 0 6px; font-size: 1rem; }
+.estimate-inquiries ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.estimate-inquiries p { margin: 2px 0 0; }
+.price-form { max-width: 34em; }
+.price-input { display: flex; gap: 8px; align-items: center; }
+.price-input input { max-width: 10em; text-align: right; }
+.price-input span { color: var(--muted); font-size: 0.875rem; white-space: nowrap; }
