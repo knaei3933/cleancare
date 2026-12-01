@@ -45,7 +45,8 @@ export class FakeSheetsClient implements SheetsClient {
   /** 머리글 이름으로 칸 하나를 고친다 (대표의 손 편집) */
   edit(id: string, header: string, value: string): void {
     const col = this.grid[0].indexOf(header);
-    const row = this.grid.findIndex((r) => r[0] === id);
+    const idCol = this.grid[0].indexOf("신청 ID");
+    const row = this.grid.findIndex((r) => r[idCol] === id);
     if (col < 0 || row < 0) throw new Error(`no cell ${header} for ${id}`);
     while (this.grid[row].length <= col) this.grid[row].push("");
     this.grid[row][col] = value;
@@ -53,7 +54,8 @@ export class FakeSheetsClient implements SheetsClient {
 
   cell(id: string, header: string): string {
     const col = this.grid[0].indexOf(header);
-    const row = this.grid.find((r) => r[0] === id);
+    const idCol = this.grid[0].indexOf("신청 ID");
+    const row = this.grid.find((r) => r[idCol] === id);
     return row?.[col] ?? "";
   }
 }

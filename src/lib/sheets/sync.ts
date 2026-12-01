@@ -229,6 +229,8 @@ export type SheetSyncStatus = {
   enabled: boolean;
   lastOkAt: Date | null;
   lastError: string | null;
+  /** lastError 의 자세한 이유 (예: 없는 머리글의 이름). 시트의 값은 넣지 않는다 */
+  lastErrorDetail: string | null;
   lastErrorAt: Date | null;
   /** 지난 번에 시트에서 넣은 변경 / 넣지 못한 변경 */
   applied: number;
@@ -241,7 +243,7 @@ export class SheetSync {
   private running: Promise<SheetSyncResult> | null = null;
   private again = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  readonly status: SheetSyncStatus = { enabled: true, lastOkAt: null, lastError: null, lastErrorAt: null, applied: 0, rejected: 0 };
+  readonly status: SheetSyncStatus = { enabled: true, lastOkAt: null, lastError: null, lastErrorDetail: null, lastErrorAt: null, applied: 0, rejected: 0 };
 
   constructor(
     private readonly db: Db,
@@ -288,6 +290,7 @@ export class SheetSync {
       const r = await this.reconcile();
       this.status.lastOkAt = new Date();
       this.status.lastError = null;
+      this.status.lastErrorDetail = null;
       this.status.applied = r.applied;
       this.status.rejected = r.rejected;
       if (r.applied || r.rejected) this.cfg.log?.(`[sheets] applied=${r.applied} rejected=${r.rejected} written=${r.written}`);
@@ -295,6 +298,7 @@ export class SheetSync {
     } catch (e) {
       const code = e instanceof SheetsUnavailableError ? e.code : e instanceof SheetLayoutError ? e.code : "SHEETS_ERROR";
       this.status.lastError = code;
+      this.status.lastErrorDetail = e instanceof SheetLayoutError ? e.detail : null;
       this.status.lastErrorAt = new Date();
       // 코드만 남긴다 (시트의 내용·토큰은 찍지 않는다)
       this.cfg.log?.(`[sheets] failed: ${code}`);
@@ -303,10 +307,13 @@ export class SheetSync {
   }
 
   private async reconcile(): Promise<SheetSyncResult> {
-    const grid = await this.client.read();
-    const first = grid[0] ?? [];
-    const blank = grid.every((r) => r.every((c) => !c.trim()));
-    if (!blank && (first[0] ?? "").trim() !== HEADER[0]) throw new SheetLayoutError("SHEETS_HEADER_MISMATCH");
+    const raw = await this.client.read();
+    // REVIEW-schedule-sheet M1: 열은 1행의 머리글 이름으로 찾는다 (대표가 열을 넣거나 지우거나 옮겨도 어긋나지 않게).
+    // 우리 머리글이 하나라도 없거나 두 번 있으면 이번에는 읽지도 쓰지도 않는다. 대표가 넣은 모르는 열은 읽지도 쓰지도 않는다.
+    const layout = sheetLayout(raw);
+    // 아래는 "논리 행"(COLUMNS 순서) 으로 다룬다. 쓸 때 실제 열 위치로 바꾼다
+    const grid = raw.map((r, i) => (i === 0 ? r : COLUMNS.map((_, j) => r[layout.pos[j]] ?? "")));
+    const physicalBlank = (i: number) => (raw[i] ?? []).every((c) => !c.trim());
 
     const snaps = await this.loadSnapshots();
     let apps = await this.svc.list();
@@ -353,9 +360,10 @@ export class SheetSync {
 
     // 2) 앱 → 시트: 머리글 + 신청마다 한 행 (없으면 빈 행을 쓰거나 끝에 붙인다)
     const writes: CellWrite[] = [];
-    writes.push(...diffCells(1, first, HEADER));
+    if (layout.writeHeader) writes.push(...diffCells(1, raw[0] ?? [], HEADER));
     const freeRows: number[] = [...clearRows];
-    for (let i = 1; i < grid.length; i++) if (grid[i].every((c) => !c.trim())) freeRows.push(i + 1);
+    // 빈 행 = 대표의 열까지 모두 빈 행 (대표가 자기 열에만 적은 행은 쓰지 않는다)
+    for (let i = 1; i < grid.length; i++) if (physicalBlank(i)) freeRows.push(i + 1);
     freeRows.sort((a, b) => a - b);
     let next = Math.max(grid.length, 1) + 1;
     const newSnaps: { id: string; snap: Snapshot }[] = [];
@@ -373,11 +381,11 @@ export class SheetSync {
       const prevNote = snaps.get(app.id)?.note ?? "";
       const note = notes.has(app.id) ? notes.get(app.id)! : prevNote;
       values[COL.syncNote] = note;
-      writes.push(...diffCells(rowNo, grid[rowNo - 1] ?? [], values));
+      writes.push(...toPhysical(rowNo, diffCells(rowNo, grid[rowNo - 1] ?? [], values), layout.pos));
       newSnaps.push({ id: app.id, snap: { version: app.version, cells: Object.fromEntries(EDITABLE_KEYS.map((k) => [k, values[COL[k]]])), note } });
     }
     for (const r of freeRows) {
-      if (clearRows.includes(r)) writes.push(...diffCells(r, grid[r - 1] ?? [], HEADER.map(() => "")));
+      if (clearRows.includes(r)) writes.push(...toPhysical(r, diffCells(r, grid[r - 1] ?? [], HEADER.map(() => "")), layout.pos));
     }
 
     await this.client.write(writes);
@@ -508,9 +516,50 @@ export class SheetSync {
 }
 
 export class SheetLayoutError extends Error {
-  constructor(public readonly code: string) {
+  /** detail: 사람이 읽는 이유 (머리글 이름만. 시트의 값은 넣지 않는다) */
+  constructor(
+    public readonly code: string,
+    public readonly detail: string = "",
+  ) {
     super(code);
   }
+}
+
+/**
+ * 1행에서 우리 열의 위치를 찾는다. pos[j] = COLUMNS[j] 가 있는 실제 열 번호(0 = A).
+ * - 시트가 아주 비었으면: A 열부터 우리 순서대로 (머리글을 쓴다)
+ * - 아니면 우리 머리글 37개가 모두 꼭 한 번씩 있어야 한다. 없거나 겹치면 SHEETS_HEADER_MISMATCH (읽지도 쓰지도 않음)
+ */
+export function sheetLayout(raw: string[][]): { pos: number[]; writeHeader: boolean } {
+  const blank = raw.every((r) => r.every((c) => !c.trim()));
+  if (blank) return { pos: COLUMNS.map((_, j) => j), writeHeader: true };
+  const first = (raw[0] ?? []).map((c) => c.trim());
+  const missing: string[] = [];
+  const twice: string[] = [];
+  const pos = HEADER.map((h) => {
+    const at = first.indexOf(h);
+    if (at < 0) missing.push(h);
+    else if (first.indexOf(h, at + 1) >= 0) twice.push(h);
+    return at;
+  });
+  if (missing.length === HEADER.length) throw new SheetLayoutError("SHEETS_HEADER_MISMATCH", "1행이 이 앱의 머리글이 아닙니다");
+  if (missing.length || twice.length) {
+    const parts = [missing.length ? `없는 머리글: ${missing.join(", ")}` : "", twice.length ? `두 번 있는 머리글: ${twice.join(", ")}` : ""];
+    throw new SheetLayoutError("SHEETS_HEADER_MISMATCH", parts.filter(Boolean).join(" / "));
+  }
+  return { pos, writeHeader: false };
+}
+
+/** 논리 열(COLUMNS 순서)의 쓰기 → 실제 열의 쓰기 (이어진 실제 열끼리 다시 묶는다) */
+function toPhysical(row: number, logical: CellWrite[], pos: number[]): CellWrite[] {
+  const cells = logical.flatMap((w) => w.values.map((v, i) => ({ col: pos[w.col + i], v }))).sort((a, b) => a.col - b.col);
+  const out: CellWrite[] = [];
+  for (const c of cells) {
+    const last = out.at(-1);
+    if (last && last.col + last.values.length === c.col) last.values.push(c.v);
+    else out.push({ row, col: c.col, values: [c.v] });
+  }
+  return out;
 }
 
 type CellWrite = { row: number; col: number; values: string[] };

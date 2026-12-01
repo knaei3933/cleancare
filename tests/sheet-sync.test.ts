@@ -280,6 +280,105 @@ describe("겹침: 앱이 이긴다", () => {
   });
 });
 
+describe("열을 넣기·지우기·옮기기 (REVIEW-schedule-sheet M1)", () => {
+  /** 대표가 시트에서 열을 하나 넣는다 (at 번째 열 앞에, 모든 행에) */
+  function insertColumn(sheet: FakeSheetsClient, at: number, header: string, fill: (i: number) => string) {
+    sheet.grid = sheet.grid.map((r, i) => {
+      const row = [...r];
+      while (row.length < at) row.push("");
+      row.splice(at, 0, i === 0 ? header : fill(i));
+      return row;
+    });
+  }
+
+  it("열을 넣어도 메모가 어긋나 읽히지 않고, 대표의 열은 그대로 둔다", async () => {
+    const { svc, sheet, sync, submit, calendar } = await world();
+    const a = await submit();
+    await svc.approve(a.id, approveInput({ adminNote: "중요 메모", discountApplied: false }));
+    await sync.run();
+    // B 와 C 사이에 "담당자" 열 (전에는 메모 자리에 할인의 X 가 읽혀 DB 의 메모가 X 가 되었다)
+    insertColumn(sheet, 2, "담당자", () => "가상 담당");
+    const before = sheet.grid.map((r) => [...r]);
+    const r = await sync.run();
+    expect(r).toMatchObject({ applied: 0, rejected: 0 });
+    const v = (await svc.getForAdmin(a.id))!;
+    expect(v.adminNote).toBe("중요 메모");
+    expect(calendar.events.get(a.id)!.description).toContain("메모: 중요 메모");
+    expect(sheet.grid).toEqual(before);
+    expect(sheet.cell(a.id, "담당자")).toBe("가상 담당");
+    expect((await svc.history(a.id)).map((h) => h.action)).not.toContain("note_changed");
+    expect((await svc.history(a.id)).map((h) => h.action)).not.toContain("sheet_rejected");
+
+    // 옮긴 뒤에도 고칠 수 있는 칸은 이름으로 찾아 들어가고, 대표의 열은 안 건드린다
+    sheet.edit(a.id, H.note, "새 메모");
+    await sync.run();
+    expect((await svc.getForAdmin(a.id))!.adminNote).toBe("새 메모");
+    expect(sheet.cell(a.id, "담당자")).toBe("가상 담당");
+    const h = (await svc.history(a.id)).at(-1)!;
+    expect(h.detail).toMatchObject({ from: "중요 메모", to: "새 메모", via: "sheet" });
+
+    // 새 신청은 우리 열에만 쓰고, 대표의 열은 비워 둔다
+    const b = await submit({ name: "가상 새고객" });
+    await sync.run();
+    expect(sheet.cell(b.id, H.name)).toBe("가상 새고객");
+    expect(sheet.cell(b.id, "담당자")).toBe("");
+    expect(sheet.grid[0]).toEqual(before[0]);
+  });
+
+  it("앱의 열을 지우면 이번에는 읽지도 쓰지도 않고, 이유(없는 머리글)를 남긴다", async () => {
+    const { svc, sheet, sync, submit } = await world();
+    const a = await submit();
+    await svc.approve(a.id, approveInput({ adminNote: "중요 메모" }));
+    await sync.run();
+    const col = sheet.grid[0].indexOf(H.date);
+    sheet.grid = sheet.grid.map((r) => r.filter((_, i) => i !== col));
+    await submit({ name: "가상 그사이" });
+    const before = sheet.grid.map((r) => [...r]);
+    await expect(sync.run()).rejects.toThrow();
+    expect(sync.status.lastError).toBe("SHEETS_HEADER_MISMATCH");
+    expect(sync.status.lastErrorDetail).toContain("확정 배송일 ✎");
+    expect(sheet.grid).toEqual(before);
+    expect((await svc.getForAdmin(a.id))!.adminNote).toBe("중요 메모");
+    expect((await svc.history(a.id)).map((h) => h.action)).not.toContain("sheet_rejected");
+  });
+
+  it("머리글 이름을 바꾸거나 두 번 있으면 멈춘다", async () => {
+    const { sheet, sync, submit } = await world();
+    await submit();
+    await sync.run();
+    const at = sheet.grid[0].indexOf(H.note);
+    sheet.grid[0][at] = "메모";
+    await expect(sync.run()).rejects.toThrow();
+    expect(sync.status.lastErrorDetail).toContain("메모 ✎");
+    sheet.grid[0][at] = H.note;
+    sheet.grid[0].push(H.note);
+    await expect(sync.run()).rejects.toThrow();
+    expect(sync.status.lastErrorDetail).toContain("두 번");
+    sheet.grid[0].pop();
+    await sync.run();
+    expect(sync.status.lastError).toBeNull();
+  });
+
+  it("열의 순서를 바꿔도(맨 앞에 대표의 열, ID 가 가운데) 이름으로 읽고 쓴다", async () => {
+    const { svc, sheet, sync, submit } = await world();
+    const a = await submit();
+    await sync.run();
+    // 열 순서를 거꾸로, 맨 앞에 대표의 열
+    sheet.grid = sheet.grid.map((r, i) => [i === 0 ? "대표 체크" : "✓", ...HEADER.map((_, j) => r[j] ?? "").reverse()]);
+    const before = sheet.grid.map((r) => [...r]);
+    await sync.run();
+    expect(sheet.grid).toEqual(before);
+    sheet.edit(a.id, H.date, "2026-12-08");
+    sheet.edit(a.id, H.slot, "오후");
+    sheet.edit(a.id, H.status, "승인됨");
+    await sync.run();
+    const v = (await svc.getForAdmin(a.id))!;
+    expect(v.approved).toMatchObject({ deliveryDate: "2026-12-08", timeSlotId: "pm" });
+    expect(sheet.cell(a.id, "대표 체크")).toBe("✓");
+    expect(sheet.cell(a.id, H.status)).toBe(STATUS_LABEL.approved);
+  });
+});
+
 describe("시트 글자 읽기", () => {
   it("날짜·시간대·O/X", () => {
     expect(parseSheetDate("2026/12/9")).toBe("2026-12-09");

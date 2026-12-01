@@ -78,14 +78,14 @@ function SheetStatus({ sheets }: { sheets: SheetsInfo }) {
     SHEETS_403: "시트가 아래 서비스 계정에 공유되지 않았습니다 (편집자로 공유해 주세요)",
     SHEETS_404: "시트를 찾을 수 없습니다 (SHEETS_SPREADSHEET_ID 확인)",
     SHEETS_NO_TAB: "시트 탭(gid)을 찾을 수 없습니다 (SHEETS_SHEET_GID 확인)",
-    SHEETS_HEADER_MISMATCH: "시트 1행이 이 앱의 머리글이 아니라서 쓰지 않았습니다 (빈 시트나 이 앱이 만든 시트만 씁니다)",
+    SHEETS_HEADER_MISMATCH: "시트 1행의 머리글이 맞지 않아 이번에는 읽지도 쓰지도 않았습니다. 이 앱의 머리글(✎ 포함)을 지우거나 이름을 바꾸지 말아 주세요 (열을 옮기거나 새 열을 넣는 것은 괜찮습니다)",
     SHEETS_AUTH: "서비스 계정 키로 토큰을 받지 못했습니다",
   };
   return (
     <p className={`sheet-status${st.lastError ? " bad" : ""}`}>
       스프레드시트 동기화: {sheets.intervalSeconds / 60}분마다.{" "}
       {st.lastError
-        ? `실패 (${st.lastError}${hint[st.lastError] ? ` — ${hint[st.lastError]}` : ""}).`
+        ? `실패 (${st.lastError}${hint[st.lastError] ? ` — ${hint[st.lastError]}` : ""}${st.lastErrorDetail ? `. ${st.lastErrorDetail}` : ""}).`
         : st.lastOkAt
           ? `마지막 성공 ${jst(st.lastOkAt)}.`
           : "아직 한 번도 돌지 않았습니다."}{" "}

@@ -484,7 +484,8 @@ export class ApplicationService {
       if (current === clean) return { ok: true, changed: false };
       if (current !== expectedNote) return fail("NOTE_CONFLICT", "앱에서도 메모가 바뀌었습니다.");
       await tx.query("update applications set admin_note = $2, version = version + 1, updated_at = $3 where id = $1", [id, clean, now]);
-      await this.log(tx, id, now, "admin", "note_changed", { ...(meta.via === "sheet" ? { via: "sheet" } : {}) });
+      // 앞의 메모를 남긴다 (잘못 들어가도 기록에서 되돌릴 수 있게)
+      await this.log(tx, id, now, "admin", "note_changed", { from: current, to: clean, ...(meta.via === "sheet" ? { via: "sheet" } : {}) });
       return { ok: true, changed: true };
     });
     if (!res.ok || !res.changed) return res;
