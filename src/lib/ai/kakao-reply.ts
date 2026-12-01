@@ -5,7 +5,7 @@ import { selectFaqReply, type FaqMatch, type FaqPick } from "./faq-select";
 import { answerIssues, checkAnswer, HANDOFF_TEXT, JUDGE_MARKER, judgeSaysNo, ownSentences, screenInput, type AnswerCheck } from "./policy";
 import { REPLY_DEADLINE_MS, type ReplyDeps, type ReplyResult } from "./reply";
 import { judgeExampleLines } from "./judge-examples";
-import { hasTotals, readCombo, TAX_NOTE, type Combo } from "./combo";
+import { hasTotals, isItemName, readCombo, TAX_NOTE, type Combo } from "./combo";
 
 /**
  * 카카오 자동 답 (오너의 결정 11/30 「3번」, 11/30 밤 「FAQ 에 맞아도 생성으로」):
@@ -635,8 +635,11 @@ export function withFaqNumbers(answer: string, lines: string[]): string | null {
   const head = normalizeText(lines[0]);
   const colon = head.indexOf(":");
   const body = colon > 0 && colon <= 12 ? head.slice(colon + 1).trim() : head;
-  const faqSentence = splitAnswerSentences(body).find((s) => hasAnyNumber(s));
-  if (!faqSentence) return null;
+  const firstNumbered = splitAnswerSentences(body).find((s) => hasAnyNumber(s));
+  if (!firstNumbered) return null;
+  // fix/ai-combo: 걸린 문장이 품목 하나·둘의 값만 말하면, 긴 FAQ 문장 대신 그 품목의 구절만 ("서큘레이터(6조) 4,000엔.").
+  // 12/01 의 3090: "서큘레이터 추가하면 얼마예요?" 의 답이 추가가전 11 가지의 문장 전체가 되었다
+  const faqSentence = itemPieces(body, sentences[at]) ?? firstNumbered;
   // FAQ 의 문장과 거의 같은 말을 되풀이하는 AI 의 문장은 뺀다 (두 글자 묶음의 60% 이상이 FAQ 의 문장에 있음)
   const faqKey = compactKey(faqSentence);
   const repeats = (s: string) => {
@@ -654,6 +657,26 @@ export function withFaqNumbers(answer: string, lines: string[]): string | null {
   // REVIEW-kakao-loosen M1: 남은 AI 의 문장이 넣은 값을 다른 품목·조건으로 옮기는 모양이면 바꾸지 않는다 (→ FAQ_FALLBACK)
   if (out.filter(own).some((s) => carriesPrice(s, lines[0]))) return null;
   return out.some(own) ? out.join(" ") : null;
+}
+
+/**
+ * fix/ai-combo: FAQ 줄의 수가 있는 구절(", " 로 나눈 것) 가운데, 이름(처음의 숫자·괄호 앞까지)이 품목의 이름(combo.ts)이고 걸린 문장에 나오는 것 (1~2 개).
+ * 다른 맞은 이름의 일부인 이름은 뺀다 ("의류건조 제습기" 가 맞으면 "제습기" 는 빼고). 구절은 faqPieceKeys 에 있으므로 FAQ 그대로로 본다.
+ * 맞는 것이 없거나 3 개 이상이면 null (문장 전체로)
+ */
+function itemPieces(body: string, badSentence: string): string | null {
+  const bad = compactKey(badSentence);
+  const hits = splitAnswerSentences(body)
+    .flatMap((sentence) => sentence.split(/[,;、]\s+/))
+    .map((piece) => piece.trim().replace(/[.!?。]+$/, ""))
+    .filter((piece) => hasAnyNumber(piece))
+    .map((piece) => ({ piece, name: compactKey(piece.split(/[(\d]/)[0]) }))
+    .filter((x) => isItemName(x.name) && bad.includes(x.name));
+  const kept = hits.filter((x) => !hits.some((y) => y !== x && y.name.length > x.name.length && y.name.includes(x.name)));
+  if (kept.length < 1 || kept.length > 2) return null;
+  // 값으로 끝나는 구절만 ("의류건조 제습기 12,000엔 추가이며" 처럼 말이 이어지는 구절이 있으면 문장 전체로)
+  if (kept.some((x) => !/(엔|\))$/.test(x.piece))) return null;
+  return `${kept.map((x) => x.piece).join(", ")}.`;
 }
 
 /**
@@ -974,7 +997,8 @@ async function comboReply(
   if (!asked.ok) return fallback(causeOf(asked.result));
   if (normalizeText(asked.text) === HANDOFF_TEXT) return fallback("AI_HANDOFF");
   let draft = tidyAnswer(asked.text);
-  if (!/세금별도/.test(compactKey(draft))) draft = `${draft} ${TAX_NOTE}`;
+  // "세금 별도"·"세금이 별도"·"세금은 별도" 모두 (12/01 의 3090: "세금이 별도이며 …" 에 같은 문장을 또 붙였다)
+  if (!/세금(이|은|는)?별도/.test(compactKey(draft))) draft = `${draft} ${TAX_NOTE}`;
   const checked = checkFaqGen(draft, m);
   if (!checked.ok) return fallback(checked.reason);
   if (!hasTotals(checked.text, combo)) return fallback("COMBO_TOTAL");

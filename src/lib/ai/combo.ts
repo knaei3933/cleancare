@@ -195,6 +195,12 @@ const DEFAULT_BASE_1Y = ((): Record<Tier, number> | null => {
     : null;
 })();
 
+/** 품목의 이름인가 (compactKey 의 글이 어느 품목의 찾는 말과 같다. "서큘레이터"·"의류건조제습기"). kakao-reply.ts withFaqNumbers 가 쓴다 */
+const ITEM_ALIAS_SET = new Set(ITEMS.flatMap((d) => d.aliases));
+export function isItemName(key: string): boolean {
+  return ITEM_ALIAS_SET.has(key);
+}
+
 /** AI 의 답에 합계가 모두 있는가 (검산: 합계의 값+단위가 답의 수 안에 있다) */
 export function hasTotals(answer: string, combo: Combo): boolean {
   const tokens = new Set(numberSpans(answer).spans.map((s) => s.token));
