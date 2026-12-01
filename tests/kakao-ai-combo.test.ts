@@ -612,3 +612,55 @@ describe("REVIEW-ai-combo: kakaoReply (가짜 AI)", () => {
     expect(pick).toEqual({ shape: "combo" });
   });
 });
+
+/**
+ * REVIEW-ai-combo 6 장 (2 회째 점검) M3: 수가 붙은 품목과 붙지 않은 품목이 섞이면 합계를 말하지 않는다.
+ * ("침대 밑 수납함이랑 전등 3개" 는 "전등만 3개" 도 "각각 3개" 도 된다.) 1개로 정하는 것은 어느 품목에도 수가 없을 때,
+ * 또는 "하나·한 개·1개" 라고 말했을 때뿐.
+ */
+describe("REVIEW-ai-combo M3: 수가 있는 품목과 없는 품목이 섞임", () => {
+  it.each([
+    ["침대 밑 수납함이랑 전등 3개 빌리면 얼마예요?", "침대 밑 수납함 2,000엔, 전등 4,000엔"],
+    ["수납함, 전등 두 개 얼마예요?", "침대 밑 수납함 2,000엔, 전등 4,000엔"],
+    ["전등이랑 수납함 3개 얼마?", "전등 4,000엔, 침대 밑 수납함 2,000엔"],
+    ["수납함 전등 2개 얼마?", "침대 밑 수납함 2,000엔, 전등 4,000엔"],
+    ["침대 밑 수납함 3개랑 전등 얼마예요?", "침대 밑 수납함 2,000엔, 전등 4,000엔"],
+    ["침대 밑 수납함 3개 그리고 전등도요 얼마?", "침대 밑 수납함 2,000엔, 전등 4,000엔"],
+    ["전등 5개랑 수납함 얼마?", "전등 4,000엔, 침대 밑 수납함 2,000엔"],
+  ])("합계 없이 1개 값 + 합계는 상담: %s", (q, units) => {
+    const c = readCombo(q, FAQ)!;
+    expect(c.mode).toBe("unit_only");
+    expect(c.totals).toEqual([]);
+    expect(c.text).toBe(`1개의 안내 기준 금액(1년)은 ${units}입니다. ${UNIT_ONLY_NOTE} ${TAX_NOTE}`);
+  });
+
+  it.each<[string, [string, number][], string[]]>([
+    ["침대 밑 수납함 3개랑 전등 하나 빌리면 얼마예요?", [["underbed_storage", 3], ["light", 1]], ["10000엔"]],
+    ["침대 밑 수납함 3개랑 전등 한 개 얼마?", [["underbed_storage", 3], ["light", 1]], ["10000엔"]],
+    ["침대 밑 수납함 3개랑 전등 1개 얼마?", [["underbed_storage", 3], ["light", 1]], ["10000엔"]],
+    ["침대 밑 수납함이랑 전등 얼마예요?", [["underbed_storage", 1], ["light", 1]], ["6000엔"]],
+    ["수납함 두개 전등 두개 서큘레이터 두개 얼마?", [["underbed_storage", 2], ["light", 2], ["circulator", 2]], ["20000엔"]],
+    ["가전 기본렌탈 2개에 서큘레이터 추가하면?", [["circulator", 1]], ["49000엔", "44000엔", "42000엔"]],
+    ["기본렌탈에 서큘레이터 2개 추가하면 얼마?", [["circulator", 2]], ["53000엔", "48000엔", "46000엔"]],
+  ])("모두 수가 있거나 모두 없으면 합계: %s", (q, items, totals) => {
+    const c = readCombo(q, FAQ)!;
+    expect(c.mode).toBe("exact");
+    expect(c.items.map((x) => [x.id, x.qty])).toEqual(items);
+    expect(c.totals).toEqual(totals);
+  });
+
+  it("한 품목에 수가 없으면 지금처럼 보통의 길 (서큘레이터 추가하면 얼마예요?)", () => {
+    expect(readCombo("서큘레이터 추가하면 얼마예요?", FAQ)).toBeNull();
+  });
+
+  it("kakaoReply: 3090 이 계산한 듯한 합계(14,000엔)를 말해도 손님에게 가지 않는다", async () => {
+    const q = "침대 밑 수납함이랑 전등 3개 빌리면 얼마예요?";
+    const ai = `안내 기준 금액(1년)은 침대 밑 수납함 2,000엔 × 1개 = 2,000엔, 전등 4,000엔 × 3개 = 12,000엔, 합계 14,000엔입니다. ${TAX_NOTE}`;
+    const f = await fakeAi({ content: "1" }, { content: ai });
+    const { r } = await run(q, replyDeps(f.baseUrl));
+    expect(textOf(r)).not.toMatch(/14,000|12,000|18,000|합계 \d/);
+    expect(textOf(r)).toContain("2,000엔");
+    expect(textOf(r)).toContain("4,000엔");
+    expect(textOf(r)).toContain(UNIT_ONLY_NOTE);
+  });
+});

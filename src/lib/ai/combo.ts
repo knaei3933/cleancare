@@ -255,7 +255,8 @@ export function readCombo(customerText: string, faq: string): Combo | null {
   }
 
   // "전등 2개 수납함 2개": 사이의 2개는, 뒤의 수납함 바로 뒤에 제 수(2개)가 있으므로 앞의 전등의 것. 아니면 애매
-  for (const b of between) {
+  // 뒤에서부터 ("수납함 두개 전등 두개 서큘레이터 두개": 서큘레이터의 두개 → 전등 → 수납함 차례로 정해진다)
+  for (const b of [...between].reverse()) {
     if (spans[b.prev].id === "base") continue; // "기본렌탈 2개 서큘레이터" 의 2개는 기본렌탈의 것 (기본 요금은 몇 개를 골라도 같다)
     if (qty.has(b.next) && !qty.has(b.prev)) qty.set(b.prev, b.n);
     else vague = true;
@@ -277,12 +278,17 @@ export function readCombo(customerText: string, faq: string): Combo | null {
   }
 
   const order = itemSpans.map((x) => x.id).filter((id, i, a) => a.indexOf(id) === i);
+  const counted = new Set<string>();
   const items: ComboLine[] = order.map((id) => {
     const def = ITEMS.find((d) => d.id === id)!;
     const idx = spans.findIndex((x) => x.id === id && qty.has(spans.indexOf(x)));
+    if (idx >= 0) counted.add(id);
     const q = idx >= 0 ? qty.get(idx)! : 1;
     return { id, name: def.name, unit: unitOf(id)!, qty: q, overlap: !!def.overlap };
   });
+  // REVIEW-ai-combo M3 (2 회째 점검): 수가 붙은 품목과 붙지 않은 품목이 섞이면 애매 ("침대 밑 수납함이랑 전등 3개" 는 "전등만 3개" 도 "각각 3개" 도 된다).
+  // 1개로 정해도 되는 것은 어느 품목에도 수가 없을 때 ("서큘레이터 추가하면 얼마예요?"), 또는 "하나·한 개·1개" 라고 말했을 때 (그때는 수가 붙은 품목)
+  if (counted.size > 0 && counted.size < items.length) vague = true;
 
   // 3. 개수가 0·마이너스·상한 밖 → 안내 (계산하지 않는다). 마이너스는 애매해도 안내, 상한은 개수를 틀림없이 읽었을 때만
   const overs = items.filter((x) => x.qty < 1 || x.qty > comboQtyMax(x.id));
