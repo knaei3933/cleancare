@@ -254,3 +254,24 @@ describe("REVIEW-addon-prices L3: 손으로 고친 DB 의 값", () => {
     expect(l).toMatchObject({ amount: 0, check: true });
   });
 });
+
+describe("fix/faq-decide: 침대 밑 수납함 1개 2,000엔 × 개수 (개수 할인 없음)", () => {
+  it.each([
+    [1, 2000],
+    [3, 6000],
+    [8, 16000],
+  ])("%i개 → %i엔", (n, amount) => {
+    const lines = addonLines(savedData({ addons: ["underbed_storage"], addonQty_underbed_storage: String(n) }), opts, DEFAULT_PRICES);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ amount });
+    expect(lines[0].check).toBeUndefined();
+  });
+  it("9개는 신청서에서 오류 (1~8개)", () => {
+    const r = validateApplication(sampleForm({ addons: ["underbed_storage"], addonQty_underbed_storage: "9" }), opts, FIXED_NOW);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors.addons).toContain("1~8개");
+  });
+  it("전등 1개 4,000엔", () => {
+    expect(addonLines(savedData({ addons: ["light"] }), opts, DEFAULT_PRICES)[0]).toEqual({ label: "추가 렌탈: 전등", amount: 4000 });
+  });
+});
