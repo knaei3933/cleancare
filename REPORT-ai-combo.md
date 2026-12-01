@@ -255,3 +255,74 @@ b15d9a6 docs: REPORT-ai-combo.md
 009b4d3 fix(ai-combo): number fallback uses the item's own FAQ piece; no duplicate tax sentence
 408c48b fix(ai-combo): Korean check counts scripts (× no longer NOT_KOREAN); server computes multi-item totals; shorter FAQ_GEN answers
 ```
+
+## 10. 2 回めの点検（REVIEW-ai-combo.md 6 節）のあとの直し（commit b61566a）
+
+### 10-1. M3 の直し（`src/lib/ai/combo.ts`）
+- 決め: **数のついた品と、数のつかない品がまじっていたら、あいまい**（`unit_only`: 1 個の値段 + 「개수에 따른 합계는 상담으로 확정됩니다」、合計なし）。
+- 1 개と決めてよいのは、**どの品にも数が無いとき**（「침대 밑 수납함이랑 전등 얼마예요?」= 6,000엔、「가전 기본렌탈 2개에 서큘레이터 추가하면?」）か、**「하나・한 개・1개」とはっきり言われたとき**（そのときは数のある品になる）だけ。
+- 点検の人の案（数のない品が前にあるときだけあいまい）より強くした: 「침대 밑 수납함 3개랑 전등 얼마예요?」「…3개 그리고 전등도요」も、いまは合計を言わない。
+- ついでに（点検の Low）: 2 つの品のあいだの数を **うしろから** 決めるようにした。「수납함 두개 전등 두개 서큘레이터 두개」= 합계 20,000엔（前は unit_only）。
+- 数が上限をこえていても、まじっていれば `unit_only`（「전등 5개랑 수납함」）。上限の案内は数をまちがいなく読めたときだけ（9 章と同じ）。
+
+### 10-2. ためしに足したもの（`tests/kakao-ai-combo.test.ts`「REVIEW-ai-combo M3」、16 件）
+- unit_only: 「침대 밑 수납함이랑 전등 3개」「수납함, 전등 두 개」「전등이랑 수납함 3개」「수납함 전등 2개」（点検の 4 問）、「침대 밑 수납함 3개랑 전등」「…3개 그리고 전등도요」「전등 5개랑 수납함」。
+- exact: 「…3개랑 전등 하나／한 개／1개」= 10,000엔、「침대 밑 수납함이랑 전등」= 6,000엔、「수납함 두개 전등 두개 서큘레이터 두개」= 20,000엔、基本렌탈 + 서큘레이터（49,000/44,000/42,000엔）、基本렌탈 + 서큘레이터 2개（53,000/48,000/46,000엔）。
+- 「서큘레이터 추가하면 얼마예요?」は前のとおり combo にしない。
+- にせの AI が「합계 14,000엔」を言っても、お客の文に合計が出ない。
+
+### 10-3. 本物の 3090（読むだけ、b61566a のコード）
+
+文の終わりの「세금 별도이며 시기·지역·층수·옵션 등 조건에 따라 달라질 수 있어, 최종 금액은 상담으로 확정됩니다.」は「…」にした。
+
+| 問い | 道 | 3090 の生の答え | お客に行く文 |
+|---|---|---|---|
+| 침대 밑 수납함이랑 전등 3개 빌리면 얼마예요? | combo unit_only → FAQ_GEN（3.6 秒） | 「1개의 안내 기준 금액(1년)은 침대 밑 수납함 2,000엔, 전등 4,000엔입니다. 개수에 따른 합계는 상담으로 확정됩니다. …」 | 同じ（合計なし。前は 14,000엔） |
+| 수납함, 전등 두 개 얼마예요? | unit_only → FAQ_GEN | 同じ形 | 同じ（前は 10,000엔） |
+| 전등이랑 수납함 3개 얼마? | unit_only → FAQ_GEN | 「1개의 안내 기준 금액(1년)은 전등 4,000엔, 침대 밑 수납함 2,000엔입니다. 개수에 따른 합계는 상담으로 확정됩니다. …」 | 同じ |
+| 수납함 전등 2개 얼마? | unit_only → FAQ_GEN | 同じ形 | 同じ |
+| 침대 밑 수납함 3개랑 전등 얼마예요? | unit_only → FAQ_GEN | 同じ形 | 同じ |
+| 침대 밑 수납함 3개랑 전등 하나 빌리면 얼마예요? | exact → FAQ_GEN | 「안내 기준 금액(1년)은 침대 밑 수납함 2,000엔 × 3개 = 6,000엔, 전등 4,000엔 × 1개 = 4,000엔, 합계 10,000엔입니다. …」 | 同じ |
+| 수납함 두개 전등 두개 서큘레이터 두개 얼마? | exact → FAQ_GEN | 「… 수납함 2,000엔 × 2개 = 4,000엔, 전등 4,000엔 × 2개 = 8,000엔, 서큘레이터 4,000엔 × 2개 = 8,000엔, 합계 20,000엔입니다. …」 | 同じ |
+| 가전 기본렌탈 2개에 서큘레이터 추가하면? | exact → FAQ_GEN | 「기본렌탈을 몇 개 고르셔도 가전렌탈 1년 기본 요금은 같으며, … 합계는 비제휴 49,000엔, 제휴 44,000엔, 제휴+후기 42,000엔입니다. …」 | 計算の文（49,000/44,000/42,000엔） |
+| 서큘레이터 추가하면 얼마예요? | 選択 11 → FAQ_GEN | 「추가가전의 안내 기준 금액은 서큘레이터(6조) 4,000엔입니다. …」 | 「서큘레이터(6조) 4,000엔. …」 |
+| 가구 렌탈 얼마예요? | 選択 17 → FAQ_GEN | 「가구 렌탈의 1년 기준 금액은 품목에 따라 2,000엔부터 26,000엔까지입니다. 세금이 별도이며 최종 금액은 상담으로 확정됩니다.」 | 「가구 렌탈은 가전렌탈과 함께 신청하실 때 고를 수 있으며, 1년 렌탈의 안내 기준 금액은 품목에 따라 2,000엔부터 26,000엔까지입니다. …」 |
+| 내일 도쿄 날씨 어때요? | OFF_TOPIC | 「X」 | 決まった案内 |
+
+### 10-4. ためし（b61566a）
+
+| もの | 結果 |
+|---|---|
+| `tsc --noEmit` | OK |
+| `next build` | OK |
+| vitest 全部 | **53 files / 2657 tests pass**（`tests/kakao-ai-combo.test.ts` は 118 件） |
+| `e2e.py`（off） | 35/35 |
+| `e2e_schedule.py`（off） | 21/21 |
+| `e2e_estimate.py`（on） | 25/25 |
+| `e2e_addon_prices.py`（on） | 39/39 |
+| `e2e_term_capup.py`（on） | 21/21 |
+| `e2e_form_v3.py`（on） | 32/32 |
+| `e2e_term2y_remit.py`（on） | 48/48 |
+| `e2e_kakao_flow.py`（on） | 47/47 |
+| `e2e_confirm_flow.py`（on） | 65/65 |
+
+e2e は 1 本ずつ新しい DATA_DIR（今回は前の DATA_DIR を消さず、走らせるたびに別の名前のフォルダを作った。`rm` は使っていない）。「前の申込（seed-legacy）」は前のとおり SKIP。e2e がリポジトリの `screenshots/` に書いた画像は `git show HEAD:<path>` で書きもどした。
+
+### 10-5. のこり
+- 7 章の未決、9-5 の言い方の確認はそのまま。
+- 点検の Low「`qtyMax` が 1 の品で『최대 1개까지』」はそのまま（言い方は代表の確認といっしょに）。
+- `REVIEW-ai-combo.md` は commit していない。
+
+### 10-6. コミット
+`git rev-list --count master..fix/ai-combo` = **8**（この節のコミットを入れて）。
+
+```
+(この節)  docs(report): REPORT-ai-combo.md section 10 (M3)
+b61566a fix(ai-combo): no total when counted and uncounted items are mixed (REVIEW M3)
+07831b8 docs(report): REPORT-ai-combo.md section 9 (review fixes)
+b07e9de fix(ai-combo): never state a total unless every item/count pair is unambiguous (REVIEW H1·M1·M2·L1)
+b15d9a6 docs: REPORT-ai-combo.md
+364c31f feat(faq): furniture rental overview with price range, set contents, term, capacity with appliances
+009b4d3 fix(ai-combo): number fallback uses the item's own FAQ piece; no duplicate tax sentence
+408c48b fix(ai-combo): Korean check counts scripts (× no longer NOT_KOREAN); server computes multi-item totals; shorter FAQ_GEN answers
+```
