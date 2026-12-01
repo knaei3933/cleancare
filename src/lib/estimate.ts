@@ -2,6 +2,7 @@ import type { Db } from "./db";
 import type { IntakeOptions } from "./config";
 import type { ApplicationData } from "./validation";
 import { stripControl } from "./text";
+import { ADDON_ID, allAddonItems, findAddon, overlapHit, requiresMissing } from "./addons";
 
 /**
  * 견적 (대표가 관리 화면에서 넣고, 고객이 /my 에서 동의한 뒤 대표가 승인한다).
@@ -42,6 +43,11 @@ export type PriceSettings = {
   floorSheet: number;
   /** 자전거 — 가격표는 인치마다 다르다. 처음 값은 20인치 (1년) */
   bicycle: number;
+  /**
+   * 추가 렌탈·렌탈 가구의 1개(1세트) 값 (세금 별도). 품목 id(설정 addonGroups) → 금액. null·없음 = 상담 / 미정 → 견적 초안은 0엔 + 확인 필요.
+   * 렌탈 기간(1년/2년)으로 나누지 않는다: 대표의 표에 기간의 구별이 없고, 신청서에서 고객에게 같은 값을 보여 준다.
+   */
+  addons: Record<string, number | null>;
 };
 
 /** 예전 신청(렌탈 기간이 없음)의 견적 초안이 쓰는 기간. 고객의 data 에는 넣지 않는다 */
@@ -56,6 +62,45 @@ export const DEFAULT_PRICES: PriceSettings = {
   },
   floorSheet: 12000,
   bicycle: 10000,
+  // 대표의 표 (2026-12-01 받은 것. 고객에게 보여 주는 값. 세금 별도). 에어컨은 상담 (null)
+  addons: {
+    vacuum: 4000,
+    fan: 4000,
+    heater: 4000,
+    kettle: 1500,
+    dryer: 2000,
+    power_strip: 500,
+    light: 4000,
+    air_fryer: 5000,
+    circulator: 4000,
+    steam_humidifier: 4000,
+    router: 5000,
+    oven: 7000,
+    tv32: 17000,
+    gas_stove: 12000,
+    induction: 12000,
+    toaster: 3000,
+    aircon: null,
+    hair_iron: 3000,
+    iron: 3000,
+    dehumidifier_6: 6000,
+    clothes_dehumidifier: 12000,
+    monitor21: 10000,
+    oil_heater: 8000,
+    bed_single: 16000,
+    bed_semidouble: 26000,
+    eblanket_single: 5000,
+    eblanket_semidouble: 6000,
+    desk_100: 8000,
+    desk_120: 10000,
+    chair_cushion: 1000,
+    underbed_storage: 2000,
+    floor_desk_chair: 5000,
+    tv_stand: 3000,
+    shelf_3: 3000,
+    hanger_rack: 3000,
+    curtain: 5000,
+  },
 };
 
 const EMPTY_TERM: TermPrices = { base: { non_affiliate: null, affiliate: null, affiliate_review: null }, upgradeWasher: null, upgradeFridge: null };
@@ -89,6 +134,8 @@ export const yen = (n: number) => `${n.toLocaleString("ja-JP")}엔`;
  * - 기본 가전 4종·희망 가전(최대 4개)은 기본 요금에 포함 (이중 청구 금지)
  * - 용량 업 희망: 유료. 세탁기·냉장고 각 줄에 그 기간의 금액 (가격표에 없는 기간이면 0 + 확인)
  * - 바닥 보호 시트·자전거: 크기에 따라 다르므로 처음 값 + 확인
+ * - 추가 렌탈·렌탈 가구(체크박스로 고른 품목): 1개 값 × 수량. 금액이 없는 품목(상담·미정)은 0 + 확인.
+ *   기본 가전·희망 가전의 무료 칸과 겹치는 품목(청소기·선풍기·오븐·토스터)은 0 + 확인 (무료 칸 대신인지 1대 더인지 대표가 확인. 추가 요금을 붙이지 않는다)
  * - 추가 가전·렌탈 가구·기타 추가(고객이 글로 적은 것): 0 + 확인 (대표가 금액을 넣는다)
  */
 export function draftEstimate(d: ApplicationData, opts: IntakeOptions, p: PriceSettings): { tier: Tier; lines: EstimateLine[] } {
@@ -123,10 +170,41 @@ export function draftEstimate(d: ApplicationData, opts: IntakeOptions, p: PriceS
     lines.push({ label: label(`바닥 보호 시트 ${fs}`), amount: p.floorSheet, check: true });
   }
   if (d.bicycle) lines.push({ label: "자전거 렌탈", amount: p.bicycle, check: true });
+  lines.push(...addonLines(d, opts, p));
   if (d.extraAppliances) lines.push({ label: label(`추가 가전: ${d.extraAppliances}`), amount: 0, check: true });
   if (d.rentalFurniture) lines.push({ label: label(`렌탈 가구: ${d.rentalFurniture}`), amount: 0, check: true });
   if (d.otherExtras) lines.push({ label: label(`기타 추가: ${d.otherExtras}`), amount: 0, check: true });
   return { tier, lines };
+}
+
+/**
+ * 고른 품목의 줄 (설정 순). 예전 신청(addons 없음)은 줄이 없다.
+ * - 1개 값 × 수량. 금액이 없는 품목(상담·미정)은 0 + 확인
+ * - 희망 가전(무료)에서도 고른 품목·기본 가전과 겹치는 품목(오븐·토스터): 2개째로 금액을 넣고 확인 (착각일 수 있으므로)
+ * - 함께 고를 품목이 빠짐 (전기담요인데 침대 없음 등): 금액을 넣고 확인
+ */
+export function addonLines(d: Pick<ApplicationData, "addons" | "desiredAppliances">, opts: Pick<IntakeOptions, "addonGroups">, p: PriceSettings): EstimateLine[] {
+  const picks = Array.isArray(d.addons) ? d.addons : [];
+  const order = allAddonItems(opts).map((x) => x.item.id);
+  const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
+  return [...picks]
+    .sort((a, b) => rank(a.id) - rank(b.id))
+    .map((pick) => {
+      const hit = findAddon(opts, pick.id);
+      const qty = Number.isInteger(pick.qty) && pick.qty >= 1 ? pick.qty : 1;
+      const name = `${hit?.group.label ?? "추가"}: ${hit?.item.label ?? pick.id}${qty > 1 ? ` ×${qty}` : ""}`;
+      const unit = p.addons[pick.id] ?? null;
+      if (!hit || unit === null) return { label: clip(`${name} (상담·금액 미정)`), amount: 0, check: true };
+      const each = qty > 1 ? ` (1개 ${yen(unit)})` : "";
+      const amount = unit * qty;
+      const ov = hit.item.overlap;
+      if (ov && overlapHit(ov, d)) {
+        const why = ov.list === "basicAppliances" ? "기본 가전(무료)과 별도로 1대 더인지 확인" : "희망 가전(무료)에도 고름 → 2개째인지 확인";
+        return { label: clip(`${name}${each} — ${why}`), amount, check: true };
+      }
+      if (requiresMissing(hit.item.requires, picks)) return { label: clip(`${name}${each} — ${hit.item.requires?.note ?? "함께 고를 품목"} 고르지 않음, 확인`), amount, check: true };
+      return { label: clip(`${name}${each}`), amount };
+    });
 }
 
 /** 용량 업 줄의 앞머리 (유료). 승인 화면이 "견적에 용량 업이 있는가"를 이 앞머리로 본다 */
@@ -272,6 +350,10 @@ export function mergePrices(v: unknown): PriceSettings {
   const okOrNull = (x: unknown): x is number | null => x === null || ok(x);
   if (ok(o.taxRatePercent) && o.taxRatePercent <= 100) p.taxRatePercent = o.taxRatePercent;
   for (const k of ["floorSheet", "bicycle"] as const) if (ok(o[k])) p[k] = o[k];
+  // 추가 렌탈·렌탈 가구: 이 칸이 생기기 전에 저장한 설정은 addons 가 없다 → 처음 값 (대표의 표)
+  if (o.addons && typeof o.addons === "object") {
+    for (const [id, v] of Object.entries(o.addons as Record<string, unknown>)) if (ADDON_ID.test(id) && okOrNull(v)) p.addons[id] = v;
+  }
   const readTerm = (into: TermPrices, src: Record<string, unknown>, allowNull: boolean) => {
     const good = allowNull ? okOrNull : ok;
     const base = (src.base ?? {}) as Record<string, unknown>;
@@ -294,13 +376,16 @@ export function mergePrices(v: unknown): PriceSettings {
 export type PriceField = { key: string; label: string; max: number; group: string; optional: boolean };
 
 /** /admin/prices 의 칸. 기간마다 기본 요금 3종·용량 업 2종 (비우면 '가격표에 없음'), 그리고 시트·자전거·소비세 */
-export function priceFields(opts: Pick<IntakeOptions, "rentalTerms">): PriceField[] {
+export function priceFields(opts: Pick<IntakeOptions, "rentalTerms" | "addonGroups">): PriceField[] {
   const out: PriceField[] = [];
   for (const t of opts.rentalTerms) {
     const g = `렌탈 ${t.label}`;
     for (const tier of TIERS) out.push({ key: `term.${t.id}.base.${tier}`, label: `기본 가전렌탈 ${t.label} · ${TIER_LABEL[tier]}`, max: AMOUNT_MAX, group: g, optional: true });
     out.push({ key: `term.${t.id}.upgradeWasher`, label: `용량 업 ${t.label}: 세탁기 6~7kg`, max: AMOUNT_MAX, group: g, optional: true });
     out.push({ key: `term.${t.id}.upgradeFridge`, label: `용량 업 ${t.label}: 냉장고 140~170L`, max: AMOUNT_MAX, group: g, optional: true });
+  }
+  for (const g of opts.addonGroups) {
+    for (const it of g.items) out.push({ key: `addon.${it.id}`, label: `${it.label} (1개)`, max: AMOUNT_MAX, group: `${g.label} (기간 공통)`, optional: true });
   }
   out.push({ key: "floorSheet", label: "바닥 보호 시트 (처음 값)", max: AMOUNT_MAX, group: "그 밖", optional: false });
   out.push({ key: "bicycle", label: "자전거 (처음 값)", max: AMOUNT_MAX, group: "그 밖", optional: false });
@@ -309,6 +394,8 @@ export function priceFields(opts: Pick<IntakeOptions, "rentalTerms">): PriceFiel
 }
 
 export function readPriceField(p: PriceSettings, key: string): number | null {
+  const a = /^addon\.([a-z0-9_]{1,30})$/.exec(key);
+  if (a) return p.addons[a[1]] ?? null;
   const m = /^term\.([a-z0-9_]{1,20})\.(?:base\.(\w+)|(\w+))$/.exec(key);
   if (m) {
     const tp = termPrices(p, m[1]);
@@ -318,7 +405,7 @@ export function readPriceField(p: PriceSettings, key: string): number | null {
 }
 
 /** 관리 화면의 폼 → 설정. 하나라도 틀리면 저장하지 않는다. 기간의 칸은 비우면 null (가격표에 없음) */
-export function parsePriceForm(get: (k: string) => unknown, opts: Pick<IntakeOptions, "rentalTerms">): { ok: true; value: PriceSettings } | { ok: false; message: string } {
+export function parsePriceForm(get: (k: string) => unknown, opts: Pick<IntakeOptions, "rentalTerms" | "addonGroups">): { ok: true; value: PriceSettings } | { ok: false; message: string } {
   const p: PriceSettings = { ...structuredClone(DEFAULT_PRICES), terms: {} };
   for (const t of opts.rentalTerms) p.terms[t.id] = structuredClone(EMPTY_TERM);
   for (const f of priceFields(opts)) {
@@ -329,6 +416,11 @@ export function parsePriceForm(get: (k: string) => unknown, opts: Pick<IntakeOpt
     else if (!/^\d{1,8}$/.test(s) || Number(s) > f.max) {
       return { ok: false, message: `'${f.label}'는 0 이상 ${f.max.toLocaleString("ja-JP")} 이하의 정수로 적어 주세요.${f.optional ? " 가격표에 없으면 비워 두세요." : ""}` };
     } else n = Number(s);
+    const a = /^addon\.([a-z0-9_]{1,30})$/.exec(f.key);
+    if (a) {
+      p.addons[a[1]] = n;
+      continue;
+    }
     const m = /^term\.([a-z0-9_]{1,20})\.(?:base\.(\w+)|(\w+))$/.exec(f.key);
     if (m) {
       if (m[2]) p.terms[m[1]].base[m[2] as Tier] = n;

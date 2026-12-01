@@ -1,9 +1,14 @@
 import raw from "../../config/intake-options.json";
+import { assertAddonGroups, type AddonGroup } from "./addons";
 
 export type Option = { id: string; label: string };
 /** short: 캘린더 제목에 쓰는 짧은 이름 (예: 오전) */
 export type TimeSlot = Option & { short: string; start: string; end: string };
-export type MultiSelect = { min: number; max: number; options: Option[] };
+/**
+ * oneOf: 이 안에서는 하나만 (예: 희망 가전의 "청소기·선풍기·히터 중 1택"). 신청서는 이 칸을 하나 고르기로 보여 준다.
+ * notes: 칸 아래의 안내 (대표의 문구)
+ */
+export type MultiSelect = { min: number; max: number; options: Option[]; oneOf?: { label: string; ids: string[] }; notes?: string[] };
 
 export type IntakeOptions = {
   delivery: {
@@ -37,6 +42,10 @@ export type IntakeOptions = {
   timeSlots: TimeSlot[];
   discountLabel: string;
   upgradeLabel: string;
+  /** 추가 렌탈·렌탈 가구의 품목 (체크박스). 금액은 DB 설정(/admin/prices). 한번 쓴 품목 id 는 바꾸지 않는다 */
+  addonGroups: AddonGroup[];
+  /** 추가 렌탈·렌탈 가구 칸 위의 안내 */
+  addonsNote: string;
 };
 
 function assertOptions(o: IntakeOptions): IntakeOptions {
@@ -56,6 +65,12 @@ function assertOptions(o: IntakeOptions): IntakeOptions {
   if (o.rentalTerms.some((t) => !/^[a-z0-9_]{1,20}$/.test(t.id))) {
     throw new Error("intake-options.json: rentalTerms 의 id 는 영문 소문자·숫자·_ 20자 이내입니다");
   }
+  for (const m of [o.basicAppliances, o.desiredAppliances]) {
+    if (m.oneOf && (m.oneOf.ids.length < 2 || m.oneOf.ids.some((id) => !m.options.some((x) => x.id === id)))) {
+      throw new Error("intake-options.json: oneOf 의 id 는 그 선택지 안에 2개 이상 있어야 합니다");
+    }
+  }
+  assertAddonGroups(o.addonGroups);
   return o;
 }
 

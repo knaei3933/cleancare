@@ -11,6 +11,7 @@ import { RETENTION_OFF, type RetentionPolicy } from "./retention";
 import { CANCEL_FEE_NOTICE } from "./cancel-fee";
 import { stripControl } from "./text";
 import { autoLockText } from "./display";
+import { groupCellText } from "./addons";
 import { draftEstimate, loadPrices, totalsOf, validateEstimateInput, yen, type EstimateInput, type EstimateLine, type Tier } from "./estimate";
 import { flowStage, lockedAfterPayment, newRefNo, type FlowStage, type PaymentStatus } from "./flow";
 
@@ -1274,8 +1275,8 @@ export class ApplicationService {
       d.rentalTerm ? `렌탈 기간: ${labelOf(o.rentalTerms, d.rentalTerm)}` : null,
       `기본 가전: ${labels(d.basicAppliances, o.basicAppliances.options)}`,
       `희망 가전: ${labels(d.desiredAppliances, o.desiredAppliances.options)}`,
-      d.extraAppliances ? `추가 가전: ${d.extraAppliances}` : null,
-      d.rentalFurniture ? `렌탈 가구: ${d.rentalFurniture}` : null,
+      groupCellText(d, o, "extraAppliances") ? `추가 가전: ${groupCellText(d, o, "extraAppliances")}` : null,
+      groupCellText(d, o, "rentalFurniture") ? `렌탈 가구: ${groupCellText(d, o, "rentalFurniture")}` : null,
       `바닥 보호 시트: ${labelOf(o.floorSheet, d.floorSheet)}`,
       `자전거: ${d.bicycle ? "O" : "X"}`,
       d.otherExtras ? `기타: ${d.otherExtras}` : null,

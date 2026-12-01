@@ -8,6 +8,7 @@ import { CANDIDATE_FIELD, PICK_DIRECT, PICK_OTHER, normalizePostalCode, parseCan
 import { orderedErrors } from "@/src/lib/field-labels";
 import { lookupPostalCode } from "../apply/actions";
 import { CandidatePicker } from "./CandidatePicker";
+import { ADDON_FIELD, addonQtyField, qtyMaxOf, type AddonGroup } from "@/src/lib/addons";
 
 type Props = {
   options: IntakeOptions;
@@ -202,10 +203,17 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
         <RentalTerm terms={o.rentalTerms} value={s(values.rentalTerm)} error={err.rentalTerm} optional={legacy?.rentalTerm} />
         <FixedChecks label="기본 가전" name="basicAppliances" spec={o.basicAppliances} />
         <Checks label="희망 가전" name="desiredAppliances" spec={o.desiredAppliances} values={arr(values.desiredAppliances)} error={err.desiredAppliances} />
-        <Field label="추가 가전" name="extraAppliances" error={err.extraAppliances}>
+        <div data-field="addons" className={err.addons ? "has-error" : undefined}>
+          <p className="note">{o.addonsNote}</p>
+          {err.addons && <p className="error">{err.addons}</p>}
+        </div>
+        {o.addonGroups.map((g) => (
+          <AddonChecks key={g.id} group={g} picked={arr(values[ADDON_FIELD])} values={values} />
+        ))}
+        <Field label="그 밖의 추가 가전 (목록에 없으면 글로)" name="extraAppliances" error={err.extraAppliances} hint="금액은 대표가 확인해 견적에 적습니다.">
           <textarea name="extraAppliances" id="extraAppliances" rows={2} defaultValue={s(values.extraAppliances)} />
         </Field>
-        <Field label="렌탈 가구" name="rentalFurniture" error={err.rentalFurniture}>
+        <Field label="그 밖의 렌탈 가구 (목록에 없으면 글로)" name="rentalFurniture" error={err.rentalFurniture}>
           <textarea name="rentalFurniture" id="rentalFurniture" rows={2} defaultValue={s(values.rentalFurniture)} />
         </Field>
         <Field label="바닥 보호 시트 렌탈" name="floorSheet" error={err.floorSheet}>
@@ -641,22 +649,117 @@ function YesNo({ label, name, value, error, yes, no }: { label: string; name: st
   );
 }
 
+/** 칸 아래의 안내 (대표의 문구) */
+function Notes({ id, notes }: { id: string; notes?: string[] }) {
+  if (!notes?.length) return null;
+  return (
+    <ul className="field-notes" id={id}>
+      {notes.map((n) => (
+        <li key={n}>{n}</li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * 여러 개 고르기. oneOf(예: 청소기·선풍기·히터 중 1택)는 맨 앞에 하나 고르기(라디오, '필요 없음' 포함)로 보여 준다.
+ * 라디오와 체크박스가 같은 name 으로 보내므로 서버는 그대로 여러 값으로 받는다 ('필요 없음'은 빈 값 → 버린다).
+ */
 function Checks({ label, name, spec, values, error }: { label: string; name: string; spec: IntakeOptions["basicAppliances"]; values: string[]; error?: string }) {
   const range = spec.min === spec.max ? `${spec.max}개` : spec.min === 0 ? `최대 ${spec.max}개` : `${spec.min}~${spec.max}개`;
+  const one = spec.oneOf;
+  const rest = spec.options.filter((x) => !one?.ids.includes(x.id));
+  const onePicked = one ? (values.find((v) => one.ids.includes(v)) ?? "") : "";
   return (
-    <div className={`field${error ? " has-error" : ""}`} role="group" aria-labelledby={`${name}-label`} data-field={name}>
+    <div className={`field${error ? " has-error" : ""}`} role="group" aria-labelledby={`${name}-label`} aria-describedby={spec.notes?.length ? `${name}-notes` : undefined} data-field={name}>
       <span className="label" id={`${name}-label`}>
-        {label} <span className="muted">({range})</span>
+        {label} <span className="muted">({range}, 무료)</span>
       </span>
+      {one && (
+        <div className="one-of" role="radiogroup" aria-label={one.label}>
+          <span className="one-of-label">{one.label}</span>
+          <div className="chips">
+            {one.ids.map((id) => (
+              <label key={id} className="chip">
+                <input type="radio" name={name} value={id} defaultChecked={onePicked === id} />
+                <span>{spec.options.find((x) => x.id === id)?.label ?? id}</span>
+              </label>
+            ))}
+            <label className="chip">
+              <input type="radio" name={name} value="" defaultChecked={onePicked === ""} />
+              <span>필요 없음</span>
+            </label>
+          </div>
+        </div>
+      )}
       <div className="chips">
-        {spec.options.map((x) => (
+        {rest.map((x) => (
           <label key={x.id} className="chip">
             <input type="checkbox" name={name} value={x.id} defaultChecked={values.includes(x.id)} />
             <span>{x.label}</span>
           </label>
         ))}
       </div>
+      <Notes id={`${name}-notes`} notes={spec.notes} />
       {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
+const priceText = (p: number | null | undefined) => (p === null ? "상담" : p === undefined ? "" : `+${p.toLocaleString("ja-JP")}엔`);
+
+/**
+ * 추가 렌탈·렌탈 가구: 품목마다 한 줄 (스마트폰에서 줄 전체를 눌러 고른다). 1개 값(세금 별도)을 오른쪽에.
+ * 2개 이상 고를 수 있는 품목은 고른 뒤 수량을 고른다. 기본·희망 가전과 겹치는 품목은 그 안내를 줄 아래에.
+ */
+function AddonChecks({ group, picked, values }: { group: AddonGroup; picked: string[]; values: RawForm }) {
+  const [on, setOn] = useState(() => new Set(picked.filter((id) => group.items.some((it) => it.id === id))));
+  const toggle = (id: string, checked: boolean) =>
+    setOn((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  return (
+    <div className="field" role="group" aria-labelledby={`addon-${group.id}-label`} data-field={`addon-${group.id}`}>
+      <span className="label" id={`addon-${group.id}-label`}>
+        {group.label} <span className="muted">(필요한 것만)</span>
+      </span>
+      <Notes id={`addon-${group.id}-notes`} notes={group.notes} />
+      <ul className="addon-list">
+        {group.items.map((it) => {
+          const checked = on.has(it.id);
+          const max = qtyMaxOf(it);
+          const qty = s(values[addonQtyField(it.id)]) || "1";
+          return (
+            <li key={it.id} className={`addon-row${checked ? " is-on" : ""}`}>
+              <label className="addon-pick">
+                <input type="checkbox" name={ADDON_FIELD} value={it.id} defaultChecked={checked} onChange={(e) => toggle(it.id, e.target.checked)} aria-describedby={it.overlap || it.requires ? `addon-${it.id}-note` : undefined} />
+                <span className="addon-name">{it.label}</span>
+                <span className={`addon-price${it.price === null ? " is-consult" : ""}`}>{priceText(it.price)}</span>
+              </label>
+              {(it.overlap || it.requires) && (
+                <p className="addon-note" id={`addon-${it.id}-note`}>
+                  {it.overlap?.note ?? it.requires?.note}
+                </p>
+              )}
+              {checked && max > 1 && (
+                <div className="addon-qty">
+                  <label htmlFor={`qty-${it.id}`}>수량</label>
+                  <select id={`qty-${it.id}`} name={addonQtyField(it.id)} defaultValue={Number(qty) >= 1 && Number(qty) <= max ? qty : "1"}>
+                    {Array.from({ length: max }, (_, i) => (
+                      <option key={i + 1} value={String(i + 1)}>
+                        {i + 1}개
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
@@ -680,6 +783,7 @@ function FixedChecks({ label, name, spec }: { label: string; name: string; spec:
       <p className="hint" id={`${name}-hint`}>
         기본 가전은 렌탈 서비스에 기본으로 들어 있어 뺄 수 없습니다.
       </p>
+      <Notes id={`${name}-notes`} notes={spec.notes} />
     </div>
   );
 }

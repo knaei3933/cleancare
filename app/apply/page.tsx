@@ -2,14 +2,17 @@ import { loadOptions } from "@/src/lib/config";
 import { addDays, todayIn } from "@/src/lib/dates";
 import { ctx } from "@/src/lib/server";
 import { agencyNames } from "@/src/lib/agencies";
+import { loadPrices } from "@/src/lib/estimate";
+import { withAddonPrices } from "@/src/lib/addons";
 import { ApplyClient } from "./ApplyClient";
 
 export const dynamic = "force-dynamic";
 
 export default async function ApplyPage() {
   const { consent, db } = await ctx();
-  const agencies = await agencyNames(db);
-  const options = loadOptions();
+  const [agencies, prices] = await Promise.all([agencyNames(db), loadPrices(db)]);
+  // 추가 렌탈·렌탈 가구의 1개 값을 신청서에 보여 준다 (/admin/prices 의 값)
+  const options = withAddonPrices(loadOptions(), prices.addons);
   const earliest = addDays(todayIn(options.delivery.timeZone, new Date()), options.delivery.minStartOffsetDays);
   return (
     <main className="page">

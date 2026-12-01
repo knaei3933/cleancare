@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { addonsText, groupCellText, type AddonPick } from "@/src/lib/addons";
 import { ctx, requireAdminOrRedirect } from "@/src/lib/server";
 import { labelOf, loadOptions } from "@/src/lib/config";
 import type { ApplicationData } from "@/src/lib/validation";
@@ -99,6 +100,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
   const yn = (b: boolean) => (b ? "있음" : "없음");
   const display = (k: keyof ApplicationData, v: unknown): string => {
     if (typeof v === "boolean") return v ? "예" : "아니요";
+    if (k === "addons") return addonsText((v as AddonPick[] | undefined) ?? [], o) || "(없음)";
     if (k === "deliveryCandidates") return candidatesText((v as DeliveryCandidate[] | undefined) ?? [], o.timeSlots) || "(비움)";
     if (Array.isArray(v)) return names(v as string[], k === "basicAppliances" ? o.basicAppliances.options : o.desiredAppliances.options);
     if (k === "entryType") return labelOf(o.entryTypes, String(v));
@@ -217,9 +219,9 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             <dt>희망 가전</dt>
             <dd>{names(d.desiredAppliances, o.desiredAppliances.options)}</dd>
             <dt>추가 가전</dt>
-            <dd>{d.extraAppliances || "-"}</dd>
+            <dd>{groupCellText(d, o, "extraAppliances") || "-"}</dd>
             <dt>렌탈 가구</dt>
-            <dd>{d.rentalFurniture || "-"}</dd>
+            <dd>{groupCellText(d, o, "rentalFurniture") || "-"}</dd>
             <dt>바닥 보호 시트</dt>
             <dd>{labelOf(o.floorSheet, d.floorSheet)}</dd>
             <dt>자전거</dt>

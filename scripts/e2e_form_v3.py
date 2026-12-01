@@ -92,6 +92,19 @@ def active_in(page, field):
     return page.evaluate("(f) => !!document.activeElement && !!document.activeElement.closest(`[data-field='${f}']`)", field)
 
 
+def settle(page, timeout_ms=5000):
+    """부드러운 스크롤이 멈출 때까지 (신청서가 길어지면 스크롤도 길어진다. 정해진 시간만 기다리지 않는다)"""
+    page.wait_for_timeout(300)
+    last, waited = None, 0
+    while waited < timeout_ms:
+        y = page.evaluate("window.scrollY")
+        if y == last:
+            return
+        last = y
+        page.wait_for_timeout(200)
+        waited += 200
+
+
 def wait_status(page, text, timeout=5000):
     page.wait_for_function("(t) => (document.getElementById('postalCode-status')?.textContent || '').includes(t)", arg=text, timeout=timeout)
 
@@ -229,7 +242,7 @@ with sync_playwright() as p:
     c = phone("192.0.2.2").new_page()
     fill_new(c, "가상 오류1", skip=("kakaoId",))
     ok = submit(c)
-    c.wait_for_timeout(700)
+    settle(c)
     check("카카오톡 ID: 비우면 저장 안 됨, 칸 아래에 오류", not ok and "카카오톡 ID" in (c.locator("#kakaoId-error").text_content() or ""))
     check("오류 하나: 목록 없이 그 칸으로 이동·포커스", c.locator(".error-summary").count() == 0 and active_in(c, "kakaoId") and in_view(c, "[data-field=kakaoId]"))
     shot(c, "fv3_05_phone_one_error.png", full=False)
@@ -237,7 +250,7 @@ with sync_playwright() as p:
     fill_new(c, "가상 오류2", skip=("autoLock", "kakaoId", "realEstate"))
     c.fill("#phone", "12")
     ok = submit(c)
-    c.wait_for_timeout(700)
+    settle(c)
     items = c.locator(".error-summary .error-jump b").all_text_contents()
     check("오류 여럿: 폼 위에 목록 (화면 순서)", not ok and items == ["오토록", "이용 부동산", "카카오톡 ID", "전화번호"], str(items))
     check("오류 여럿: 가장 위의 칸(오토록)으로 이동", active_in(c, "autoLock") and in_view(c, "[data-field=autoLock]"))
@@ -247,7 +260,7 @@ with sync_playwright() as p:
     c.wait_for_timeout(300)
     shot(c, "fv3_07_phone_error_summary.png", full=False)
     c.click(".error-jump[data-jump=kakaoId]")
-    c.wait_for_timeout(700)
+    settle(c)
     check("오류 목록: 누르면 그 칸으로 (카카오톡 ID)", active_in(c, "kakaoId") and in_view(c, "#kakaoId"))
 
     # PC 도
@@ -294,7 +307,7 @@ with sync_playwright() as p:
     a.wait_for_selector(".approve")
     sheet = a.locator(".sheet").first.text_content() or ""
     check("관리 상세: 카카오톡 ID·전화·오토록·부동산·자동 주소", all(x in sheet for x in ["demo_v3_user", "090-0000-0333", "오토록", "가상부동산 우메다점", "大阪府大阪市北区梅田9-8-7"]), sheet[:200])
-    check("관리 상세: 기본 가전 4가지 모두", "세탁기, 냉장고, 전자레인지, 밥솥" in sheet)
+    check("관리 상세: 기본 가전 4가지 모두", "세탁기, 냉장고, 전자레인지 or 오븐, 밥솥 or 토스터" in sheet)
     shot(a, "fv3_11_admin_detail_new.png")
 
     # ── 6. /my 에서 고치기 (새 신청: 카카오톡 ID 를 지우면 막힘)

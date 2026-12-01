@@ -1,4 +1,5 @@
 import { FLOW_LABEL } from "../flow";
+import { groupCellText } from "../addons";
 import type { Db } from "../db";
 import { estimateStage, type ApplicationService, type ApplicationView, type Fail } from "../applications";
 import { labelOf, type IntakeOptions } from "../config";
@@ -226,8 +227,9 @@ export function rowFor(v: ApplicationView, opts: IntakeOptions): string[] {
     serviceType: labelOf(opts.serviceTypes, d.serviceType),
     basicAppliances: names(d.basicAppliances, opts.basicAppliances.options),
     desiredAppliances: names(d.desiredAppliances, opts.desiredAppliances.options),
-    extraAppliances: d.extraAppliances,
-    rentalFurniture: d.rentalFurniture,
+    // addon-prices: 고른 품목은 열을 늘리지 않고 이 칸에 함께 ("서큘레이터 ×2 / (글) …"). 예전 신청은 전처럼 글만
+    extraAppliances: groupCellText(d, opts, "extraAppliances"),
+    rentalFurniture: groupCellText(d, opts, "rentalFurniture"),
     floorSheet: labelOf(opts.floorSheet, d.floorSheet),
     bicycle: ox(d.bicycle),
     otherExtras: d.otherExtras,

@@ -1,6 +1,7 @@
 import type { IntakeOptions, MultiSelect, Option } from "./config";
 import { addDays, inclusiveDays, isIsoDate, todayIn } from "./dates";
 import { stripControl } from "./text";
+import { ADDON_FIELD, addonQtyField, allAddonItems, qtyMaxOf, type AddonPick } from "./addons";
 
 /** 폼에서 온 그대로의 값 (FormData → 객체) */
 export type RawForm = Record<string, string | string[] | undefined>;
@@ -43,6 +44,11 @@ export type ApplicationData = {
   desiredAppliances: string[];
   extraAppliances: string;
   rentalFurniture: string;
+  /**
+   * 추가 렌탈·렌탈 가구에서 고른 품목과 수량 (설정 addonGroups 의 id, 설정 순).
+   * 이 칸이 생기기 전의 신청은 [] (jsonb 에 키가 없다). 견적 초안은 지금처럼 글 칸만 확인 필요로.
+   */
+  addons: AddonPick[];
   floorSheet: string;
   bicycle: boolean;
   otherExtras: string;
@@ -137,6 +143,7 @@ export function withDataDefaults(d: ApplicationData): ApplicationData {
     preferredTimeSlot: old.preferredTimeSlot ?? "",
     rentalTerm: typeof old.rentalTerm === "string" ? old.rentalTerm : "",
     deliveryCandidates: Array.isArray(old.deliveryCandidates) ? old.deliveryCandidates : [],
+    addons: Array.isArray(old.addons) ? old.addons : [],
   };
 }
 
@@ -216,6 +223,7 @@ export function validateApplication(
     const vals = [...new Set(list(raw[key]))];
     if (vals.some((v) => !m.options.some((o) => o.id === v))) e[key] = "목록에 없는 항목이 있습니다.";
     else if (vals.length < m.min || vals.length > m.max) e[key] = `${m.min}~${m.max}개 골라 주세요.`;
+    else if (m.oneOf && vals.filter((v) => m.oneOf?.ids.includes(v)).length > 1) e[key] = `${m.oneOf.label}: 하나만 골라 주세요.`;
     return vals;
   };
   const bool = (key: keyof ApplicationData): boolean => {
@@ -309,6 +317,7 @@ export function validateApplication(
     desiredAppliances: multi("desiredAppliances", opts.desiredAppliances),
     extraAppliances: optional("extraAppliances"),
     rentalFurniture: optional("rentalFurniture"),
+    addons: addonPicks(raw, opts, e),
     floorSheet: choice("floorSheet", opts.floorSheet),
     bicycle: bool("bicycle"),
     otherExtras: optional("otherExtras"),
@@ -401,4 +410,29 @@ export function parseCandidates(v: RawForm[string], opts: IntakeOptions): { list
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([date, set]) => ({ date, slots: order.filter((id) => set.has(id)) }));
   return { list: out };
+}
+
+/**
+ * 추가 렌탈·렌탈 가구의 체크박스 (addons = 품목 id 여러 개) + 수량 (addonQty_<id>, 1~qtyMax. 없거나 비면 1).
+ * 설정에 없는 id·범위 밖의 수량은 오류 (고객이 고른 것을 몰래 버리지 않는다).
+ */
+function addonPicks(raw: RawForm, opts: IntakeOptions, e: FieldErrors): AddonPick[] {
+  const ids = new Set(list(raw[ADDON_FIELD]));
+  const out: AddonPick[] = [];
+  const known = allAddonItems(opts);
+  if ([...ids].some((id) => !known.some((k) => k.item.id === id))) {
+    e.addons = "목록이 바뀌었습니다. 추가 렌탈·렌탈 가구를 다시 골라 주세요.";
+    return [];
+  }
+  for (const { item } of known) {
+    if (!ids.has(item.id)) continue;
+    const q = str(raw[addonQtyField(item.id)]);
+    const qty = q === "" ? 1 : /^\d{1,2}$/.test(q) ? Number(q) : NaN;
+    if (!(qty >= 1 && qty <= qtyMaxOf(item))) {
+      e.addons = `${item.label}의 수량은 1~${qtyMaxOf(item)}개로 골라 주세요.`;
+      continue;
+    }
+    out.push({ id: item.id, qty });
+  }
+  return out;
 }

@@ -69,12 +69,16 @@
       },
       {
         "id": "microwave",
-        "label": "전자레인지"
+        "label": "전자레인지 or 오븐"
       },
       {
         "id": "rice_cooker",
-        "label": "밥솥"
+        "label": "밥솥 or 토스터"
       }
+    ],
+    "notes": [
+      "기본렌탈만 신청하시면 밸런스를 맞추기 위해 최저 용량이 크게 세팅되어 갑니다 (세탁기 4.5kg 이상, 냉장고 110L 이상으로 배송).",
+      "냉장고를 잘 안 쓰는 분들을 위한 원도어 소형 냉장고 (40L)도 신청할 수 있습니다 (아래 '그 밖의 추가 가전'에 적어 주세요)."
     ]
   },
   "desiredAppliances": {
@@ -84,6 +88,14 @@
       {
         "id": "vacuum",
         "label": "청소기"
+      },
+      {
+        "id": "fan",
+        "label": "선풍기"
+      },
+      {
+        "id": "heater",
+        "label": "히터"
       },
       {
         "id": "kettle",
@@ -97,6 +109,17 @@
         "id": "power_strip",
         "label": "멀티탭"
       }
+    ],
+    "oneOf": {
+      "label": "청소기·선풍기·히터 중 1택",
+      "ids": [
+        "vacuum",
+        "fan",
+        "heater"
+      ]
+    },
+    "notes": [
+      "가구(침대, 책상의자)까지 같이 주문하시면 용량이 더 크게 갑니다."
     ]
   },
   "floorSheet": [
@@ -126,5 +149,255 @@
     }
   ],
   "discountLabel": "제휴 부동산 + 리뷰 작성 7,000엔 할인",
-  "upgradeLabel": "용량 업 (유료) — 세탁기 6.0~7.0kg · 냉장고 140~170L"
+  "upgradeLabel": "용량 업 (유료) — 세탁기 6.0~7.0kg · 냉장고 140~170L",
+  "addonGroups": [
+    {
+      "id": "extra_rental",
+      "label": "추가 렌탈",
+      "textField": "extraAppliances",
+      "notes": [
+        "세금 별도입니다. 희망 가전(무료)에서 고른 것과 같은 품목을 여기서 또 고르면 2개째로 추가 요금이 붙습니다."
+      ],
+      "items": [
+        {
+          "id": "vacuum",
+          "label": "청소기",
+          "overlap": {
+            "list": "desiredAppliances",
+            "id": "vacuum",
+            "note": "희망 가전에서 고른 것과 같으면 2개째 (추가 요금)"
+          }
+        },
+        {
+          "id": "fan",
+          "label": "선풍기",
+          "qtyMax": 2,
+          "overlap": {
+            "list": "desiredAppliances",
+            "id": "fan",
+            "note": "희망 가전에서 고른 것과 같으면 2개째 (추가 요금)"
+          }
+        },
+        {
+          "id": "heater",
+          "label": "히터",
+          "qtyMax": 2,
+          "overlap": {
+            "list": "desiredAppliances",
+            "id": "heater",
+            "note": "희망 가전에서 고른 것과 같으면 2개째 (추가 요금)"
+          }
+        },
+        {
+          "id": "kettle",
+          "label": "전기포트",
+          "overlap": {
+            "list": "desiredAppliances",
+            "id": "kettle",
+            "note": "희망 가전에서 고른 것과 같으면 2개째 (추가 요금)"
+          }
+        },
+        {
+          "id": "dryer",
+          "label": "드라이기",
+          "overlap": {
+            "list": "desiredAppliances",
+            "id": "dryer",
+            "note": "희망 가전에서 고른 것과 같으면 2개째 (추가 요금)"
+          }
+        },
+        {
+          "id": "power_strip",
+          "label": "멀티탭",
+          "qtyMax": 3,
+          "overlap": {
+            "list": "desiredAppliances",
+            "id": "power_strip",
+            "note": "희망 가전에서 고른 것과 같으면 2개째 (추가 요금)"
+          }
+        },
+        {
+          "id": "light",
+          "label": "전등",
+          "qtyMax": 3
+        },
+        {
+          "id": "air_fryer",
+          "label": "에어프라이어"
+        },
+        {
+          "id": "circulator",
+          "label": "서큘레이터",
+          "qtyMax": 2
+        },
+        {
+          "id": "steam_humidifier",
+          "label": "스팀가습기",
+          "qtyMax": 2
+        },
+        {
+          "id": "router",
+          "label": "공유기"
+        },
+        {
+          "id": "oven",
+          "label": "오븐",
+          "overlap": {
+            "list": "basicAppliances",
+            "id": "microwave",
+            "note": "기본 가전의 '전자레인지 or 오븐'(무료)과 별도로 1대 더"
+          }
+        },
+        {
+          "id": "tv32",
+          "label": "TV (32인치)"
+        },
+        {
+          "id": "gas_stove",
+          "label": "가스렌지"
+        },
+        {
+          "id": "induction",
+          "label": "인덕션"
+        },
+        {
+          "id": "toaster",
+          "label": "토스터",
+          "overlap": {
+            "list": "basicAppliances",
+            "id": "rice_cooker",
+            "note": "기본 가전의 '밥솥 or 토스터'(무료)와 별도로 1대 더"
+          }
+        },
+        {
+          "id": "aircon",
+          "label": "에어컨"
+        },
+        {
+          "id": "hair_iron",
+          "label": "고대기"
+        },
+        {
+          "id": "iron",
+          "label": "다리미"
+        },
+        {
+          "id": "dehumidifier_6",
+          "label": "제습기 (6조)",
+          "qtyMax": 2
+        },
+        {
+          "id": "clothes_dehumidifier",
+          "label": "의류건조 제습기"
+        },
+        {
+          "id": "monitor21",
+          "label": "모니터 (21인치)",
+          "qtyMax": 2
+        },
+        {
+          "id": "oil_heater",
+          "label": "오일히터",
+          "qtyMax": 2
+        }
+      ]
+    },
+    {
+      "id": "furniture",
+      "label": "렌탈 가구",
+      "textField": "rentalFurniture",
+      "notes": [
+        "침대를 주문하시면 가능한 한 당일 배송합니다.",
+        "침대 세트 + 책상의자 세트를 주문하시면 냉장고와 세탁기 용량이 최저 용량으로는 가지 않습니다.",
+        "세금 별도입니다."
+      ],
+      "items": [
+        {
+          "id": "bed_single",
+          "label": "침대 프레임+매트리스+커버 (싱글)",
+          "qtyMax": 2
+        },
+        {
+          "id": "bed_semidouble",
+          "label": "침대 프레임+매트리스+커버 (세미더블)",
+          "qtyMax": 2
+        },
+        {
+          "id": "eblanket_single",
+          "label": "전기담요 (싱글용)",
+          "qtyMax": 2,
+          "requires": {
+            "ids": [
+              "bed_single",
+              "bed_semidouble"
+            ],
+            "note": "침대와 함께"
+          }
+        },
+        {
+          "id": "eblanket_semidouble",
+          "label": "전기담요 (세미더블용)",
+          "qtyMax": 2,
+          "requires": {
+            "ids": [
+              "bed_single",
+              "bed_semidouble"
+            ],
+            "note": "침대와 함께"
+          }
+        },
+        {
+          "id": "desk_100",
+          "label": "책상+의자 세트 (100 사이즈)",
+          "qtyMax": 2
+        },
+        {
+          "id": "desk_120",
+          "label": "책상+의자 세트 (120 사이즈)",
+          "qtyMax": 2
+        },
+        {
+          "id": "chair_cushion",
+          "label": "전용 의자 방석",
+          "qtyMax": 2,
+          "requires": {
+            "ids": [
+              "desk_100",
+              "desk_120"
+            ],
+            "note": "책상+의자 세트와 함께"
+          }
+        },
+        {
+          "id": "underbed_storage",
+          "label": "침대 밑 수납함",
+          "qtyMax": 2
+        },
+        {
+          "id": "floor_desk_chair",
+          "label": "좌식 책상·의자"
+        },
+        {
+          "id": "tv_stand",
+          "label": "TV 다이"
+        },
+        {
+          "id": "shelf_3",
+          "label": "3단 수납장",
+          "qtyMax": 2
+        },
+        {
+          "id": "hanger_rack",
+          "label": "옷걸이",
+          "qtyMax": 2
+        },
+        {
+          "id": "curtain",
+          "label": "커텐",
+          "qtyMax": 4
+        }
+      ]
+    }
+  ],
+  "addonsNote": "추가 렌탈·렌탈 가구는 필요한 것만 고르세요. 금액은 1개(1세트) 값이며 세금 별도입니다. 2개 이상이면 고른 뒤 수량을 고르세요."
 }
