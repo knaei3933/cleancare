@@ -5,30 +5,68 @@ import type { IntakeOptions } from "@/src/lib/config";
 import type { ConsentDocs } from "@/src/lib/consent";
 import { ApplicationForm } from "../components/ApplicationForm";
 import { CANCEL_FEE_NOTICE } from "@/src/lib/cancel-fee";
-import { agreeMine, cancelMine, inquireMine, loadMine, updateMine, withdrawCancelMine, type MyView } from "./actions";
+import {
+  agreeByViewLink,
+  agreeMine,
+  cancelMine,
+  inquireMine,
+  issueKakaoLinkCode,
+  loadByViewLink,
+  loadMine,
+  unlinkKakaoMine,
+  updateMine,
+  withdrawCancelMine,
+  type MyView,
+} from "./actions";
 import { yen } from "@/src/lib/estimate";
 
-function tokenFromHash(): string {
-  const m = /(?:^|[#&])t=([A-Za-z0-9_-]+)/.exec(window.location.hash);
-  return m ? m[1] : "";
+/** #t=<원래 링크> 또는 #v=<보기 링크 (카카오·안내 문구)> */
+function keyFromHash(): { kind: "t" | "v"; value: string } {
+  const h = window.location.hash;
+  const t = /(?:^|[#&])t=([A-Za-z0-9_-]+)/.exec(h);
+  if (t) return { kind: "t", value: t[1] };
+  const v = /(?:^|[#&])v=([A-Za-z0-9_.-]+)/.exec(h);
+  return v ? { kind: "v", value: v[1] } : { kind: "t", value: "" };
 }
 
 export function MyClient({ options, consent, earliest, agencies }: { options: IntakeOptions; consent: ConsentDocs; earliest: string; agencies: string[] }) {
   const [token, setToken] = useState("");
+  const [viewLink, setViewLink] = useState("");
+  const [expired, setExpired] = useState(false);
   const [view, setView] = useState<MyView | null | undefined>(undefined);
   const [editing, setEditing] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [notice, setNotice] = useState("");
 
   const refresh = useCallback(async (t: string) => setView(t ? await loadMine(t) : null), []);
+  const refreshView = useCallback(async (v: string) => {
+    const r = v ? await loadByViewLink(v) : null;
+    if (r && "expired" in r) {
+      setExpired(true);
+      setView(null);
+    } else setView(r);
+  }, []);
 
   useEffect(() => {
-    const t = tokenFromHash();
-    setToken(t);
-    void refresh(t);
-  }, [refresh]);
+    const k = keyFromHash();
+    if (k.kind === "v") {
+      setViewLink(k.value);
+      void refreshView(k.value);
+    } else {
+      setToken(k.value);
+      void refresh(k.value);
+    }
+  }, [refresh, refreshView]);
 
   if (view === undefined) return <p className="muted">불러오는 중…</p>;
+  if (view === null && expired) {
+    return (
+      <section className="done">
+        <h2>링크의 기한이 지났습니다</h2>
+        <p>카카오톡 채널의 채팅방 메뉴에서 [내 신청] 을 다시 눌러 새 링크를 열어 주세요. 처음 받은 내 신청 링크(저장해 둔 것)로도 볼 수 있습니다.</p>
+      </section>
+    );
+  }
   if (view === null) {
     return (
       <section className="done">
@@ -38,8 +76,19 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
     );
   }
 
-  const closed = view.status === "cancelled" || view.status === "rejected";
+  const closed = view.status === "cancelled" || view.status === "rejected" || view.status === "completed";
+  const isView = view.mode === "view";
+  const reload = () => (isView ? refreshView(viewLink) : refresh(token));
+  const stageCard: Partial<Record<MyView["stage"], { cls: string; text: string; body: string | null }>> = {
+    payment_awaiting: { cls: "st-estimate", text: "입금 대기", body: "배송일 확정 · 입금을 기다리고 있습니다. 아래 안내대로 입금해 주세요. 입금을 확인하면 배송을 준비합니다 (선불)." },
+    paid: { cls: "st-approved", text: "입금 확인", body: null },
+    delivered: { cls: "st-approved", text: "납품 완료", body: null },
+    completed: { cls: "st-approved", text: "거래 완료", body: "거래가 모두 끝났습니다. 이용해 주셔서 감사합니다." },
+  };
   const status =
+    !view.cancelRequested && stageCard[view.stage]
+      ? stageCard[view.stage]!
+      :
     view.status === "cancelled"
       ? {
           cls: "st-cancelled",
@@ -72,7 +121,7 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
             <blockquote>{view.rejectComment}</blockquote>
             <p className="muted">궁금한 점은 카카오톡으로 문의해 주세요. 내용을 고쳐 다시 신청하려면 새 신청서를 써 주세요.</p>
           </div>
-        ) : view.approved && !view.cancelRequested ? (
+        ) : view.approved && !view.cancelRequested && view.status !== "completed" ? (
           <p className="status-date">
             <span>{view.approved.deliveryDate}</span>
             {view.approved.timeSlot && <span className="slot">{view.approved.timeSlot}</span>}
@@ -85,6 +134,10 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
             {CANCEL_FEE_NOTICE.customer}
           </p>
         )}
+        {view.approved && !view.cancelRequested && status.body && view.stage === "payment_awaiting" && <p>{status.body}</p>}
+        <p className="my-ref">
+          신청 번호 <b>{view.refNo}</b>
+        </p>
         <p className="muted">
           희망 기간 {view.rangeStart} ~ {view.rangeEnd}
         </p>
@@ -109,13 +162,16 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
         </p>
       )}
 
+      {view.payment && <PaymentCard view={view} />}
+
       {view.estimate && !closed && !editing && (
         <EstimateCard
           view={view}
+          canInquire={!isView}
           onAgree={async () => {
-            const r = await agreeMine(token, view.estimate!.version);
+            const r = isView ? await agreeByViewLink(viewLink, view.estimate!.version) : await agreeMine(token, view.estimate!.version);
             setNotice(r.message);
-            await refresh(token);
+            await reload();
           }}
           onInquire={async (msg) => {
             const r = await inquireMine(token, msg);
@@ -126,11 +182,25 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
         />
       )}
 
-      {!closed && !view.cancelRequested && !editing && (
+      {isView && !closed && (
+        <p className="banner banner-warn" role="note">
+          이 링크(카카오톡에서 연 것)로는 보기와 견적 동의만 할 수 있습니다. 내용 변경·취소는 신청할 때 받은 내 신청 링크에서 해 주세요.
+        </p>
+      )}
+
+      {!isView && !closed && view.locked && (
+        <p className="banner banner-warn" role="note">
+          입금이 확인된 신청은 이 화면에서 바꿀 수 없습니다. 바꿀 내용은 카카오톡 상담으로 알려 주세요.
+        </p>
+      )}
+
+      {!isView && !closed && !view.cancelRequested && !editing && view.stage !== "delivered" && (
         <div className="actions">
-          <button type="button" className="primary" onClick={() => setEditing(true)}>
-            신청 내용 바꾸기
-          </button>
+          {!view.locked && (
+            <button type="button" className="primary" onClick={() => setEditing(true)}>
+              신청 내용 바꾸기
+            </button>
+          )}
           {!confirmCancel ? (
             <button type="button" className="danger-quiet" onClick={() => setConfirmCancel(true)}>
               {view.approvedOnce ? "취소 요청하기" : "취소하기"}
@@ -170,7 +240,7 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
         </div>
       )}
 
-      {!closed && view.cancelRequested && (
+      {!isView && !closed && view.cancelRequested && (
         <div className="actions">
           <button
             type="button"
@@ -184,6 +254,8 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
           </button>
         </div>
       )}
+
+      {!isView && view.kakaoAvailable && view.status !== "cancelled" && view.status !== "rejected" && <KakaoLinkCard token={token} linked={view.kakaoLinked} onChanged={() => refresh(token)} />}
 
       {view.status === "approved" && editing && (
         <p className="banner banner-warn">내용을 바꾸면 대표가 다시 확인할 때까지 배송일이 &lsquo;변경 확인 중&rsquo;으로 바뀝니다.</p>
@@ -212,7 +284,117 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
   );
 }
 
-function EstimateCard({ view, onAgree, onInquire }: { view: MyView; onAgree: () => Promise<void>; onInquire: (msg: string) => Promise<boolean> }) {
+function PaymentCard({ view }: { view: MyView }) {
+  const p = view.payment!;
+  return (
+    <section className="estimate-card pay-card" aria-labelledby="pay-card-title">
+      <h2 id="pay-card-title">입금</h2>
+      <dl className="pay-list">
+        <dt>청구액</dt>
+        <dd>{yen(p.amount)} (세금 포함)</dd>
+        {p.paidOn ? (
+          <>
+            <dt>입금 확인</dt>
+            <dd>
+              {p.paidOn} {p.paidAmount !== null ? yen(p.paidAmount) : ""}
+            </dd>
+          </>
+        ) : (
+          <>
+            <dt>입금 기한</dt>
+            <dd>{p.dueDate ?? "-"}까지</dd>
+          </>
+        )}
+        {p.bank && (
+          <>
+            <dt>계좌</dt>
+            <dd className="pay-bank">{p.bank}</dd>
+            <dt>입금자명</dt>
+            <dd>
+              <b>{view.refNo}</b> + 성함 (예: {view.refNo} 홍길동)
+            </dd>
+          </>
+        )}
+        {p.refundAmount !== null && (
+          <>
+            <dt>환불</dt>
+            <dd>
+              {yen(p.refundAmount)} {p.refundDone ? "(이체 완료)" : "(대표가 이체해 드립니다)"}
+            </dd>
+          </>
+        )}
+        {view.cancelFeeAmount !== null && view.cancelFeeAmount > 0 && (
+          <>
+            <dt>취소 수수료</dt>
+            <dd>{yen(view.cancelFeeAmount)}</dd>
+          </>
+        )}
+      </dl>
+      {p.bank && <p className="muted">이체 수수료는 고객님 부담입니다. 입금자명에 신청 번호를 꼭 넣어 주세요.</p>}
+    </section>
+  );
+}
+
+/** 카카오톡 연결: 6자리 코드를 받아 채널의 [신청 연결] 에 입력한다. 연결하면 채널에서 진행 상황을 볼 수 있다 */
+function KakaoLinkCard({ token, linked, onChanged }: { token: string; linked: boolean; onChanged: () => Promise<void> }) {
+  const [code, setCode] = useState<string | null>(null);
+  const [msg, setMsg] = useState("");
+  return (
+    <section className="estimate-card kakao-link" aria-labelledby="kakao-link-title">
+      <h2 id="kakao-link-title">카카오톡 연결 {linked && <span className="muted">· 연결됨</span>}</h2>
+      {msg && <p className="muted">{msg}</p>}
+      {linked ? (
+        <>
+          <p>카카오톡 채널에서 [내 신청] 을 누르면 진행 상황을 볼 수 있습니다.</p>
+          <button
+            type="button"
+            className="danger-quiet"
+            onClick={async () => {
+              const r = await unlinkKakaoMine(token);
+              setMsg(r.message);
+              await onChanged();
+            }}
+          >
+            연결 해제
+          </button>
+        </>
+      ) : code ? (
+        <>
+          <p className="link-code" aria-label="연결 코드">
+            {code}
+          </p>
+          <p>카카오톡 채널 채팅방 메뉴의 [신청 연결] 을 누르고 이 6자리를 입력해 주세요. 10분 동안 한 번만 쓸 수 있습니다.</p>
+        </>
+      ) : (
+        <>
+          <p>카카오톡 채널과 이 신청을 이으면 채팅에서 진행 상황·견적을 보고 동의할 수 있습니다.</p>
+          <button
+            type="button"
+            onClick={async () => {
+              const r = await issueKakaoLinkCode(token);
+              if (r.ok) setCode(r.code);
+              else setMsg(r.message);
+            }}
+          >
+            연결 코드 받기
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
+function EstimateCard({
+  view,
+  onAgree,
+  onInquire,
+  canInquire,
+}: {
+  view: MyView;
+  onAgree: () => Promise<void>;
+  onInquire: (msg: string) => Promise<boolean>;
+  canInquire: boolean;
+}) {
   const e = view.estimate!;
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -260,7 +442,7 @@ function EstimateCard({ view, onAgree, onInquire }: { view: MyView; onAgree: () 
           이 견적에 동의합니다
         </button>
       )}
-      {!e.stale && (
+      {!e.stale && canInquire && (
         <form
           className="estimate-ask"
           onSubmit={async (ev) => {

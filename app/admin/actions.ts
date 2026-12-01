@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { ADMIN_COOKIE, clientSource, ctx, requireAdminOrRedirect } from "@/src/lib/server";
 import { adminCookieOptions } from "@/src/lib/cookie";
+import { saveBank } from "@/src/lib/bank";
 
 export async function login(_prev: { error?: string }, fd: FormData): Promise<{ error?: string }> {
   const { auth } = await ctx();
@@ -74,7 +75,15 @@ export async function approveCancel(prev: CloseState, fd: FormData): Promise<Clo
   await requireAdminOrRedirect();
   const { svc } = await ctx();
   const id = String(fd.get("id") ?? "");
-  const res = await svc.approveCancel(id, Number(fd.get("version")));
+  // 취소 수수료 (엔). 대표가 매번 넣는다 (0 도 됨). 폼에 칸이 없으면(수수료 없는 취소) null
+  const rawFee = fd.get("feeAmount");
+  let fee: number | null = null;
+  if (rawFee !== null) {
+    const t = String(rawFee).replace(/[,\s]/g, "");
+    if (!/^\d{1,8}$/.test(t)) return { seq: prev.seq + 1, ok: false, message: "취소 수수료를 0 이상의 숫자(엔)로 넣어 주세요. 없으면 0." };
+    fee = Number(t);
+  }
+  const res = await svc.approveCancel(id, Number(fd.get("version")), {}, fee);
   revalidatePath(`/admin/${id}`);
   revalidatePath("/admin");
   return res.ok ? { seq: prev.seq + 1, ok: true, message: "취소를 승인했습니다. 캘린더 일정이 있었다면 지웠습니다." } : { seq: prev.seq + 1, ok: false, message: res.message };
@@ -110,6 +119,70 @@ export async function saveEstimateAction(prev: EstimateState, fd: FormData): Pro
   revalidatePath(`/admin/${id}`);
   revalidatePath("/admin");
   return res.ok
-    ? { seq: prev.seq + 1, ok: true, message: `견적 v${res.version} 을 보냈습니다. 고객이 내 신청 링크에서 확인하고 동의하면 승인할 수 있습니다. 카카오톡으로 알려 주세요.` }
+    ? { seq: prev.seq + 1, ok: true, message: `견적 v${res.version} 을 보냈습니다. 아래 '카톡 안내 문구' 를 복사해 고객의 카카오톡 채팅방에 붙여 주세요.` }
     : { seq: prev.seq + 1, ok: false, message: res.message };
+}
+
+export type StepState = { seq: number; ok: boolean; message?: string };
+
+const yenNum = (v: FormDataEntryValue | null) => {
+  const t = String(v ?? "").replace(/[,\s]/g, "");
+  return /^\d{1,8}$/.test(t) ? Number(t) : NaN;
+};
+
+/** 입금 확인 (금액·날짜·메모). 관리 화면에서만 (시트에서는 바꾸지 않는다) */
+export async function confirmPaymentAction(prev: StepState, fd: FormData): Promise<StepState> {
+  await requireAdminOrRedirect();
+  const { svc } = await ctx();
+  const id = String(fd.get("id") ?? "");
+  const res = await svc.confirmPayment(id, {
+    expectedVersion: Number(fd.get("version")),
+    amount: yenNum(fd.get("amount")),
+    paidOn: String(fd.get("paidOn") ?? ""),
+    note: String(fd.get("note") ?? ""),
+  });
+  revalidatePath(`/admin/${id}`);
+  revalidatePath("/admin");
+  if (!res.ok) return { seq: prev.seq + 1, ok: false, message: res.message };
+  return { seq: prev.seq + 1, ok: true, message: res.already ? "이미 입금 확인한 신청입니다." : "입금을 확인했습니다. 캘린더의 [미입금] 표시를 걷었습니다." };
+}
+
+/** 납품 완료 · 거래 완료 · 환불 완료 (step 으로 고른다) */
+export async function stepAction(prev: StepState, fd: FormData): Promise<StepState> {
+  await requireAdminOrRedirect();
+  const { svc } = await ctx();
+  const id = String(fd.get("id") ?? "");
+  const version = Number(fd.get("version"));
+  const step = String(fd.get("step") ?? "");
+  const res =
+    step === "delivered"
+      ? await svc.markDelivered(id, version)
+      : step === "completed"
+        ? await svc.markCompleted(id, version)
+        : step === "refunded"
+          ? await svc.markRefunded(id, version)
+          : ({ ok: false, message: "알 수 없는 처리입니다." } as const);
+  revalidatePath(`/admin/${id}`);
+  revalidatePath("/admin");
+  const done: Record<string, string> = { delivered: "납품 완료로 했습니다.", completed: "거래 완료로 했습니다.", refunded: "환불 완료로 했습니다." };
+  return res.ok ? { seq: prev.seq + 1, ok: true, message: done[step] } : { seq: prev.seq + 1, ok: false, message: res.message };
+}
+
+/** 입금 계좌 (설정) */
+export async function saveBankAction(prev: StepState, fd: FormData): Promise<StepState> {
+  await requireAdminOrRedirect();
+  const { db } = await ctx();
+  const res = await saveBank(
+    db,
+    {
+      bankName: fd.get("bankName"),
+      branch: fd.get("branch"),
+      accountType: fd.get("accountType"),
+      accountNumber: fd.get("accountNumber"),
+      holder: fd.get("holder"),
+    },
+    new Date(),
+  );
+  revalidatePath("/admin/settings");
+  return res.ok ? { seq: prev.seq + 1, ok: true, message: "저장했습니다." } : { seq: prev.seq + 1, ok: false, message: res.message };
 }

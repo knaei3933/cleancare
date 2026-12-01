@@ -5,7 +5,24 @@ import { approveCancel, reject } from "../actions";
 import { CANCEL_FEE_NOTICE } from "@/src/lib/cancel-fee";
 
 /** 고객의 취소 요청 승인 (승인 후의 요청이면 수수료 안내를 함께 보인다) */
-export function CancelRequestPanel({ id, version, requestedAt, hasEvent, fee }: { id: string; version: number; requestedAt: string; hasEvent: boolean; fee: boolean }) {
+export function CancelRequestPanel({
+  id,
+  version,
+  requestedAt,
+  hasEvent,
+  fee,
+  paid,
+}: {
+  id: string;
+  version: number;
+  requestedAt: string;
+  hasEvent: boolean;
+  fee: boolean;
+  /** 입금이 확인된 신청이면 그 금액 (환불액 = 입금액 - 수수료) */
+  paid: number | null;
+}) {
+  const [feeText, setFeeText] = useState("");
+  const feeNum = /^\d{1,8}$/.test(feeText.replace(/[,\s]/g, "")) ? Number(feeText.replace(/[,\s]/g, "")) : null;
   const [state, action, pending] = useActionState(approveCancel, { seq: 0, ok: false });
   return (
     <section className="sheet cancel-req">
@@ -26,7 +43,27 @@ export function CancelRequestPanel({ id, version, requestedAt, hasEvent, fee }: 
       <form action={action}>
         <input type="hidden" name="id" value={id} />
         <input type="hidden" name="version" value={version} />
-        <button type="submit" className="danger" disabled={pending}>
+        {(fee || paid !== null) && (
+          <div className="field">
+            <label htmlFor="feeAmount">취소 수수료 (엔, 없으면 0)</label>
+            <input
+              id="feeAmount"
+              name="feeAmount"
+              inputMode="numeric"
+              pattern="[0-9,]*"
+              required
+              value={feeText}
+              onChange={(e) => setFeeText(e.target.value)}
+              autoComplete="off"
+            />
+            {paid !== null && (
+              <p className="hint">
+                입금 {paid.toLocaleString("ja-JP")}엔 → 환불 {feeNum === null ? "-" : Math.max(0, paid - feeNum).toLocaleString("ja-JP")}엔 (환불은 직접 이체한 뒤 &lsquo;환불 완료&rsquo;)
+              </p>
+            )}
+          </div>
+        )}
+        <button type="submit" className="danger" disabled={pending || ((fee || paid !== null) && feeNum === null)}>
           {pending ? "처리하는 중…" : "취소 승인"}
         </button>
       </form>

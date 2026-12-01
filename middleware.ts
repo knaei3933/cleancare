@@ -4,7 +4,7 @@ import { publicPathAllowed } from "./src/lib/public-entry.mjs";
 /**
  * 앱 안의 두 번째 문. 첫 번째 문은 server.mjs 의 공개 입구 (src/lib/entry-server.mjs) 이고,
  * 거기를 지난 요청에는 x-intake-entry: public 이 붙는다 (손님이 보낸 같은 이름의 헤더는 server.mjs 가 늘 지운다).
- * 공개로 온 요청은 손님의 길(/apply · /my · /api/kakao/skill · 정적 파일)만. 관리 화면은 404.
+ * 공개로 온 요청은 손님의 길(/apply · /my · /api/kakao/skill · /api/kakao/account · 정적 파일)만. 관리 화면은 404.
  * 표시가 없으면(사내 입구, 또는 server.mjs 없이 next start) 지금까지와 같다.
  */
 export function middleware(req: NextRequest) {

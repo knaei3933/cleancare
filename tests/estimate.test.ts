@@ -295,6 +295,8 @@ describe("시트: 견적 상태·합계 열 (시트에서 고칠 수 없다)", (
       { col: 39, header: "견적 상태" },
       { col: 40, header: "견적 합계 (세금 포함)" },
       { col: 41, header: "렌탈 기간" },
+      // feat/kakao-flow 의 열 (읽기만)
+      ...["신청 번호", "진행 단계", "입금 상태", "입금 기한", "청구액", "입금액·일", "납품 완료일", "카카오 연결"].map((header, i) => ({ col: 42 + i, header })),
     ]);
     const sheet = new FakeSheetsClient();
     sheet.grid = [[...old]];

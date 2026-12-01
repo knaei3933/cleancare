@@ -1,3 +1,4 @@
+import { FLOW_LABEL } from "../flow";
 import type { Db } from "../db";
 import { estimateStage, type ApplicationService, type ApplicationView, type Fail } from "../applications";
 import { labelOf, type IntakeOptions } from "../config";
@@ -61,7 +62,15 @@ export type ColumnKey =
   | "updatedAt"
   | "estimateStatus"
   | "estimateTotal"
-  | "rentalTerm";
+  | "rentalTerm"
+  | "refNo"
+  | "flowStage"
+  | "paymentStatus"
+  | "paymentDue"
+  | "billed"
+  | "paid"
+  | "deliveredAt"
+  | "kakao";
 
 /**
  * editable = 시트에서 고칠 수 있는 칸 (머리글 끝에 ✎)
@@ -111,7 +120,24 @@ export const COLUMNS: { key: ColumnKey; header: string; editable?: boolean; adda
   { key: "estimateTotal", header: "견적 합계 (세금 포함)", addable: true },
   // 렌탈 기간 (feat/term-capup). 예전 신청은 빈 칸. 시트에서 고칠 수 없다
   { key: "rentalTerm", header: "렌탈 기간", addable: true },
+  // 입금·납품·카카오 (feat/kakao-flow). 모두 읽기만: 입금·납품은 관리 화면에서만 바꾼다 (잘못 친 값으로 돈의 기록이 바뀌지 않게)
+  { key: "refNo", header: "신청 번호", addable: true },
+  { key: "flowStage", header: "진행 단계", addable: true },
+  { key: "paymentStatus", header: "입금 상태", addable: true },
+  { key: "paymentDue", header: "입금 기한", addable: true },
+  { key: "billed", header: "청구액", addable: true },
+  { key: "paid", header: "입금액·일", addable: true },
+  { key: "deliveredAt", header: "납품 완료일", addable: true },
+  { key: "kakao", header: "카카오 연결", addable: true },
 ];
+
+const PAYMENT_LABEL: Record<ApplicationView["payment"]["status"], string> = {
+  none: "",
+  awaiting: "입금 대기",
+  confirmed: "입금 확인",
+  refund_pending: "환불 대기",
+  refunded: "환불 완료",
+};
 
 export const HEADER = COLUMNS.map((c) => c.header);
 const COL = Object.fromEntries(COLUMNS.map((c, i) => [c.key, i])) as Record<ColumnKey, number>;
@@ -128,6 +154,7 @@ export const STATUS_LABEL = {
   cancelRequested: "취소 요청",
   cancelled: "취소됨",
   rejected: "거절됨",
+  completed: "거래 완료",
 } as const;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -135,6 +162,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function statusLabel(v: ApplicationView): string {
   if (v.status === "cancelled") return STATUS_LABEL.cancelled;
   if (v.status === "rejected") return STATUS_LABEL.rejected;
+  if (v.status === "completed") return STATUS_LABEL.completed;
   if (v.cancelRequested) return STATUS_LABEL.cancelRequested;
   if (v.status === "approved") return STATUS_LABEL.approved;
   const stage = estimateStage(v);
@@ -213,6 +241,15 @@ export function rowFor(v: ApplicationView, opts: IntakeOptions): string[] {
     estimateStatus: estimateStatusText(v),
     estimateTotal: v.estimate ? String(v.estimate.total) : "",
     rentalTerm: d.rentalTerm ? labelOf(opts.rentalTerms, d.rentalTerm) : "",
+    refNo: v.refNo,
+    flowStage: FLOW_LABEL[v.stage],
+    paymentStatus: PAYMENT_LABEL[v.payment.status],
+    paymentDue: v.payment.status === "awaiting" ? (v.payment.dueDate ?? "") : "",
+    billed: v.payment.amount !== null ? String(v.payment.amount) : "",
+    paid: v.payment.paid ? `${v.payment.paid.amount} (${v.payment.paid.on})` : "",
+    deliveredAt: v.deliveredAt ? jst(v.deliveredAt).slice(0, 10) : "",
+    // 키·해시는 쓰지 않는다
+    kakao: v.kakaoLinked ? "연결됨" : "",
   };
   return COLUMNS.map((c) => values[c.key]);
 }

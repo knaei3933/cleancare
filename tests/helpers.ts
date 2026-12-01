@@ -17,7 +17,7 @@ export const FIXED_NOW = new Date("2026-12-01T01:00:00Z");
  * 앞서 있던 시험은 견적 기능 전의 흐름(견적 없이 승인)을 본다 → requireEstimate 기본 false.
  * 견적 흐름의 시험은 { requireEstimate: true } 를 넘긴다 (tests/estimate.test.ts).
  */
-export async function setup(now: Date = FIXED_NOW, policy: { consent?: ConsentDocs; retention?: RetentionPolicy; requireEstimate?: boolean } = {}) {
+export async function setup(now: Date = FIXED_NOW, policy: { consent?: ConsentDocs; retention?: RetentionPolicy; requireEstimate?: boolean; paymentDueDaysBefore?: number } = {}) {
   const db = await createTestDb();
   const calendar = new FakeCalendar();
   let current = now;

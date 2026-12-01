@@ -18,6 +18,8 @@ import { GoogleSheetsClient, SHEETS_SCOPE } from "./sheets/google";
 import { SheetSync } from "./sheets/sync";
 import { estimateRequiredFromEnv } from "./estimate";
 import { PostalRateLimit, postalLookupFromEnv, type PostalLookup } from "./postal";
+import { paymentDueDaysFromEnv } from "./flow";
+import { applyUrlFromEnv } from "./ai/knowledge";
 
 export const ADMIN_COOKIE = "cc_admin";
 
@@ -80,8 +82,14 @@ async function build(): Promise<Ctx> {
   const sheetsCfg = sheetsConfigFromEnv(process.env); // 설정이 이상하면 시작을 멈춘다 (값은 찍지 않음)
   const options = withSubmitLimit(loadOptions(), process.env);
   const postal = { lookup: postalLookupFromEnv(process.env), limit: new PostalRateLimit() }; // 모르는 값이면 시작을 멈춘다
-  const svc = new ApplicationService(db, calendar, options, undefined, { consent, retention: settings.retention, requireEstimate: estimateRequiredFromEnv(process.env) });
+  const svc = new ApplicationService(db, calendar, options, undefined, {
+    consent,
+    retention: settings.retention,
+    requireEstimate: estimateRequiredFromEnv(process.env),
+    paymentDueDaysBefore: paymentDueDaysFromEnv(process.env), // 이상한 값이면 시작을 멈춘다
+  });
   await svc.migrateLegacyTimeSlots();
+  await svc.backfillRefNos(); // 예전 신청에 신청 번호 (feat/kakao-flow)
 
   // 스프레드시트 동기화 (SHEETS_PROVIDER=google 일 때만). 시트에 닿지 않아도 앱은 그대로 돈다 (관리 화면에 오류 코드).
   const sheets: SheetsInfo = { sync: null, serviceAccountEmail: null, intervalSeconds: 0 };
@@ -146,4 +154,13 @@ export async function clientSource(): Promise<string> {
   if ((globalThis as Record<symbol, unknown>)[CUSTOM_SERVER_FLAG] !== true) return "direct";
   const v = (await headers()).get(CLIENT_HEADER);
   return (v ?? "unknown").slice(0, 100);
+}
+
+/**
+ * 손님 링크(카카오 카드·안내 문구)의 앞부분: 공개 주소 (PUBLIC_BASE_URL), 없으면 https 의 APP_BASE_URL. 없으면 null (링크를 넣지 않는다).
+ * 손님이 열 수 없는 사내 주소(http://10.10.10.3…)는 쓰지 않는다.
+ */
+export function customerOrigin(env: Record<string, string | undefined> = process.env): string | null {
+  const apply = applyUrlFromEnv(env);
+  return apply ? apply.replace(/\/apply$/, "") : null;
 }

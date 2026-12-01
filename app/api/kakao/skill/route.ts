@@ -1,5 +1,8 @@
 import { handleKakaoSkill, KAKAO_BODY_READ_TIMEOUT_MS, logAuthFailLocked, logReject, MAX_BODY_BYTES, readBodyLimited, SECRET_HEADER, secretMatches } from "@/src/lib/ai/kakao";
 import { aiRuntime } from "@/src/lib/ai/runtime";
+import { statusExtras, withExtras } from "@/src/lib/kakao-account";
+import { linkKeyFromEnv } from "@/src/lib/kakao-link";
+import { ctx, customerOrigin } from "@/src/lib/server";
 
 /**
  * 카카오 i 오픈빌더 스킬 서버. KAKAO_SKILL_ENABLED=true 일 때만 (기본은 404).
@@ -45,7 +48,21 @@ export async function POST(req: Request): Promise<Response> {
   }
   const r = await handleKakaoSkill(
     { secretHeader: req.headers.get(SECRET_HEADER), body: read.text },
-    { config: rt.kakao, reply: rt.reply, limiter: rt.limiters.kakao, totalLimiter: rt.limiters.kakaoTotal, startedAt },
+    {
+      config: rt.kakao,
+      reply: rt.reply,
+      limiter: rt.limiters.kakao,
+      totalLimiter: rt.limiters.kakaoTotal,
+      startedAt,
+      // feat/kakao-flow: 이어진 신청이 있으면 답 아래에 상태 카드 + [내 신청] (KAKAO_LINK_KEY 가 있을 때만. 읽기만)
+      extras: async (userId) => {
+        const linkKey = linkKeyFromEnv(process.env).key;
+        if (!linkKey) return null;
+        const { svc } = await ctx();
+        const ex = await statusExtras(userId, { linkKey, svc, origin: customerOrigin() });
+        return ex ? (json: unknown) => withExtras(json, ex) : null;
+      },
+    },
   );
   // 콜백은 응답 뒤에 이어서 돈다 (이 앱은 늘 켜져 있는 Node 서버라 끝까지 돈다). 실패는 handleKakaoSkill 안에서 로그만.
   if (r.background) void r.background;

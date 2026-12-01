@@ -1,6 +1,6 @@
 // 공개 입구 (Cloudflare Tunnel → cloudflared → app 의 공개 포트) 의 문지기. server.mjs·middleware.ts·테스트가 함께 쓰므로 순수 JS.
 //
-// 대표의 결정: 밖에서는 손님의 길만 연다. /apply · /my · /api/kakao/skill · 그 화면이 쓰는 정적 파일(/_next/static/).
+// 대표의 결정: 밖에서는 손님의 길만 연다. /apply · /my · /api/kakao/skill · /api/kakao/account(카카오 전용 블록, feat/kakao-flow) · 그 화면이 쓰는 정적 파일(/_next/static/).
 //   관리 화면(/admin…)과 그 밖은 모두 404. 관리 화면은 사내(10.10.10.3:3330)에서만.
 // Next 의 서버 액션은 어느 경로로 와도 ID 만 맞으면 불린다 (예: /apply 에 로그인 액션). 그래서 공개 입구에서는
 //   - /apply · /my 의 POST 는 Next-Action 헤더가 있고, 그 ID 가 손님 화면만 쓰는 액션일 때만 통과
@@ -9,7 +9,7 @@
 const METHODS = new Set(["GET", "HEAD", "POST"]);
 const PAGES = new Set(["/", "/apply", "/my"]);
 const ACTION_PAGES = new Set(["/apply", "/my"]);
-const API = new Set(["/api/kakao/skill"]);
+const API = new Set(["/api/kakao/skill", "/api/kakao/account"]);
 // 정적 파일 (/_next/static/ 뒤). 이름 한 마디(SEG)는 영문·숫자·_~- 로 시작 (점으로 시작하는 .. 없음, % 없음).
 // 관리 화면의 chunk(chunks/app/admin/…: 관리 액션 ID 가 들어 있다, REVIEW-public L5)는 열지 않는다. app 의 chunk 는 손님 화면 것만:
 //   chunks/<파일>              Next·React 의 공용 chunk

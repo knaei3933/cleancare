@@ -10,6 +10,7 @@
 import { isIP } from "node:net";
 import { clientKey, parseHops } from "./client-ip.mjs";
 import { publicGate, publicHostnameFromEnv } from "./public-entry.mjs";
+import { accessConfigFromEnv, hasCloudflareHeaders, isLanSocket, JWT_HEADER } from "./cf-access.mjs";
 
 export const CLIENT_HEADER = "x-intake-client";
 export const ENTRY_HEADER = "x-intake-entry";
@@ -23,18 +24,20 @@ function parsePort(raw, name) {
 
 /**
  * @param {Record<string, string | undefined>} env
- * @returns {{ internal: { port: number, hops: number }, public: { port: number, hops: number, hostname: string } | null }}
+ * @returns {{ internal: { port: number, hops: number }, public: { port: number, hops: number, hostname: string } | null, access: ReturnType<typeof accessConfigFromEnv> }}
  */
 export function entryConfig(env) {
   const internal = { port: env.PORT === undefined || env.PORT === "" ? 3471 : parsePort(env.PORT, "PORT"), hops: parseHops(env.TRUSTED_PROXY_HOPS) };
-  if (env.PUBLIC_PORT === undefined || env.PUBLIC_PORT.trim() === "") return { internal, public: null };
+  // feat/kakao-flow: 관리 화면을 Cloudflare Access 뒤에서 열 때 (CF_ACCESS_TEAM_DOMAIN · CF_ACCESS_AUD · ADMIN_LAN_CIDRS). 없으면 null
+  const access = accessConfigFromEnv(env);
+  if (env.PUBLIC_PORT === undefined || env.PUBLIC_PORT.trim() === "") return { internal, public: null, access };
   const port = parsePort(env.PUBLIC_PORT, "PUBLIC_PORT");
   if (port === internal.port) throw new Error("PUBLIC_PORT 는 PORT(사내 입구)와 달라야 합니다");
   const hostname = publicHostnameFromEnv(env);
   if (!hostname) throw new Error("PUBLIC_PORT 를 쓰면 PUBLIC_BASE_URL(공개 주소, https) 또는 PUBLIC_HOSTNAME 을 꼭 적습니다");
   const raw = env.PUBLIC_PROXY_HOPS;
   const hops = raw === undefined || raw.trim() === "" ? 1 : parseHops(raw);
-  return { internal, public: { port, hops, hostname } };
+  return { internal, public: { port, hops, hostname }, access };
 }
 
 /** @param {import("node:http").IncomingMessage} req @param {string | null} hostname 공개 이름 (공개 설정이 없으면 null: 헤더만 본다) */
@@ -62,15 +65,68 @@ function publicClientKey(req, hops) {
   return clientKey(req.headers["x-forwarded-for"], req.socket.remoteAddress, hops);
 }
 
+let lastDenyLog = 0;
+/** 403 의 이유 종류만 (1분에 한 줄까지). 토큰·주소·메일은 남기지 않는다 */
+function logAccessDenied(/** @type {string} */ reason) {
+  const t = Date.now();
+  if (t - lastDenyLog < 60_000) return;
+  lastDenyLog = t;
+  console.warn(`cf access: denied an admin request from outside the LAN (${reason})`);
+}
+
+/** @param {import("node:http").ServerResponse} res @param {boolean} notFound */
+function deny(res, notFound) {
+  res.writeHead(notFound ? 404 : 403, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+  res.end(notFound ? "Not Found" : "Forbidden");
+}
+
 /**
  * @param {(req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => unknown} handle  Next 의 요청 처리
- * @param {{ kind: "internal" | "public", hops: number, publicCfg: { hostname: string, actionIds: Set<string> } | null }} opts
+ * @param {{ kind: "internal" | "public", hops: number, publicCfg: { hostname: string, actionIds: Set<string> } | null,
+ *   access?: { cfg: { lan: import("node:net").BlockList }, verify: (token: unknown) => Promise<{ ok: boolean, reason?: string }> } | null }} opts
+ *   access: 사내 입구에서 LAN 밖의 요청에 Access JWT 를 요구한다 (feat/kakao-flow). 없으면 지금과 같다
  */
 export function makeEntryHandler(handle, opts) {
   const { kind, hops, publicCfg } = opts;
+  const access = kind === "internal" ? (opts.access ?? null) : null;
   return (/** @type {import("node:http").IncomingMessage} */ req, /** @type {import("node:http").ServerResponse} */ res) => {
     delete req.headers[CLIENT_HEADER];
     delete req.headers[ENTRY_HEADER];
+    if (access) {
+      // 밖 = 소켓이 LAN 이 아니거나, Cloudflare 의 헤더가 있다 (X-Forwarded-For 는 보지 않는다)
+      const outside = !isLanSocket(access.cfg.lan, req.socket.remoteAddress) || hasCloudflareHeaders(req.headers);
+      if (outside) {
+        const viaCf = cameThroughCloudflare(req, publicCfg?.hostname ?? null);
+        void access.verify(req.headers[JWT_HEADER]).then(
+          (r) => {
+            if (r.ok) {
+              // Access 를 지난 대표: 관리 화면 포함 전부. 횟수 제한의 단위는 Cloudflare 가 붙인 손님 주소 (IP 모양일 때만), 없으면 소켓
+              const cf = req.headers["cf-connecting-ip"];
+              const ip = typeof cf === "string" && isIP(cf.trim()) ? cf.trim() : undefined;
+              req.headers[CLIENT_HEADER] = ip ? clientKey(undefined, ip, 0) : clientKey(undefined, req.socket.remoteAddress, 0);
+              req.headers[ENTRY_HEADER] = "internal";
+              handle(req, res);
+              return;
+            }
+            // JWT 가 없어도 손님의 길(공개 이름 + 손님 화면)은 지금처럼 (터널을 3330 에 잘못 이은 경우의 손님)
+            if (viaCf && publicCfg !== null && publicGate({ method: req.method, url: req.url, host: req.headers.host, nextAction: req.headers["next-action"] }, publicCfg)) {
+              req.headers[CLIENT_HEADER] = publicClientKey(req, 1);
+              req.headers[ENTRY_HEADER] = "public";
+              handle(req, res);
+              return;
+            }
+            // Cloudflare 를 거친 것은 지금과 같은 404 (밖에서 관리 화면이 있는지도 알리지 않는다), LAN 밖의 직접 요청은 403
+            logAccessDenied(r.reason ?? "invalid");
+            deny(res, viaCf || hasCloudflareHeaders(req.headers));
+          },
+          () => {
+            logAccessDenied("error");
+            deny(res, true);
+          },
+        );
+        return;
+      }
+    }
     // REVIEW-tunnel M2: 공개 설정(PUBLIC_BASE_URL)이 없어도 Cloudflare 의 헤더로 온 요청은 막는다 (publicCfg 가 없으면 아래에서 모두 404).
     // 터널을 PUBLIC_BASE_URL 없이 세우고 Service 를 3330 으로 잘못 이어도 관리 화면이 밖에 나가지 않게 (안전한 쪽으로)
     const gated = kind === "public" || cameThroughCloudflare(req, publicCfg?.hostname ?? null);

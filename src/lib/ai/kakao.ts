@@ -340,7 +340,14 @@ export type KakaoDeps = {
   startedAt?: number;
   now?: () => number;
   postCallback?: (url: string, payload: unknown) => Promise<void>;
+  /**
+   * feat/kakao-flow: 답(스킬 2.0)에 붙일 것 (이어진 신청의 상태 카드·[내 신청]). 사용자 키를 받아 "답을 고치는 함수"를 돌려준다.
+   * AI 의 답 자체는 바꾸지 않는다. 늦으면(EXTRAS_WAIT_MS) 붙이지 않고, 실패해도 답은 그대로.
+   */
+  extras?: (userId: unknown) => Promise<((json: unknown) => unknown) | null>;
 };
+/** 상태 카드를 기다리는 최대 시간 (DB 만 본다) */
+export const EXTRAS_WAIT_MS = 800;
 export type KakaoResult = { status: number; json?: unknown; background?: Promise<void> };
 
 function textOf(r: ReplyResult): string {
@@ -446,9 +453,29 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   const now = deps.now ?? Date.now;
   const t0 = deps.startedAt ?? now();
   const elapsed = () => now() - t0;
+  // 이어진 신청의 상태 (AI 와 함께 돌린다)
+  let extrasTimer: NodeJS.Timeout | undefined;
+  const extrasP: Promise<((json: unknown) => unknown) | null> = deps.extras
+    ? Promise.race([
+        deps.extras(userId).catch(() => null),
+        new Promise<null>((r) => {
+          extrasTimer = setTimeout(() => r(null), EXTRAS_WAIT_MS);
+          extrasTimer.unref?.();
+        }),
+      ]).finally(() => clearTimeout(extrasTimer))
+    : Promise.resolve(null);
+  const decorate = async (json: unknown) => {
+    const f = await extrasP;
+    if (!f) return json;
+    try {
+      return f(json);
+    } catch {
+      return json;
+    }
+  };
   if (utterance.length > MAX_UTTERANCE_CHARS) {
     logKakaoReply({ kind: "handoff", reason: "UTTERANCE_TOO_LONG", path: "sync", ms: elapsed() });
-    return { status: 200, json: skillText(HANDOFF_TEXT) };
+    return { status: 200, json: await decorate(skillText(HANDOFF_TEXT)) };
   }
 
   const who = createHash("sha256").update(`kakao:${typeof userId === "string" ? userId : "anon"}`).digest("hex");
@@ -488,7 +515,7 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   clearTimeout(timer);
   if (first !== "late") {
     logKakaoReply({ ...logOf(first), path: "sync", ms: elapsed() });
-    return { status: 200, json: skillText(textOf(first)) };
+    return { status: 200, json: await decorate(skillText(textOf(first))) };
   }
 
   if (!isAllowedCallbackUrl(callbackUrl, config.callbackHosts)) {
@@ -497,7 +524,7 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
     const noUrl = callbackUrl === undefined || callbackUrl === null;
     console.warn(noUrl ? "kakao skill: no callbackUrl (check the block's Callback setting)" : `kakao skill: callback not allowed: ${originOnly(callbackUrl)}`);
     logKakaoReply({ kind: "handoff", reason: noUrl ? "LATE_NO_CALLBACK" : "LATE_CALLBACK_NOT_ALLOWED", path: "sync", ms: elapsed() });
-    return { status: 200, json: skillText(HANDOFF_TEXT) };
+    return { status: 200, json: await decorate(skillText(HANDOFF_TEXT)) };
   }
   const url = callbackUrl;
   const host = new URL(url).host;
@@ -505,7 +532,7 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   const background = pending
     .then((r) => {
       logKakaoReply({ ...logOf(r), path: "callback", ms: elapsed() });
-      return send(url, skillText(textOf(r)));
+      return decorate(skillText(textOf(r))).then((payload) => send(url, payload));
     })
     .then(
       () => console.log(`kakao skill: callback sent to ${host}`),

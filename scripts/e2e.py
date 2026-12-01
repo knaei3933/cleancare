@@ -243,6 +243,9 @@ with sync_playwright() as p:
     a.click("table.apps a:text('테스트 김하나')")
     a.wait_for_selector(".cancel-req")
     shot(a, "v2_08_admin_cancel_request_panel.png")
+    # feat/kakao-flow: 승인 뒤의 취소는 대표가 수수료(엔)를 매번 넣는다 (0 도 됨)
+    if a.locator("#feeAmount").count():
+        a.fill("#feeAmount", "0")
     a.click(".cancel-req button.danger")
     a.wait_for_selector(".cancel-req .banner-ok, .status-pill.st-cancelled")
     a.goto(f"{BASE}/admin/calendar")

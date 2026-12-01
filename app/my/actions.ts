@@ -5,8 +5,11 @@ import { dataToRaw, formToRaw, type FormState } from "@/src/lib/form";
 import { labelOf, loadOptions } from "@/src/lib/config";
 import { candidateText } from "@/src/lib/display";
 import { legacyOptional, type LegacyOptional } from "@/src/lib/validation";
-import { estimateStage, type EstimateStage } from "@/src/lib/applications";
+import { estimateStage, type ApplicationView, type EstimateStage } from "@/src/lib/applications";
 import type { EstimateLine } from "@/src/lib/estimate";
+import { FLOW_LABEL_CUSTOMER, lockedAfterPayment, type FlowStage } from "@/src/lib/flow";
+import { bankLine, loadBank } from "@/src/lib/bank";
+import { issueLinkCode, linkKeyFromEnv, parseViewToken, unlinkKakao, viewMacMatches } from "@/src/lib/kakao-link";
 
 /** 일본 시간 YYYY-MM-DD HH:mm */
 const jst = (d: Date) => {
@@ -19,7 +22,20 @@ const jst = (d: Date) => {
 };
 
 export type MyView = {
-  status: "pending" | "approved" | "cancelled" | "rejected";
+  /** full = /my#t= (원래 링크: 변경·취소까지), view = /my#v= (카카오·안내 문구의 보기 링크: 보기와 견적 동의만) */
+  mode: "full" | "view";
+  status: "pending" | "approved" | "cancelled" | "rejected" | "completed";
+  refNo: string;
+  stage: FlowStage;
+  stageLabel: string;
+  /** 입금 확인 뒤에는 /my 에서 바꿀 수 없다 (카톡 상담으로) */
+  locked: boolean;
+  /** 입금 안내 (입금 대기일 때만 계좌가 들어 있다) */
+  payment: null | { amount: number; dueDate: string | null; bank: string | null; paidOn: string | null; paidAmount: number | null; refundAmount: number | null; refundDone: boolean };
+  cancelFeeAmount: number | null;
+  kakaoLinked: boolean;
+  /** 카카오 연결 기능이 켜져 있는가 (KAKAO_LINK_KEY) */
+  kakaoAvailable: boolean;
   changeRequested: boolean;
   cancelRequested: boolean;
   /** 승인 후의 취소 요청 → 취소 수수료가 붙는다 (금액은 대표가 연락) */
@@ -48,8 +64,86 @@ export async function loadMine(token: string): Promise<MyView | null> {
   const { svc } = await ctx();
   const v = await svc.getForCustomer(token);
   if (!v) return null;
+  return toMyView(v, "full", await svc.estimateInquiriesForCustomer(token));
+}
+
+/** 보기 링크 (/my#v=…). 서명·기한·세대(링크 재발급)를 본다. 기한이 지났으면 expired */
+export async function loadByViewLink(raw: string): Promise<MyView | { expired: true } | null> {
+  const r = await viewTarget(raw);
+  if (!r || "expired" in r) return r;
+  return toMyView(r.view, "view", []);
+}
+
+async function viewTarget(raw: unknown): Promise<{ view: ApplicationView } | { expired: true } | null> {
+  const key = linkKeyFromEnv(process.env).key;
+  if (!key) return null;
+  const t = parseViewToken(raw, new Date());
+  if (!t) return null;
+  if (t.expired) return { expired: true };
+  const { svc } = await ctx();
+  const v = await svc.getByRefNo(t.refNo);
+  if (!v || !viewMacMatches(key, t, v.accessEpoch)) return null;
+  return { view: v };
+}
+
+/** 보기 링크에서의 견적 동의 (규칙은 웹·카카오와 같다) */
+export async function agreeByViewLink(raw: string, estimateVersion: number): Promise<{ ok: boolean; message: string }> {
+  const r = await viewTarget(String(raw));
+  if (!r) return { ok: false, message: "링크가 올바르지 않습니다." };
+  if ("expired" in r) return { ok: false, message: "링크의 기한이 지났습니다. 카카오톡 채널의 [내 신청] 을 다시 눌러 주세요." };
+  const { svc } = await ctx();
+  const res = await svc.agreeEstimateById(r.view.id, Number(estimateVersion), "link");
+  if (!res.ok) return { ok: false, message: res.message };
+  return { ok: true, message: res.already ? "이미 이 견적에 동의하셨습니다." : "견적에 동의했습니다. 대표가 배송일을 정해 승인하면 카카오톡으로 알려 드립니다." };
+}
+
+/** /my 의 '카카오톡 연결': 6자리 코드 (10분, 한 번). 채널에서 [신청 연결] 을 누르고 입력한다 */
+export async function issueKakaoLinkCode(token: string): Promise<{ ok: true; code: string; minutes: number } | { ok: false; message: string }> {
+  if (!linkKeyFromEnv(process.env).key) return { ok: false, message: "지금은 카카오톡 연결을 쓸 수 없습니다." };
+  const { svc, db } = await ctx();
+  const v = await svc.getForCustomer(String(token));
+  if (!v) return { ok: false, message: "링크가 올바르지 않습니다." };
+  if (v.status === "cancelled" || v.status === "rejected" || v.status === "completed") return { ok: false, message: "끝난 신청은 연결할 수 없습니다." };
+  const r = await issueLinkCode(db, v.id, new Date());
+  return { ok: true, code: r.code, minutes: 10 };
+}
+
+/** 카카오톡 연결 해제 (원래 링크로만) */
+export async function unlinkKakaoMine(token: string): Promise<{ ok: boolean; message: string }> {
+  const { svc, db } = await ctx();
+  const v = await svc.getForCustomer(String(token));
+  if (!v) return { ok: false, message: "링크가 올바르지 않습니다." };
+  const done = await unlinkKakao(db, v.id);
+  if (done) await svc.logEvent(v.id, "customer", "kakao_unlinked", {});
+  return { ok: true, message: done ? "카카오톡 연결을 해제했습니다." : "연결된 카카오톡이 없습니다." };
+}
+
+async function toMyView(v: ApplicationView, mode: "full" | "view", inquiries: { at: Date; message: string }[]): Promise<MyView> {
   const opts = loadOptions();
+  const { db } = await ctx();
+  const p = v.payment;
+  const showPay = p.status !== "none" && p.amount !== null;
   return {
+    mode,
+    refNo: v.refNo,
+    stage: v.stage,
+    stageLabel: FLOW_LABEL_CUSTOMER[v.stage],
+    locked: lockedAfterPayment({ paymentStatus: p.status, deliveredAt: v.deliveredAt }),
+    payment: showPay
+      ? {
+          amount: p.amount!,
+          dueDate: p.dueDate,
+          // 계좌는 입금 대기일 때만 (설정이 비면 "계좌는 별도 안내")
+          bank: v.stage === "payment_awaiting" ? bankLine(await loadBank(db)) : null,
+          paidOn: p.paid?.on ?? null,
+          paidAmount: p.paid?.amount ?? null,
+          refundAmount: p.refundAmount,
+          refundDone: p.status === "refunded",
+        }
+      : null,
+    cancelFeeAmount: v.cancelFeeAmount,
+    kakaoLinked: v.kakaoLinked,
+    kakaoAvailable: linkKeyFromEnv(process.env).key !== null,
     status: v.status,
     changeRequested: v.changeRequested,
     cancelRequested: v.cancelRequested,
@@ -58,7 +152,8 @@ export async function loadMine(token: string): Promise<MyView | null> {
     // 거절 코멘트는 고객에게 보여 주기 위한 것 (대표 메모·할인 판단은 보이지 않음)
     rejectComment: v.status === "rejected" ? v.rejectComment : null,
     version: v.version,
-    values: dataToRaw(v.data),
+    // 보기 링크에는 신청서의 값(주소·연락처 등)을 보내지 않는다 (고치는 화면은 원래 링크에서만)
+    values: mode === "full" ? dataToRaw(v.data) : ({} as ReturnType<typeof dataToRaw>),
     rangeStart: v.data.rangeStart,
     rangeEnd: v.data.rangeEnd,
     rentalTerm: v.data.rentalTerm ? labelOf(opts.rentalTerms, v.data.rentalTerm) : "",
@@ -77,7 +172,7 @@ export async function loadMine(token: string): Promise<MyView | null> {
           agreedAt: v.estimate.agreedVersion === v.estimate.version && v.estimate.agreedAt ? jst(v.estimate.agreedAt) : null,
         }
       : null,
-    inquiries: (await svc.estimateInquiriesForCustomer(token)).map((q) => ({ at: jst(q.at), message: q.message })),
+    inquiries: inquiries.map((q) => ({ at: jst(q.at), message: q.message })),
     // 고객에게는 날짜·시간대만 보여 준다 (대표 메모·할인 판단은 보이지 않음)
     approved: v.approved && v.status === "approved"
       ? { deliveryDate: v.approved.deliveryDate, timeSlot: labelOf(opts.timeSlots, v.approved.timeSlotId) }

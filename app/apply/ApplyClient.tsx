@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { IntakeOptions } from "@/src/lib/config";
 import type { ConsentDocs } from "@/src/lib/consent";
 import { ApplicationForm } from "../components/ApplicationForm";
@@ -7,8 +8,15 @@ import { SecretLink } from "../components/SecretLink";
 import { submitApplication } from "./actions";
 
 export function ApplyClient({ options, consent, earliest, agencies }: { options: IntakeOptions; consent: ConsentDocs; earliest: string; agencies: string[] }) {
+  // 카카오의 '신청하기' 링크 (/apply#k=…): 이 신청을 그 카카오톡과 잇는 한 번용 코드. # 뒤라 서버 로그·Referer 에 가지 않는다
+  const [kakao, setKakao] = useState("");
+  useEffect(() => {
+    const m = /(?:^|[#&])k=([A-Za-z0-9_-]{43})(?:&|$)/.exec(window.location.hash);
+    if (m) setKakao(m[1]);
+  }, []);
   return (
     <ApplicationForm
+      hidden={kakao ? { $kakao: kakao } : {}}
       options={options}
       consent={consent}
       earliest={earliest}
@@ -19,7 +27,13 @@ export function ApplyClient({ options, consent, earliest, agencies }: { options:
         st.token ? (
           <section className="done" aria-live="polite">
             <h2>신청을 받았습니다</h2>
-            <p>아직 배송일이 정해진 것은 아닙니다. 대표가 확인하고 배송일을 정하면 카카오톡으로 알려 드립니다.</p>
+            {st.refNo && (
+              <p className="my-ref">
+                신청 번호 <b>{st.refNo}</b>
+              </p>
+            )}
+            {st.kakaoLinked && <p className="banner banner-ok">이 신청을 카카오톡과 이었습니다. 채널의 [내 신청] 에서 진행 상황을 볼 수 있습니다.</p>}
+            <p>아직 배송일이 정해진 것은 아닙니다. 대표가 확인하고 견적을 보내 드립니다. 진행은 카카오톡으로 알려 드립니다.</p>
             <SecretLink token={st.token} />
           </section>
         ) : null

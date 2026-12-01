@@ -12,6 +12,7 @@ import { CANCEL_FEE_NOTICE } from "./cancel-fee";
 import { stripControl } from "./text";
 import { autoLockText } from "./display";
 import { draftEstimate, loadPrices, totalsOf, validateEstimateInput, yen, type EstimateInput, type EstimateLine, type Tier } from "./estimate";
+import { flowStage, lockedAfterPayment, newRefNo, type FlowStage, type PaymentStatus } from "./flow";
 
 /**
  * 상태
@@ -26,7 +27,7 @@ import { draftEstimate, loadPrices, totalsOf, validateEstimateInput, yen, type E
  * - 승인 후: 취소 요청 → 대표 승인 → 일정 삭제. 요청에 cancelFee=true 를 남긴다 (금액은 대표가 따로 연락)
  * - 승인 후의 취소 요청은 대표가 처리하기 전이면 고객이 거둘 수 있다 (일정은 그대로 둔다)
  */
-export type Status = "pending" | "approved" | "cancelled" | "rejected";
+export type Status = "pending" | "approved" | "cancelled" | "rejected" | "completed";
 export type CalendarStatus = "none" | "synced" | "error";
 
 export type ApplicationView = {
@@ -62,6 +63,27 @@ export type ApplicationView = {
   /** 견적 동의 없이는 승인할 수 없는 신청 (견적 기능 뒤의 새 신청). 예전 신청은 false — 견적을 내면 그때부터 동의가 필요 */
   estimateRequired: boolean;
   estimate: EstimateView | null;
+  /** 짧은 신청 번호 (CC + 6자). 입금자명·채팅에서 쓴다. 비밀이 아니다 */
+  refNo: string;
+  /** 입금 (feat/kakao-flow). none = 입금 흐름 전 (견적 없이 승인한 예전 신청 등) */
+  payment: {
+    status: PaymentStatus;
+    /** 청구액 = 승인할 때의 견적 합계 */
+    amount: number | null;
+    dueDate: string | null;
+    paid: null | { amount: number; on: string; note: string; confirmedAt: Date };
+    refundAmount: number | null;
+    refundedAt: Date | null;
+  };
+  /** 취소 수수료의 금액 (대표가 취소를 승인할 때 넣는다. 0 도 됨) */
+  cancelFeeAmount: number | null;
+  deliveredAt: Date | null;
+  completedAt: Date | null;
+  /** 보기 링크(서명)의 세대. 링크를 다시 만들면 올라간다 */
+  accessEpoch: number;
+  kakaoLinked: boolean;
+  /** 화면·시트·카카오에 보이는 단계 */
+  stage: FlowStage;
 };
 
 export type ConsentRecord = { version: string; at: Date };
@@ -127,11 +149,17 @@ export type FailCode =
   | "RATE_LIMITED"
   | "NOTE_CONFLICT"
   | "ESTIMATE_REQUIRED"
-  | "ESTIMATE_CONFLICT";
+  | "ESTIMATE_CONFLICT"
+  | "NOT_AWAITING_PAYMENT"
+  | "NOT_PAID"
+  | "NOT_DELIVERED"
+  | "NOT_REFUND_PENDING"
+  | "LOCKED";
 export type Fail = { ok: false; code: FailCode; message: string; errors?: FieldErrors };
 
 export const CHANGE_MARK = "[변경 요청·재승인 대기]";
 export const CANCEL_MARK = "[취소 요청·확인 대기]";
+export const UNPAID_MARK = "[미입금]";
 
 export { CANCEL_FEE_NOTICE };
 
@@ -167,6 +195,21 @@ type Row = {
   consent_calendar_at: Date | null;
   estimate_required: boolean;
   estimate: EstimateJson | null;
+  ref_no: string | null;
+  payment_status: PaymentStatus;
+  payment_amount: number | null;
+  payment_due_date: string | null;
+  paid_amount: number | null;
+  paid_on: string | null;
+  paid_note: string | null;
+  payment_confirmed_at: Date | null;
+  delivered_at: Date | null;
+  completed_at: Date | null;
+  cancel_fee_amount: number | null;
+  refund_amount: number | null;
+  refunded_at: Date | null;
+  access_epoch: number;
+  kakao_linked: boolean;
 };
 
 type EstimateJson = Omit<EstimateView, "issuedAt" | "agreedAt"> & { issuedAt: string; agreedAt: string | null };
@@ -178,7 +221,10 @@ const COLS = `id, status, change_requested, cancel_requested, cancel_requested_a
   consent_privacy_version, consent_privacy_at, consent_calendar_version, consent_calendar_at, estimate_required,
   (select jsonb_build_object('version', e.version, 'tier', e.tier, 'lines', e.lines, 'taxRate', e.tax_rate, 'subtotal', e.subtotal,
      'tax', e.tax, 'total', e.total, 'stale', e.stale, 'issuedAt', e.issued_at, 'agreedVersion', e.agreed_version, 'agreedAt', e.agreed_at)
-   from application_estimates e where e.application_id = applications.id) as estimate`;
+   from application_estimates e where e.application_id = applications.id) as estimate,
+  ref_no, payment_status, payment_amount, payment_due_date::text as payment_due_date, paid_amount, paid_on::text as paid_on, paid_note,
+  payment_confirmed_at, delivered_at, completed_at, cancel_fee_amount, refund_amount, refunded_at, access_epoch,
+  exists (select 1 from kakao_links k where k.application_id = applications.id) as kakao_linked`;
 
 function toEstimate(j: EstimateJson | null): EstimateView | null {
   if (!j) return null;
@@ -194,10 +240,12 @@ const LEGACY_SLOT_STARTS: Record<string, string> = { pm1: "12:00", pm2: "15:00",
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_SYNC_ROUNDS = 5;
 
-const CLOSED_MSG: Record<"cancelled" | "rejected", string> = {
+const CLOSED_MSG: Record<"cancelled" | "rejected" | "completed", string> = {
   cancelled: "취소된 신청입니다. 다시 신청하려면 새 신청서를 써 주세요.",
   rejected: "대표가 거절한 신청입니다. 내용을 확인한 뒤 새로 신청해 주세요.",
+  completed: "거래가 끝난 신청입니다. 궁금한 점은 카카오톡으로 문의해 주세요.",
 };
+const LOCKED_MSG = "입금이 확인된 신청은 이 화면에서 바꿀 수 없습니다. 바꿀 내용은 카카오톡 상담으로 알려 주세요.";
 
 function toView(r: Row): ApplicationView {
   return {
@@ -234,6 +282,30 @@ function toView(r: Row): ApplicationView {
     },
     estimateRequired: r.estimate_required,
     estimate: toEstimate(r.estimate),
+    refNo: r.ref_no ?? "",
+    payment: {
+      status: r.payment_status,
+      amount: r.payment_amount,
+      dueDate: r.payment_due_date,
+      paid:
+        r.paid_amount !== null && r.paid_on && r.payment_confirmed_at
+          ? { amount: r.paid_amount, on: r.paid_on, note: r.paid_note ?? "", confirmedAt: r.payment_confirmed_at }
+          : null,
+      refundAmount: r.refund_amount,
+      refundedAt: r.refunded_at,
+    },
+    cancelFeeAmount: r.cancel_fee_amount,
+    deliveredAt: r.delivered_at,
+    completedAt: r.completed_at,
+    accessEpoch: r.access_epoch,
+    kakaoLinked: r.kakao_linked,
+    stage: flowStage({
+      status: r.status,
+      cancelRequested: r.cancel_requested,
+      estimateStage: estimateStage({ estimate: toEstimate(r.estimate), estimateRequired: r.estimate_required }),
+      paymentStatus: r.payment_status,
+      deliveredAt: r.delivered_at,
+    }),
   };
 }
 
@@ -259,7 +331,26 @@ function diff(a: ApplicationData, b: ApplicationData) {
 }
 
 const fail = (code: FailCode, message: string, errors?: FieldErrors): Fail => ({ ok: false, code, message, errors });
-const isClosed = (s: Status): s is "cancelled" | "rejected" => s === "cancelled" || s === "rejected";
+/** 끝난 신청 (고객·대표가 더 바꿀 수 없다). 캘린더 일정을 지우는 것은 cancelled·rejected 뿐 (거래 완료는 기록으로 남긴다) */
+const isClosed = (s: Status): s is "cancelled" | "rejected" | "completed" => s === "cancelled" || s === "rejected" || s === "completed";
+const removesEvent = (s: Status) => s === "cancelled" || s === "rejected";
+const isLocked = (r: Row) => lockedAfterPayment({ paymentStatus: r.payment_status, deliveredAt: r.delivered_at });
+
+/** 아직 쓰이지 않은 신청 번호 (31^6 ≈ 8.9억 가지라 겹침은 드물다. 겹치면 다시 뽑는다) */
+async function freeRefNo(db: Db): Promise<string> {
+  for (let i = 0; i < 20; i++) {
+    const ref = newRefNo();
+    const [hit] = await db.query("select 1 from applications where ref_no = $1", [ref]);
+    if (!hit) return ref;
+  }
+  throw new Error("신청 번호를 만들지 못했습니다");
+}
+
+/** 입금 확인·취소 수수료의 금액 (엔, 정수) */
+const MONEY_MAX = 10_000_000;
+const isMoney = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= MONEY_MAX;
+
+export type ConfirmPaymentInput = { expectedVersion: number; amount: number; paidOn: string; note: string };
 
 export class ApplicationService {
   /** 같은 프로세스 안에서 신청별 캘린더 반영을 한 줄로 세운다 */
@@ -269,6 +360,8 @@ export class ApplicationService {
   private readonly retention: RetentionPolicy;
   /** 새 신청에 견적 동의를 요구하는가 (ESTIMATE_REQUIRED, 기본 켬). 끄면 전처럼 견적 없이 승인할 수 있다 (보낸 견적은 그래도 동의가 필요) */
   private readonly requireEstimate: boolean;
+  /** 입금 기한 = 배송일의 이 일수 전 (오너 결정: 3일) */
+  private readonly paymentDueDaysBefore: number;
   /** 신청이 바뀔 때마다 (커밋 뒤) 불린다. 스프레드시트 동기화가 쓴다. 실패해도 앱의 처리에는 영향이 없다 */
   private listeners: ((id: string | null) => void)[] = [];
 
@@ -277,9 +370,10 @@ export class ApplicationService {
     private readonly calendar: CalendarGateway,
     private readonly opts: IntakeOptions,
     private readonly clock: { now(): Date } = { now: () => new Date() },
-    policy: { consent?: ConsentDocs; retention?: RetentionPolicy; requireEstimate?: boolean } = {},
+    policy: { consent?: ConsentDocs; retention?: RetentionPolicy; requireEstimate?: boolean; paymentDueDaysBefore?: number } = {},
   ) {
     this.requireEstimate = policy.requireEstimate ?? true;
+    this.paymentDueDaysBefore = policy.paymentDueDaysBefore ?? 3;
     this.retention = policy.retention ?? RETENTION_OFF;
     this.consent = policy.consent ?? buildConsentDocs({ businessName: null, contact: null, retention: this.retention });
   }
@@ -306,14 +400,21 @@ export class ApplicationService {
 
   // ───────── 고객 ─────────
 
-  /** @param meta.source 보낸 곳 (IP 등). 횟수 제한에만 쓰고 해시로만 저장한다. */
-  async submit(raw: RawForm, meta: { source?: string } = {}): Promise<{ ok: true; id: string; token: string } | Fail> {
+  /**
+   * @param meta.source 보낸 곳 (IP 등). 횟수 제한에만 쓰고 해시로만 저장한다.
+   * @param meta.kakaoApplyCode 카카오의 '신청하기'가 낸 신청서 링크의 코드 (/apply#k=…). 살아 있고 쓰지 않은 것이면 이 신청을 그 카카오 사용자와 잇는다.
+   *   코드가 틀려도 신청은 받는다 (kakaoLinked = false).
+   */
+  async submit(
+    raw: RawForm,
+    meta: { source?: string; kakaoApplyCode?: string } = {},
+  ): Promise<{ ok: true; id: string; token: string; refNo: string; kakaoLinked: boolean } | Fail> {
     const now = this.clock.now();
     const v = validateApplication(raw, this.opts, now, undefined, await agencyNames(this.db));
     const ce = consentVersionErrors(raw, this.consent);
     if (!v.ok || Object.keys(ce).length > 0) return fail("INVALID", "입력 내용을 확인해 주세요.", { ...ce, ...(v.ok ? {} : v.errors) });
     const token = newToken();
-    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string } | Fail> => {
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; refNo: string; kakaoLinked: boolean } | Fail> => {
       if (meta.source !== undefined) {
         const src = hashToken(`submit:${meta.source}`);
         const { max, windowMinutes } = this.opts.submitLimit;
@@ -326,17 +427,46 @@ export class ApplicationService {
         if (n >= max) return fail("RATE_LIMITED", `짧은 시간에 신청이 너무 많습니다. ${windowMinutes}분 뒤에 다시 보내 주세요.`);
         await tx.query("insert into submit_events (source_hash, at) values ($1, $2)", [src, now]);
       }
+      const refNo = await freeRefNo(tx);
       const [row] = await tx.query<{ id: string }>(
         `insert into applications (token_hash, status, data, range_start, range_end, created_at, updated_at,
-           consent_privacy_version, consent_privacy_at, consent_calendar_version, consent_calendar_at, estimate_required)
-         values ($1, 'pending', $2, $3, $4, $5, $5, $6, $5, $7, $5, $8) returning id`,
-        [hashToken(token), JSON.stringify(v.value), v.value.rangeStart, v.value.rangeEnd, now, this.consent.privacy.version, this.consent.calendar.version, this.requireEstimate],
+           consent_privacy_version, consent_privacy_at, consent_calendar_version, consent_calendar_at, estimate_required, ref_no)
+         values ($1, 'pending', $2, $3, $4, $5, $5, $6, $5, $7, $5, $8, $9) returning id`,
+        [hashToken(token), JSON.stringify(v.value), v.value.rangeStart, v.value.rangeEnd, now, this.consent.privacy.version, this.consent.calendar.version, this.requireEstimate, refNo],
       );
       await this.log(tx, row.id, now, "customer", "created", {});
-      return { ok: true, id: row.id };
+      let kakaoLinked = false;
+      if (meta.kakaoApplyCode && /^[A-Za-z0-9_-]{43}$/.test(meta.kakaoApplyCode)) {
+        // 한 번만: 쓰지 않았고 살아 있는 코드만 (같은 코드로 두 번 보내도 두 번째는 잇지 않는다)
+        const [code] = await tx.query<{ user_hash: string }>(
+          `update kakao_link_codes set used_at = $2, application_id = $3
+           where code_hash = $1 and kind = 'apply' and used_at is null and expires_at > $2 and user_hash is not null returning user_hash`,
+          [hashToken(`apply:${meta.kakaoApplyCode}`), now, row.id],
+        );
+        if (code) {
+          await tx.query("insert into kakao_links (application_id, user_hash, linked_at, linked_via) values ($1, $2, $3, 'apply_link')", [row.id, code.user_hash, now]);
+          await this.log(tx, row.id, now, "customer", "kakao_linked", { via: "apply_link" });
+          kakaoLinked = true;
+        }
+      }
+      return { ok: true, id: row.id, refNo, kakaoLinked };
     });
     if (res.ok) this.changed(res.id);
-    return res.ok ? { ok: true, id: res.id, token } : res;
+    return res.ok ? { ok: true, id: res.id, token, refNo: res.refNo, kakaoLinked: res.kakaoLinked } : res;
+  }
+
+  /** 신청 번호가 없는 예전 신청에 번호를 붙인다 (서버 시작 때 한 번. 몇 번 돌려도 같다) */
+  async backfillRefNos(): Promise<number> {
+    const rows = await this.db.query<{ id: string }>("select id from applications where ref_no is null");
+    let n = 0;
+    for (const r of rows) {
+      const done = await this.db.transaction(async (tx) => {
+        const refNo = await freeRefNo(tx);
+        return (await tx.query("update applications set ref_no = $2 where id = $1 and ref_no is null returning id", [r.id, refNo])).length;
+      });
+      n += done;
+    }
+    return n;
   }
 
   async getForCustomer(token: string): Promise<ApplicationView | null> {
@@ -353,6 +483,7 @@ export class ApplicationService {
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
       if (row.cancel_requested) return fail("CANCEL_REQUESTED", "취소를 요청한 신청은 바꿀 수 없습니다. 대표의 확인을 기다려 주세요.");
+      if (isLocked(row)) return fail("LOCKED", LOCKED_MSG);
       if (row.version !== expectedVersion) return fail("VERSION_CONFLICT", "다른 곳에서 내용이 바뀌었습니다. 새로고침 후 다시 해 주세요.");
       const v = validateApplication(raw, this.opts, now, withDataDefaults(row.data), await agencyNames(tx));
       const ce = consentVersionErrors(raw, this.consent);
@@ -378,9 +509,13 @@ export class ApplicationService {
       const changes = diff(withDataDefaults(row.data), v.value);
       if (Object.keys(changes).length === 0) return { ok: true, id: row.id, changed: false };
       const wasApproved = row.status === "approved";
+      // 입금 전에 바꾸면 입금 대기를 거둔다 (견적을 다시 받고, 다시 승인할 때 새 합계로 다시 정한다)
       await tx.query(
         `update applications set data = $2, range_start = $3, range_end = $4, status = 'pending',
-           change_requested = $5, version = version + 1, admin_attention = true, updated_at = $6
+           change_requested = $5, version = version + 1, admin_attention = true, updated_at = $6,
+           payment_status = case when payment_status = 'awaiting' then 'none' else payment_status end,
+           payment_amount = case when payment_status = 'awaiting' then null else payment_amount end,
+           payment_due_date = case when payment_status = 'awaiting' then null else payment_due_date end
          where id = $1`,
         [row.id, JSON.stringify(v.value), v.value.rangeStart, v.value.rangeEnd, wasApproved || row.change_requested, now],
       );
@@ -413,6 +548,7 @@ export class ApplicationService {
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
       if (row.cancel_requested) return { ok: true, id: row.id, sync: false };
+      if (row.delivered_at) return fail("LOCKED", "납품이 끝난 신청은 취소할 수 없습니다. 카카오톡 상담으로 문의해 주세요.");
       if (row.approved_at === null) {
         await tx.query(
           `update applications set status = 'cancelled', cancelled_at = $2, cancel_fee = false, version = version + 1,
@@ -465,7 +601,7 @@ export class ApplicationService {
     const rows = await this.db.query<Row>(
       `select ${COLS} from applications
        order by admin_attention desc,
-         case when cancel_requested then 0 when status = 'pending' then 1 when status = 'approved' then 2 else 3 end,
+         case when cancel_requested then 0 when status = 'pending' then 1 when status = 'approved' then 2 when payment_status = 'refund_pending' then 2 else 3 end,
          created_at desc`,
     );
     return rows.map(toView);
@@ -509,12 +645,21 @@ export class ApplicationService {
       if (input.deliveryDate < row.data.moveInDate) {
         return fail("INVALID", `배송일은 입주일(${row.data.moveInDate}) 이후여야 합니다.`);
       }
+      // 입금 (오너 결정: 은행 이체, 선불). 동의한 견적이 있으면 그 합계를 청구액으로 → 입금 대기.
+      // 견적 없이 승인하는 예전 신청은 입금 흐름 밖 (none, 전과 같다). 입금이 이미 확인된 신청은 그대로 둔다.
+      const agreed = stage === "agreed" && row.estimate ? row.estimate.total : null;
+      const startPayment = agreed !== null && row.payment_status !== "confirmed";
+      const today = todayIn(this.opts.delivery.timeZone, now);
+      const due = addDays(input.deliveryDate, -this.paymentDueDaysBefore);
       await tx.query(
         `update applications set status = 'approved', change_requested = false, version = version + 1,
            approved_delivery_date = $2, approved_time_slot = $3, discount_applied = $4, upgrade_applied = $5,
-           admin_note = $6, approved_at = $7, admin_attention = false, updated_at = $7
+           admin_note = $6, approved_at = $7, admin_attention = false, updated_at = $7,
+           payment_status = case when $8 then 'awaiting' else payment_status end,
+           payment_amount = case when $8 then $9::integer else payment_amount end,
+           payment_due_date = case when $8 then $10::date else payment_due_date end
          where id = $1`,
-        [id, input.deliveryDate, input.timeSlotId, input.discountApplied, input.upgradeApplied, input.adminNote, now],
+        [id, input.deliveryDate, input.timeSlotId, input.discountApplied, input.upgradeApplied, input.adminNote, now, startPayment, agreed, due < today ? today : due],
       );
       await this.log(tx, id, now, "admin", "approved", {
         deliveryDate: input.deliveryDate,
@@ -523,6 +668,7 @@ export class ApplicationService {
         upgradeApplied: input.upgradeApplied,
         reapproval: row.change_requested,
         ...(row.estimate ? { estimateVersion: row.estimate.version, estimateTotal: row.estimate.total } : {}),
+        ...(startPayment ? { paymentAmount: agreed, paymentDueDate: due < today ? today : due } : {}),
         ...(meta.via === "sheet" ? { via: "sheet" } : {}),
       });
       return { ok: true };
@@ -560,8 +706,13 @@ export class ApplicationService {
   }
 
   /** 고객의 취소 요청을 승인 → 취소 성립, 일정이 있으면 지운다 */
-  async approveCancel(id: string, expectedVersion: number, meta: ActionMeta = {}): Promise<{ ok: true } | Fail> {
-    return this.close(id, expectedVersion, "cancelled", null, meta);
+  /**
+   * @param feeAmount 취소 수수료 (엔, 대표가 매번 넣는다. 0 도 됨). 시트에서 온 처리는 null (넣지 않음).
+   *   입금이 확인된 신청은 금액이 꼭 필요하다 (환불액 = 입금액 - 수수료 → 환불 대기)
+   */
+  async approveCancel(id: string, expectedVersion: number, meta: ActionMeta = {}, feeAmount: number | null = null): Promise<{ ok: true } | Fail> {
+    if (feeAmount !== null && !isMoney(feeAmount)) return fail("INVALID", "취소 수수료는 0 이상의 정수(엔)로 적어 주세요.");
+    return this.close(id, expectedVersion, "cancelled", null, meta, feeAmount);
   }
 
   /** 거절. 코멘트는 필수이며 고객의 링크 화면에 보인다. 일정이 있으면 지운다. */
@@ -578,6 +729,7 @@ export class ApplicationService {
     to: "cancelled" | "rejected",
     comment: string | null,
     meta: ActionMeta,
+    feeAmount: number | null = null,
   ): Promise<{ ok: true } | Fail> {
     if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
     const now = this.clock.now();
@@ -587,17 +739,30 @@ export class ApplicationService {
       if (isClosed(row.status)) return fail("CLOSED", "이미 끝난 신청입니다.");
       if (row.version !== expectedVersion) return fail("VERSION_CONFLICT", "보는 사이에 고객이 내용을 바꿨습니다. 새 내용을 확인해 주세요.");
       if (to === "cancelled" && !row.cancel_requested) return fail("NO_CANCEL_REQUEST", "고객의 취소 요청이 없는 신청입니다.");
+      if (row.delivered_at) return fail("LOCKED", "납품이 끝난 신청은 취소·거절할 수 없습니다.");
+      // 입금이 확인된 신청: 환불액 = 입금액 - 취소 수수료 (거절은 수수료 0). 환불은 대표가 직접 이체한 뒤 '환불 완료'
+      const paid = row.payment_status === "confirmed" ? (row.paid_amount ?? 0) : null;
+      if (paid !== null && to === "cancelled" && feeAmount === null) {
+        return fail("INVALID", meta.via === "sheet" ? "입금이 확인된 신청의 취소는 관리 화면에서 수수료를 넣어 승인해 주세요." : "취소 수수료(엔)를 넣어 주세요. 없으면 0.");
+      }
+      const fee = to === "cancelled" ? feeAmount : null;
+      const refund = paid === null ? null : Math.max(0, paid - (fee ?? 0));
+      const payTo: PaymentStatus =
+        refund !== null ? (refund > 0 ? "refund_pending" : row.payment_status) : row.payment_status === "awaiting" ? "none" : row.payment_status;
       await tx.query(
         `update applications set status = $2, cancel_requested = false, version = version + 1, admin_attention = false,
            cancelled_at = case when $2 = 'cancelled' then $3::timestamptz else cancelled_at end,
            rejected_at = case when $2 = 'rejected' then $3::timestamptz else rejected_at end,
-           reject_comment = coalesce($4, reject_comment), updated_at = $3
+           reject_comment = coalesce($4, reject_comment), updated_at = $3,
+           cancel_fee_amount = coalesce($5::integer, cancel_fee_amount), refund_amount = coalesce($6::integer, refund_amount), payment_status = $7
          where id = $1`,
-        [id, to, now, comment],
+        [id, to, now, comment, fee, refund, payTo],
       );
       await this.log(tx, id, now, "admin", to === "cancelled" ? "cancel_approved" : "rejected", {
         previousStatus: row.status,
         ...(to === "cancelled" ? { fee: row.cancel_fee } : {}),
+        ...(fee !== null ? { feeAmount: fee } : {}),
+        ...(refund !== null ? { refundAmount: refund } : {}),
         ...(comment ? { comment } : {}),
         ...(meta.via === "sheet" ? { via: "sheet" } : {}),
       });
@@ -615,7 +780,8 @@ export class ApplicationService {
     const token = newToken();
     const now = this.clock.now();
     return this.db.transaction(async (tx) => {
-      const rows = await tx.query("update applications set token_hash = $2 where id = $1 returning id", [id, hashToken(token)]);
+      // 카카오·안내 문구의 보기 링크(서명)도 함께 무효로 (access_epoch + 1)
+      const rows = await tx.query("update applications set token_hash = $2, access_epoch = access_epoch + 1 where id = $1 returning id", [id, hashToken(token)]);
       if (rows.length === 0) return null;
       await this.log(tx, id, now, "admin", "link_reissued", {});
       return token;
@@ -692,24 +858,161 @@ export class ApplicationService {
   /** 고객이 견적에 동의한다. estimateVersion = 고객이 본 견적 (그사이 대표가 고쳤으면 거절) */
   async agreeEstimate(token: string, estimateVersion: number): Promise<{ ok: true } | Fail> {
     if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+    const r = await this.agreeWhere("token_hash = $1", hashToken(token), estimateVersion, "web");
+    return r.ok ? { ok: true } : r;
+  }
+
+  /**
+   * 카카오(또는 보기 링크)에서의 동의. 신청은 호출한 쪽이 연결·서명으로 확인한 id.
+   * 규칙은 웹과 같다: 끝난 신청·취소 요청 중·다시 보는 중(stale)·version 이 다름 → 거절.
+   * 이미 이 version 에 동의했으면 같은 답 (already = true, 두 번 눌러도 기록이 두 번 남지 않는다)
+   */
+  async agreeEstimateById(id: string, estimateVersion: number, via: "kakao" | "link"): Promise<{ ok: true; already: boolean; total: number; version: number } | Fail> {
+    if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+    return this.agreeWhere("id = $1", id, estimateVersion, via);
+  }
+
+  private async agreeWhere(
+    where: string,
+    key: string,
+    estimateVersion: number,
+    via: "web" | "kakao" | "link",
+  ): Promise<{ ok: true; already: boolean; total: number; version: number } | Fail> {
     const now = this.clock.now();
-    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string } | Fail> => {
-      const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; already: boolean; total: number; version: number } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where ${where} for update`, [key]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
       if (row.cancel_requested) return fail("CANCEL_REQUESTED", "취소를 요청한 신청입니다.");
       const e = row.estimate;
       if (!e || e.stale) return fail("ESTIMATE_CONFLICT", "대표가 견적을 다시 확인하고 있습니다. 새 견적이 오면 다시 동의해 주세요.");
-      if (e.version !== estimateVersion) return fail("ESTIMATE_CONFLICT", "견적이 바뀌었습니다. 새로고침한 뒤 새 견적을 확인해 주세요.");
-      if (e.agreedVersion === e.version) return fail("ESTIMATE_CONFLICT", "이미 이 견적에 동의하셨습니다.");
+      if (!Number.isInteger(estimateVersion) || e.version !== estimateVersion) {
+        return fail("ESTIMATE_CONFLICT", "견적이 바뀌었습니다. 새 견적을 다시 확인해 주세요.");
+      }
+      if (e.agreedVersion === e.version) {
+        if (via === "web") return fail("ESTIMATE_CONFLICT", "이미 이 견적에 동의하셨습니다.");
+        return { ok: true, id: row.id, already: true, total: e.total, version: e.version };
+      }
       await tx.query("update application_estimates set agreed_version = version, agreed_at = $2 where application_id = $1", [row.id, now]);
       await tx.query("update applications set admin_attention = true, updated_at = $2 where id = $1", [row.id, now]);
-      await this.log(tx, row.id, now, "customer", "estimate_agreed", { estimateVersion: e.version, total: e.total });
-      return { ok: true, id: row.id };
+      await this.log(tx, row.id, now, "customer", "estimate_agreed", { estimateVersion: e.version, total: e.total, ...(via !== "web" ? { via } : {}) });
+      return { ok: true, id: row.id, already: false, total: e.total, version: e.version };
     });
     if (!res.ok) return res;
-    this.changed(res.id);
-    return { ok: true };
+    if (!res.already) this.changed(res.id);
+    return { ok: true, already: res.already, total: res.total, version: res.version };
+  }
+
+  // ───────── 입금·납품·거래 완료 (대표만. 관리 화면에서만: 시트에서는 바꾸지 않는다) ─────────
+
+  /**
+   * 입금 확인. 승인됨 + 입금 대기일 때만. 금액이 청구액과 다르면 메모가 필요하다 (모자람·많음을 남긴다).
+   * 이미 확인한 신청에 다시 누르면 아무것도 하지 않는다 (already). 계좌 번호는 기록에 남기지 않는다.
+   */
+  async confirmPayment(id: string, input: ConfirmPaymentInput): Promise<{ ok: true; already: boolean } | Fail> {
+    if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+    const note = stripControl(String(input.note ?? ""), { multiline: true }).trim();
+    if (!isMoney(input.amount)) return fail("INVALID", "입금액은 0 이상의 정수(엔)로 적어 주세요.");
+    if (!isIsoDate(input.paidOn)) return fail("INVALID", "입금일을 골라 주세요.");
+    if (note.length > 500) return fail("INVALID", "메모는 500자 이내로 적어 주세요.");
+    const now = this.clock.now();
+    if (input.paidOn > todayIn(this.opts.delivery.timeZone, now)) return fail("INVALID", "입금일이 오늘보다 뒤입니다.");
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; already: boolean } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where id = $1 for update`, [id]);
+      if (!row) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+      if (row.status === "approved" && row.payment_status === "confirmed") return { ok: true, already: true };
+      if (row.status !== "approved" || row.payment_status !== "awaiting") return fail("NOT_AWAITING_PAYMENT", "입금 대기 중인 신청이 아닙니다.");
+      if (row.cancel_requested) return fail("CANCEL_REQUESTED", "고객이 취소를 요청한 신청입니다. 취소 요청을 먼저 처리해 주세요.");
+      if (row.version !== input.expectedVersion) return fail("VERSION_CONFLICT", "보는 사이에 신청이 바뀌었습니다. 새로고침한 뒤 다시 해 주세요.");
+      const billed = row.payment_amount ?? 0;
+      const diffYen = input.amount - billed;
+      if (diffYen !== 0 && !note) return fail("INVALID", `청구액(${yen(billed)})과 ${diffYen > 0 ? "많이" : "적게"} 들어왔습니다 (차액 ${yen(Math.abs(diffYen))}). 메모를 적어 주세요.`);
+      await tx.query(
+        `update applications set payment_status = 'confirmed', paid_amount = $2, paid_on = $3, paid_note = $4, payment_confirmed_at = $5,
+           version = version + 1, admin_attention = false, updated_at = $5 where id = $1`,
+        [id, input.amount, input.paidOn, note, now],
+      );
+      await this.log(tx, id, now, "admin", "payment_confirmed", { amount: input.amount, paidOn: input.paidOn, billed, diff: diffYen, ...(note ? { note } : {}) });
+      return { ok: true, already: false };
+    });
+    if (!res.ok || res.already) return res;
+    await this.syncCalendar(id);
+    this.changed(id);
+    return res;
+  }
+
+  /** 납품 완료. 입금 확인 뒤에만 (오너 결정: 선불만) */
+  async markDelivered(id: string, expectedVersion: number): Promise<{ ok: true } | Fail> {
+    return this.adminStep(id, expectedVersion, "delivered", (row) => {
+      if (row.status !== "approved") return fail("NOT_PAID", "승인된 신청이 아닙니다.");
+      if (row.delivered_at) return fail("INVALID", "이미 납품 완료로 했습니다.");
+      if (row.cancel_requested) return fail("CANCEL_REQUESTED", "고객이 취소를 요청한 신청입니다.");
+      if (row.payment_status !== "confirmed") return fail("NOT_PAID", "입금 확인 전에는 납품 완료로 할 수 없습니다 (선불).");
+      return null;
+    }, "delivered_at = $2");
+  }
+
+  /** 거래 완료 (대표가 누른다). 납품 완료 뒤에만 */
+  async markCompleted(id: string, expectedVersion: number): Promise<{ ok: true } | Fail> {
+    return this.adminStep(id, expectedVersion, "completed", (row) => {
+      if (row.status !== "approved" || !row.delivered_at) return fail("NOT_DELIVERED", "납품 완료 뒤에 거래 완료로 할 수 있습니다.");
+      return null;
+    }, "status = 'completed', completed_at = $2");
+  }
+
+  /** 환불 완료 (대표가 직접 이체한 뒤). 환불 대기일 때만 */
+  async markRefunded(id: string, expectedVersion: number): Promise<{ ok: true } | Fail> {
+    return this.adminStep(id, expectedVersion, "refunded", (row) => {
+      if (row.payment_status !== "refund_pending") return fail("NOT_REFUND_PENDING", "환불 대기 중인 신청이 아닙니다.");
+      return null;
+    }, "payment_status = 'refunded', refunded_at = $2");
+  }
+
+  private async adminStep(
+    id: string,
+    expectedVersion: number,
+    action: string,
+    check: (row: Row) => Fail | null,
+    set: string,
+  ): Promise<{ ok: true } | Fail> {
+    if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+    const now = this.clock.now();
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where id = $1 for update`, [id]);
+      if (!row) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+      const bad = check(row);
+      if (bad) return bad;
+      if (row.version !== expectedVersion) return fail("VERSION_CONFLICT", "보는 사이에 신청이 바뀌었습니다. 새로고침한 뒤 다시 해 주세요.");
+      await tx.query(`update applications set ${set}, version = version + 1, admin_attention = false, updated_at = $2 where id = $1`, [id, now]);
+      await this.log(tx, id, now, "admin", action, {});
+      return { ok: true };
+    });
+    if (!res.ok) return res;
+    await this.syncCalendar(id);
+    this.changed(id);
+    return res;
+  }
+
+  /** 신청 번호로 (관리 화면의 찾기·보기 링크) */
+  async getByRefNo(refNo: string): Promise<ApplicationView | null> {
+    if (!/^CC[0-9A-Z]{6}$/.test(refNo)) return null;
+    const [row] = await this.db.query<Row>(`select ${COLS} from applications where ref_no = $1`, [refNo]);
+    return row ? toView(row) : null;
+  }
+
+  /** 카카오 사용자(해시)에 이어진 신청 (최근 것부터 10건) */
+  async listForKakaoUser(userHash: string): Promise<ApplicationView[]> {
+    const rows = await this.db.query<Row>(
+      `select ${COLS} from applications where id in (select application_id from kakao_links where user_hash = $1) order by created_at desc limit 10`,
+      [userHash],
+    );
+    return rows.map(toView);
+  }
+
+  /** 기록 남기기 (카카오 연결·해제 등 다른 모듈이 쓴다) */
+  async logEvent(id: string, actor: HistoryEntry["actor"], action: string, detail: object): Promise<void> {
+    await this.log(this.db, id, this.clock.now(), actor, action, detail);
+    this.changed(id);
   }
 
   /** 고객이 견적에 문의를 남긴다 (대표는 카카오톡으로 답한다). 한 신청에 하루 10건까지 */
@@ -821,18 +1124,21 @@ export class ApplicationService {
       let closed = 0;
       let keptCalendarNotRemoved = 0;
       if (doneDays !== null) {
+        // 입금 흐름 전의 승인(payment_status = none): 배송일 기준 (전과 같다).
+        // 입금 흐름의 신청: 거래 완료한 날 기준 (거래 완료 전·환불 대기는 지우지 않는다)
         const rows = await tx.query(
           `delete from applications
-           where status = 'approved' and not cancel_requested and approved_delivery_date <= $1::date
+           where (status = 'approved' and payment_status = 'none' and not cancel_requested and approved_delivery_date <= $1::date)
+              or (status = 'completed' and payment_status <> 'refund_pending' and (completed_at at time zone $2)::date <= $1::date)
            returning id`,
-          [addDays(today, -doneDays)],
+          [addDays(today, -doneDays), tz],
         );
         done = rows.length;
         if (done > 0) await tx.query("insert into retention_purges (at, kind, days, count) values ($1, 'done', $2, $3)", [now, doneDays, done]);
       }
       if (closedDays !== null) {
         const cutoff = addDays(today, -closedDays);
-        const expired = `status in ('cancelled', 'rejected')
+        const expired = `status in ('cancelled', 'rejected') and payment_status <> 'refund_pending'
              and ((case when status = 'cancelled' then cancelled_at else rejected_at end) at time zone $2)::date <= $1::date`;
         // REVIEW-pg L1: 승인된 적이 있는데 일정 삭제가 끝났다고 기록되지 않은 신청(캘린더 반영 실패 등)은 지우지 않는다.
         // 지우면 Google 에 주소가 든 일정이 남고, "캘린더 다시 반영" 도 더는 할 수 없기 때문. 대표가 다시 반영하면 다음 번에 지운다.
@@ -883,7 +1189,7 @@ export class ApplicationService {
       try {
         if (!view.approved) {
           // 한 번도 승인되지 않음 → 일정 없음
-        } else if (isClosed(view.status)) {
+        } else if (removesEvent(view.status)) {
           await this.calendar.remove(view.id);
           status = "synced";
         } else {
@@ -914,7 +1220,9 @@ export class ApplicationService {
     const o = this.opts;
     const slot = o.timeSlots.find((s) => s.id === a.timeSlotId) ?? null;
     const labels = (ids: string[], list: { id: string; label: string }[]) => ids.map((x) => labelOf(list, x)).join(", ") || "-";
-    const mark = view.cancelRequested ? `${CANCEL_MARK} ` : view.changeRequested ? `${CHANGE_MARK} ` : "";
+    // [미입금]: 입금 대기 중 (입금 확인으로 걷힌다. 오너 결정)
+    const unpaid = view.status === "approved" && view.payment.status === "awaiting" ? `${UNPAID_MARK} ` : "";
+    const mark = (view.cancelRequested ? `${CANCEL_MARK} ` : view.changeRequested ? `${CHANGE_MARK} ` : "") + unpaid;
     const no = view.id.slice(0, 8);
     // 개인정보 최소: 제목에는 번호·시간대만. 이름·연락처·부동산·입국 형태·비밀 링크는 일정에 넣지 않는다
     // (대표는 관리 화면에서 본다). 배송에 필요한 주소·맨션·호실·물품만 설명에 넣는다.
@@ -947,6 +1255,11 @@ export class ApplicationService {
       view.estimate && view.estimate.agreedVersion === view.estimate.version
         ? `견적 합계: ${yen(view.estimate.total)} (세금 포함, 세전 ${yen(view.estimate.subtotal)}, 견적 v${view.estimate.version})`
         : null,
+      // 입금 (금액·기한만. 이름·계좌는 넣지 않는다)
+      view.payment.status === "awaiting" ? `입금: 대기 (기한 ${view.payment.dueDate ?? "-"}, 청구 ${yen(view.payment.amount ?? 0)})` : null,
+      view.payment.status === "confirmed" && view.payment.paid ? `입금: 확인 (${view.payment.paid.on}, ${yen(view.payment.paid.amount)})` : null,
+      view.deliveredAt ? "납품 완료" : null,
+      view.status === "completed" ? "거래 완료" : null,
     ];
     return {
       key: view.id,

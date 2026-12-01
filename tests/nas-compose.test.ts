@@ -260,7 +260,8 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
       !/_(FILE|DIR|URL)$/.test(n) && n.split("_").some((p) => ["PASSWORD", "TOKEN", "HASH", "SECRET", "KEY"].includes(p));
     // 없어도 되는 비밀 (비어 있으면 앱이 닫힌 쪽으로 동작): KAKAO_SKILL_SECRET 이 비면 /api/kakao/skill 은 404,
     // LLM_API_KEY 는 LAN 의 Ollama·LM Studio 에는 없는 것이 보통 (tests/kakao-skill.test.ts·ai-llm.test.ts 에서 확인)
-    const OPTIONAL = new Set(["KAKAO_SKILL_SECRET", "LLM_API_KEY"]);
+    // KAKAO_LINK_KEY 가 비면 /api/kakao/account 는 503, AI 답에 상태를 붙이지 않는다 (tests/kakao-flow.test.ts)
+    const OPTIONAL = new Set(["KAKAO_SKILL_SECRET", "LLM_API_KEY", "KAKAO_LINK_KEY"]);
     const refs = [...text.matchAll(/\$\{([A-Z0-9_]+)([^A-Z0-9_])/g)].filter((m) => secretName(m[1]) && !OPTIONAL.has(m[1]));
     expect(refs.length).toBeGreaterThan(0);
     const bad = refs
@@ -473,7 +474,7 @@ describe("Tunnel 의 ingress (deploy/nas/cloudflared/ingress.yml)", () => {
   });
   it("경로 규칙의 글자 = app 의 STATIC_PATTERN 으로 만든 것 (한 곳에서만 고친다)", async () => {
     const { STATIC_PATTERN } = await import("../src/lib/public-entry.mjs");
-    expect(INGRESS_PATH).toBe(`^/((apply|my|api/kakao/skill)|${STATIC_PATTERN})?$`);
+    expect(INGRESS_PATH).toBe(`^/((apply|my|api/kakao/(skill|account))|${STATIC_PATTERN})?$`);
   });
   it("경로 규칙: 손님의 길은 맞고, 관리 화면·그 밖은 맞지 않는다 (app 의 isPublicPath 와 같은 답)", async () => {
     const { isPublicPath } = await import("../src/lib/public-entry.mjs");

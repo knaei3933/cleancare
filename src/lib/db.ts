@@ -126,7 +126,7 @@ alter table applications add column if not exists rejected_at timestamptz;
 alter table applications add column if not exists calendar_version integer;
 alter table applications drop constraint if exists applications_status_check;
 alter table applications add constraint applications_status_check
-  check (status in ('pending', 'approved', 'cancelled', 'rejected'));
+  check (status in ('pending', 'approved', 'cancelled', 'rejected', 'completed')); -- completed: v8 (거래 완료). 다시 돌려도 v8 의 행이 걸리지 않게 여기에
 alter table admin_sessions add column if not exists cred_fp text not null default '';
 
 create table if not exists login_attempts (
@@ -223,6 +223,51 @@ create table if not exists app_settings (
   value jsonb not null,
   updated_at timestamptz not null
 );
+
+-- v8 (feat/kakao-flow): 신청 번호·입금·납품·거래 완료·카카오 연결.
+--   ref_no: 짧은 신청 번호 (CC + 6자, 비밀 아님. 입금자명·채팅에서 쓴다). 예전 신청은 시작할 때 채운다 (backfillRefNos)
+--   payment_status: none(입금 흐름 전·예전 승인) / awaiting(입금 대기) / confirmed(입금 확인) / refund_pending / refunded
+--   payment_amount = 승인할 때의 견적 합계, payment_due_date = 배송일 - N일. paid_* 는 대표가 '입금 확인'에서 넣는다
+--   access_epoch: 카카오·안내 문구의 보기 링크(서명)를 한 번에 무효로 할 때 올린다 (링크 재발급)
+alter table applications add column if not exists ref_no text;
+create unique index if not exists applications_ref_no_idx on applications (ref_no);
+alter table applications add column if not exists payment_status text not null default 'none';
+alter table applications drop constraint if exists applications_payment_status_check;
+alter table applications add constraint applications_payment_status_check
+  check (payment_status in ('none', 'awaiting', 'confirmed', 'refund_pending', 'refunded'));
+alter table applications add column if not exists payment_amount integer check (payment_amount >= 0);
+alter table applications add column if not exists payment_due_date date;
+alter table applications add column if not exists paid_amount integer check (paid_amount >= 0);
+alter table applications add column if not exists paid_on date;
+alter table applications add column if not exists paid_note text;
+alter table applications add column if not exists payment_confirmed_at timestamptz;
+alter table applications add column if not exists delivered_at timestamptz;
+alter table applications add column if not exists completed_at timestamptz;
+alter table applications add column if not exists cancel_fee_amount integer check (cancel_fee_amount >= 0);
+alter table applications add column if not exists refund_amount integer check (refund_amount >= 0);
+alter table applications add column if not exists refunded_at timestamptz;
+alter table applications add column if not exists access_epoch integer not null default 1;
+
+-- 카카오 사용자와 신청의 연결. user_hash = HMAC-SHA256(botUserKey, KAKAO_LINK_KEY) (원래 키는 저장하지 않는다).
+-- 한 신청에 한 사용자, 한 사용자에 신청은 여럿 (가족 것 등). 신청이 지워지면 함께 지운다.
+create table if not exists kakao_links (
+  application_id uuid primary key references applications (id) on delete cascade,
+  user_hash text not null,
+  linked_at timestamptz not null,
+  linked_via text not null check (linked_via in ('apply_link', 'link_code'))
+);
+create index if not exists kakao_links_user_idx on kakao_links (user_hash);
+-- 한 번만 쓰는 코드. apply = 카카오의 '신청하기'가 낸 신청서 링크 (30분, user_hash 있음),
+-- link = /my 가 낸 6자리 연결 코드 (10분, application_id 있음). code_hash = sha256 (원문은 저장하지 않는다)
+create table if not exists kakao_link_codes (
+  code_hash text primary key,
+  kind text not null check (kind in ('apply', 'link')),
+  user_hash text,
+  application_id uuid references applications (id) on delete cascade,
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+create index if not exists kakao_link_codes_exp_idx on kakao_link_codes (expires_at);
 
 -- 개발용 가짜 캘린더 (실제 Google 에 연결하기 전 화면 확인용)
 create table if not exists dev_calendar_events (

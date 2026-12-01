@@ -227,11 +227,12 @@ describe("예전 신청 (form-v3 전: 연락처 한 칸·오토록 없음·부�
 
 describe("시트: 열을 늘리지 않고 기존 칸에 함께 (본번 시트의 머리글 그대로)", () => {
   it("form-v3 는 머리글을 늘리지 않았다 (37개 + 나중의 견적 열 2개 + 렌탈 기간 1개만, 모두 addable)", () => {
-    expect(HEADER).toHaveLength(40);
-    expect(HEADER.slice(37)).toEqual(["견적 상태", "견적 합계 (세금 포함)", "렌탈 기간"]);
+    // feat/kakao-flow 가 오른쪽 끝에 8열(신청 번호·입금·납품·카카오 연결, 모두 addable)을 더했다. form-v3 의 40열은 그대로
+    expect(HEADER).toHaveLength(48);
+    expect(HEADER.slice(37, 40)).toEqual(["견적 상태", "견적 합계 (세금 포함)", "렌탈 기간"]);
     expect(HEADER).toContain("연락처");
     expect(HEADER).toContain("엘리베이터");
-    expect(HEADER.some((h) => /카카오|오토록|전화/.test(h))).toBe(false);
+    expect(HEADER.slice(0, 40).some((h) => /카카오|오토록|전화/.test(h))).toBe(false);
   });
 
   it("새 신청: 연락처 = 카카오톡 ID / 전화, 엘리베이터 = 있음, 오토록 있음", async () => {

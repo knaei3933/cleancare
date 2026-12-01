@@ -9,6 +9,7 @@ import path from "node:path";
 import next from "next";
 import { entryConfig, makeEntryHandler } from "./src/lib/entry-server.mjs";
 import { customerActionIds } from "./src/lib/public-entry.mjs";
+import { makeAccessVerifier } from "./src/lib/cf-access.mjs";
 
 const dev = process.argv.includes("--dev");
 const hostname = process.env.HOST ?? "127.0.0.1";
@@ -32,11 +33,15 @@ function loadCustomerActions() {
   }
 }
 const publicCfg = cfg.public ? { hostname: cfg.public.hostname, actionIds: loadCustomerActions() } : null;
+// Cloudflare Access (CF_ACCESS_TEAM_DOMAIN · CF_ACCESS_AUD): 사내 입구에서 LAN 밖의 요청은 Access JWT 가 맞을 때만
+const access = cfg.access ? { cfg: cfg.access, verify: makeAccessVerifier(cfg.access) } : null;
 
 http
-  .createServer(makeEntryHandler(handle, { kind: "internal", hops: cfg.internal.hops, publicCfg }))
+  .createServer(makeEntryHandler(handle, { kind: "internal", hops: cfg.internal.hops, publicCfg, access }))
   .listen(cfg.internal.port, hostname, () => {
-    console.log(`> ready on http://${hostname}:${cfg.internal.port} (internal entry, trusted proxy hops: ${cfg.internal.hops})`);
+    console.log(
+      `> ready on http://${hostname}:${cfg.internal.port} (internal entry, trusted proxy hops: ${cfg.internal.hops}${access ? ", cloudflare access: on (outside the LAN needs a valid Access JWT)" : ""})`,
+    );
   });
 
 if (cfg.public && publicCfg) {

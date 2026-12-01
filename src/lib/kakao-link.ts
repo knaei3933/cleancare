@@ -1,0 +1,144 @@
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import type { Db } from "./db";
+import { hashToken } from "./crypto";
+import { REF_RE } from "./flow";
+
+/**
+ * 카카오 사용자와 신청을 잇는 것 (feat/kakao-flow, 설계 §4.1·§6).
+ *
+ * - 카카오의 사용자 키(botUserKey)는 저장하지 않는다. HMAC-SHA256(KAKAO_LINK_KEY) 한 값(user_hash)만.
+ * - 잇는 길은 둘뿐 (남이 알 수 있는 신청 번호·이름·전화로는 잇지 않는다):
+ *   1) 카카오의 '신청하기' → 스킬이 낸 한 번용 신청서 링크 (/apply#k=, 30분) 로 낸 신청
+ *   2) /my(진짜 링크로 연 사람)가 낸 6자리 연결 코드 (10분, 한 번) 를 자기 카카오에서 친 때
+ * - 보기 링크 (/my#v=): 카카오의 '내 신청'·대표의 안내 문구에 넣는 링크. 신청 번호·기한·세대(access_epoch)에 HMAC 서명.
+ *   이 링크로는 보기와 견적 동의만 (취소·변경은 /my 의 원래 링크로. 오너 결정). 링크를 다시 만들면 세대가 올라 모두 무효.
+ */
+
+export const LINK_KEY_MIN_CHARS = 32;
+export const APPLY_CODE_TTL_MS = 30 * 60_000;
+export const LINK_CODE_TTL_MS = 10 * 60_000;
+/** 카카오 '내 신청' 카드의 보기 링크 (설계: 2시간) */
+export const VIEW_TTL_KAKAO_MS = 2 * 3600_000;
+/** 대표가 복사해 1:1 채팅에 붙이는 안내 문구의 보기 링크 (채팅은 늦게 읽으므로 7일) */
+export const VIEW_TTL_NOTICE_MS = 7 * 24 * 3600_000;
+
+export type LinkKey = { key: string } | { key: null; tooShort: boolean };
+
+/** KAKAO_LINK_KEY: 32자 이상. 없으면(또는 짧으면) 카카오 연결 기능은 꺼진다 (스킬은 503). 값은 어디에도 찍지 않는다 */
+export function linkKeyFromEnv(env: Record<string, string | undefined>): LinkKey {
+  const v = env.KAKAO_LINK_KEY?.trim() ?? "";
+  if (v.length >= LINK_KEY_MIN_CHARS) return { key: v };
+  return { key: null, tooShort: v.length > 0 };
+}
+
+const hmac = (key: string, msg: string) => createHmac("sha256", key).update(msg, "utf8").digest();
+
+/** botUserKey → 저장하는 값 */
+export function kakaoUserHash(key: string, botUserKey: string): string {
+  return hmac(key, `kakao-user:${botUserKey}`).toString("hex");
+}
+
+/** 카카오가 주는 사용자 키의 모양 (설계 §2.2: 70자까지). 아니면 null */
+export function botUserKeyOf(v: unknown): string | null {
+  return typeof v === "string" && v.length >= 1 && v.length <= 128 && !/[\s\u0000-\u001f]/.test(v) ? v : null;
+}
+
+// ───────── 한 번용 코드 ─────────
+
+/** 카카오 '신청하기' → 신청서 링크의 코드 (/apply#k=…). 그 카카오 사용자에 묶인다 */
+export async function issueApplyCode(db: Db, userHash: string, now: Date): Promise<string> {
+  const code = randomBytes(32).toString("base64url");
+  await db.query("delete from kakao_link_codes where expires_at < $1", [new Date(now.getTime() - 24 * 3600_000)]);
+  await db.query("insert into kakao_link_codes (code_hash, kind, user_hash, expires_at) values ($1, 'apply', $2, $3)", [
+    hashToken(`apply:${code}`),
+    userHash,
+    new Date(now.getTime() + APPLY_CODE_TTL_MS),
+  ]);
+  return code;
+}
+
+/**
+ * /my 의 '카카오톡 연결' → 6자리 연결 코드. 한 신청에 살아 있는 코드는 하나 (새로 만들면 앞의 것은 지운다).
+ * 다른 신청의 살아 있는 코드와 겹치면 다시 뽑는다.
+ */
+export async function issueLinkCode(db: Db, applicationId: string, now: Date): Promise<{ code: string; expiresAt: Date }> {
+  const expiresAt = new Date(now.getTime() + LINK_CODE_TTL_MS);
+  return db.transaction(async (tx) => {
+    await tx.query("delete from kakao_link_codes where (kind = 'link' and application_id = $1 and used_at is null) or expires_at < $2", [
+      applicationId,
+      new Date(now.getTime() - 24 * 3600_000),
+    ]);
+    for (let i = 0; i < 20; i++) {
+      const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+      const h = hashToken(`link:${code}`);
+      const [hit] = await tx.query<{ expires_at: Date; used_at: Date | null }>("select expires_at, used_at from kakao_link_codes where code_hash = $1", [h]);
+      if (hit && hit.used_at === null && hit.expires_at > now) continue;
+      if (hit) await tx.query("delete from kakao_link_codes where code_hash = $1", [h]);
+      await tx.query("insert into kakao_link_codes (code_hash, kind, application_id, expires_at) values ($1, 'link', $2, $3)", [h, applicationId, expiresAt]);
+      return { code, expiresAt };
+    }
+    throw new Error("연결 코드를 만들지 못했습니다");
+  });
+}
+
+export type RedeemResult = { ok: true; applicationId: string; already: boolean } | { ok: false; reason: "BAD_CODE" | "TAKEN" };
+
+/**
+ * 카카오에서 친 6자리 → 그 사용자와 신청을 잇는다 (한 번만, 10분 안).
+ * 이미 다른 카카오 사용자에 이어진 신청이면 TAKEN (대표에게 문의. 덮어쓰지 않는다)
+ */
+export async function redeemLinkCode(db: Db, code: string, userHash: string, now: Date): Promise<RedeemResult> {
+  if (!/^\d{6}$/.test(code)) return { ok: false, reason: "BAD_CODE" };
+  return db.transaction(async (tx): Promise<RedeemResult> => {
+    const [c] = await tx.query<{ application_id: string }>(
+      `update kakao_link_codes set used_at = $2, user_hash = $3
+       where code_hash = $1 and kind = 'link' and used_at is null and expires_at > $2 and application_id is not null returning application_id`,
+      [hashToken(`link:${code}`), now, userHash],
+    );
+    if (!c) return { ok: false, reason: "BAD_CODE" };
+    const [cur] = await tx.query<{ user_hash: string }>("select user_hash from kakao_links where application_id = $1 for update", [c.application_id]);
+    if (cur && cur.user_hash === userHash) return { ok: true, applicationId: c.application_id, already: true };
+    if (cur) return { ok: false, reason: "TAKEN" };
+    await tx.query("insert into kakao_links (application_id, user_hash, linked_at, linked_via) values ($1, $2, $3, 'link_code')", [c.application_id, userHash, now]);
+    return { ok: true, applicationId: c.application_id, already: false };
+  });
+}
+
+/** 연결 끊기 (/my 의 '카카오톡 연결 해제'). 끊은 것이 있으면 true */
+export async function unlinkKakao(db: Db, applicationId: string): Promise<boolean> {
+  return (await db.query("delete from kakao_links where application_id = $1 returning application_id", [applicationId])).length > 0;
+}
+
+// ───────── 보기 링크 (서명) ─────────
+
+/**
+ * 모양: <신청 번호>.<기한(초, 36진)>.<서명 32자>   예: CC7K3M2A.t1abc0.Xyz…
+ * 서명 = HMAC(KAKAO_LINK_KEY, "view|번호|세대|기한") 의 앞 24바이트 (base64url 32자)
+ */
+export function signViewToken(key: string, refNo: string, epoch: number, expiresAt: Date): string {
+  const exp = Math.floor(expiresAt.getTime() / 1000).toString(36);
+  return `${refNo}.${exp}.${viewMac(key, refNo, epoch, exp)}`;
+}
+
+function viewMac(key: string, refNo: string, epoch: number, exp: string): string {
+  return hmac(key, `view|${refNo}|${epoch}|${exp}`).subarray(0, 24).toString("base64url");
+}
+
+export const VIEW_TOKEN_RE = /^CC[0-9A-Z]{6}\.[0-9a-z]{1,10}\.[A-Za-z0-9_-]{32}$/;
+
+/** 모양만 풀기 (DB 를 보기 전). 기한이 지났으면 expired */
+export function parseViewToken(raw: unknown, now: Date): { refNo: string; exp: string; mac: string; expired: boolean } | null {
+  if (typeof raw !== "string" || !VIEW_TOKEN_RE.test(raw)) return null;
+  const [refNo, exp, mac] = raw.split(".");
+  if (!REF_RE.test(refNo)) return null;
+  const expMs = parseInt(exp, 36) * 1000;
+  if (!Number.isFinite(expMs)) return null;
+  return { refNo, exp, mac, expired: expMs <= now.getTime() };
+}
+
+/** 서명이 맞는가 (지금 세대로). 시간이 일정한 비교 */
+export function viewMacMatches(key: string, t: { refNo: string; exp: string; mac: string }, epoch: number): boolean {
+  const want = Buffer.from(viewMac(key, t.refNo, epoch, t.exp));
+  const got = Buffer.from(t.mac);
+  return want.length === got.length && timingSafeEqual(want, got);
+}

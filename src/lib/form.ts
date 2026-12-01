@@ -39,5 +39,8 @@ export type FormState = {
   values?: RawForm;
   /** 새 신청일 때만: 비밀 링크용 토큰 (화면에 한 번 보여 준다) */
   token?: string;
+  /** 새 신청일 때만: 신청 번호 (CC…)와 카카오톡에 이어졌는가 (카카오의 '신청하기' 링크로 낸 때) */
+  refNo?: string;
+  kakaoLinked?: boolean;
   version?: number;
 };

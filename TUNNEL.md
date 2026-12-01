@@ -35,7 +35,7 @@
 Cloudflare 계정·도메인은 이미 있습니다. 터널 `cleancare` 의 작성과 DNS 등록은 작업자가 합니다.
 
 1. 터널 `cleancare` 를 만들고, Public hostname 을 **하나만**: 공개 이름(예 `apply.example.jp`), Service `HTTP` · `cleancare-app:3331` (3330 이 아닙니다), Path 는 아래 한 줄 그대로 (손님의 길만 통과. 원본 `deploy/nas/cloudflared/ingress.yml`)
-   `^/((apply|my|api/kakao/skill)|_next/static/(chunks/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*|chunks/app/(apply|my|_not-found)(/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*)+|chunks/app/(layout|page)-[A-Za-z0-9_~-][A-Za-z0-9_~.-]*|(css|media)(/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*)+|[A-Za-z0-9_~-][A-Za-z0-9_~.-]*/_(build|ssg)Manifest\.js))?$`
+   `^/((apply|my|api/kakao/(skill|account))|_next/static/(chunks/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*|chunks/app/(apply|my|_not-found)(/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*)+|chunks/app/(layout|page)-[A-Za-z0-9_~-][A-Za-z0-9_~.-]*|(css|media)(/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*)+|[A-Za-z0-9_~-][A-Za-z0-9_~.-]*/_(build|ssg)Manifest\.js))?$`
 2. 토큰을 대표님께 전하고, 위 "1. 토큰 파일" 을 해 받습니다.
 3. NAS 의 SSH 에서 `docker version --format '{{.Server.Version}}'` 이 **28 이상**인지 봅니다 (옛 Docker 는 사무실 PC 가 공개 입구 3331 에 바로 닿을 수 있습니다). 낮으면 멈춥니다.
 4. `deploy/nas/.env` 에 `PUBLIC_BASE_URL=https://<공개 이름>` (https 만, 경로 없이) 과 `COMPOSE_PROFILES=tunnel`. `APP_BASE_URL` 은 그대로 (관리 화면 링크는 사내 주소).

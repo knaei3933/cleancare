@@ -16,6 +16,14 @@ import { retryCalendar } from "../actions";
 import { EstimatePanel } from "./EstimatePanel";
 import { estimateStage } from "@/src/lib/applications";
 import { LEGACY_TERM, loadPrices, termLabelOf, termPrices } from "@/src/lib/estimate";
+import { FlowPanel } from "./FlowPanel";
+import { NoticePanel } from "./NoticePanel";
+import { noticesFor } from "@/src/lib/kakao-notice";
+import { loadBank } from "@/src/lib/bank";
+import { linkKeyFromEnv, signViewToken } from "@/src/lib/kakao-link";
+import { customerOrigin } from "@/src/lib/server";
+import { FLOW_LABEL } from "@/src/lib/flow";
+import { todayIn } from "@/src/lib/dates";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +46,20 @@ const ACTION_LABELS: Record<string, string> = {
   estimate_agreed: "고객이 견적에 동의",
   estimate_stale: "고객 변경으로 견적을 다시 봐야 함",
   estimate_inquiry: "고객이 견적에 문의",
+  payment_confirmed: "대표가 입금 확인",
+  delivered: "대표가 납품 완료",
+  completed: "대표가 거래 완료",
+  refunded: "대표가 환불 완료",
+  kakao_linked: "카카오톡과 연결",
+  kakao_unlinked: "카카오톡 연결 해제",
+  kakao_agree_reply: "카카오톡에서 동의 답을 보냄",
 };
+
+/** 안내 문구의 보기 링크의 기한: 오늘(UTC)의 시작 + 8일 → 같은 날에 다시 열어도 같은 링크 (복사한 뒤 새로고침해도 그대로) */
+function noticeExpiry(now: Date): Date {
+  const day = 24 * 3600_000;
+  return new Date(Math.floor(now.getTime() / day) * day + 8 * day);
+}
 
 /** 일본 시간 YYYY-MM-DD HH:mm (서버의 ICU 언어 데이터에 기대지 않음) */
 const fmt = (d: Date) => {
@@ -56,13 +77,21 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
   const { svc, db } = await ctx();
   const app = await svc.getForAdmin(id);
   if (!app) notFound();
-  const [draft, prices, inquiries] = await Promise.all([svc.draftEstimateFor(id), loadPrices(db), svc.estimateInquiries(id)]);
+  const [draft, prices, inquiries, bank] = await Promise.all([svc.draftEstimateFor(id), loadPrices(db), svc.estimateInquiries(id), loadBank(db)]);
   const stage = estimateStage(app);
   const history = await svc.history(id);
   const wasUnseen = app.adminAttention;
   if (app.adminAttention) await svc.markSeen(id);
   const o = loadOptions();
   const d = app.data;
+  const now = new Date();
+  const today = todayIn(o.delivery.timeZone, now);
+  const linkKey = linkKeyFromEnv(process.env).key;
+  const origin = customerOrigin();
+  const noticeUrl = linkKey && origin && app.refNo ? `${origin}/my#v=${signViewToken(linkKey, app.refNo, app.accessEpoch, noticeExpiry(now))}` : null;
+  const notices = noticesFor(app, { bank, viewUrl: noticeUrl, options: o });
+  const overdue = app.stage === "payment_awaiting" && !!app.payment.dueDate && app.payment.dueDate < today;
+  const inFlow = app.payment.status !== "none" || app.deliveredAt !== null || app.status === "completed";
   const names = (ids: string[], list: { id: string; label: string }[]) => ids.map((x) => labelOf(list, x)).join(", ") || "없음";
   const yn = (b: boolean) => (b ? "있음" : "없음");
   const display = (k: keyof ApplicationData, v: unknown): string => {
@@ -86,8 +115,18 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
         <StatusBadge app={app} />
         <CalendarBadge app={app} />
         {wasUnseen && <span className="new-flag">새 소식</span>}
+        <span className="ref-chip">{app.refNo}</span>
+        <span className="muted">{FLOW_LABEL[app.stage]}</span>
+        {app.kakaoLinked && <span className="cal cal-ok">카카오 연결됨</span>}
       </div>
       <h1>{d.name}</h1>
+      {overdue && (
+        <div className="banner banner-error overdue-banner" role="alert">
+          <p>
+            입금 기한({app.payment.dueDate})이 지났습니다. 고객에게 연락해 주세요 (자동으로 취소하지 않습니다).
+          </p>
+        </div>
+      )}
 
       {app.status === "cancelled" && app.cancelledAt && (
         <div className="banner banner-error">
@@ -214,7 +253,32 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
 
         <aside className="side">
           {app.cancelRequested && app.cancelRequestedAt && (
-            <CancelRequestPanel id={app.id} version={app.version} requestedAt={fmt(app.cancelRequestedAt)} hasEvent={!!app.approved} fee={app.cancelFee} />
+            <CancelRequestPanel
+              id={app.id}
+              version={app.version}
+              requestedAt={fmt(app.cancelRequestedAt)}
+              hasEvent={!!app.approved}
+              fee={app.cancelFee}
+              paid={app.payment.status === "confirmed" ? (app.payment.paid?.amount ?? 0) : null}
+            />
+          )}
+          <NoticePanel notices={notices} />
+          {inFlow && (
+            <FlowPanel
+              id={app.id}
+              version={app.version}
+              stage={app.stage}
+              stageLabel={FLOW_LABEL[app.stage]}
+              refNo={app.refNo}
+              amount={app.payment.amount}
+              dueDate={app.payment.dueDate}
+              overdue={overdue}
+              today={today}
+              paid={app.payment.paid ? { amount: app.payment.paid.amount, on: app.payment.paid.on, note: app.payment.paid.note } : null}
+              refundAmount={app.payment.refundAmount}
+              refundPending={app.payment.status === "refund_pending"}
+              cancelRequested={app.cancelRequested}
+            />
           )}
           {(app.estimate || (app.status === "pending" && !app.cancelRequested)) && draft && (
             <EstimatePanel
@@ -304,11 +368,11 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             </section>
           )}
 
-          {(app.status === "pending" || app.status === "approved") && (
+          {(app.status === "pending" || app.status === "approved") && !app.deliveredAt && (
             <RejectPanel id={app.id} version={app.version} hasEvent={!!app.approved} />
           )}
 
-          {app.status !== "cancelled" && app.status !== "rejected" && <ReissueLink id={app.id} origin={customerLinkOrigin(process.env)} />}
+          {app.status !== "cancelled" && app.status !== "rejected" && app.status !== "completed" && <ReissueLink id={app.id} origin={customerLinkOrigin(process.env)} />}
 
           <section className="sheet">
             <h2>기록</h2>

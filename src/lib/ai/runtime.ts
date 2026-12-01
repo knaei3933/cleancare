@@ -24,7 +24,17 @@ export function validateAiEnv(env: Record<string, string | undefined> = process.
   rateSettingsFromEnv(env); // SUBMIT_LIMIT_* · KAKAO_RATE_* · KAKAO_AUTH_FAIL_*
 }
 
-type Limiters = { draft: RateLimiter; kakao: RateLimiter; kakaoTotal: RateLimiter; kakaoAuthFail: RateLimiter };
+type Limiters = {
+  draft: RateLimiter;
+  kakao: RateLimiter;
+  kakaoTotal: RateLimiter;
+  kakaoAuthFail: RateLimiter;
+  /** 카카오 '신청 연결'의 6자리를 틀린 횟수 (feat/kakao-flow): 사용자마다 10분에 5번, 모두 합쳐 10분에 50번 */
+  linkFailUser: RateLimiter;
+  linkFailTotal: RateLimiter;
+  /** 카카오 전용 블록(/api/kakao/account): DB 만 보므로 AI 보다 넉넉히, 손님 1명당 1분에 20번 */
+  kakaoAccount: RateLimiter;
+};
 const g = globalThis as unknown as { __aiLimiters?: Limiters };
 
 /**
@@ -51,6 +61,9 @@ export function aiRuntime(env: Record<string, string | undefined> = process.env,
       kakao: new RateLimiter(r.kakaoPerUserPerMinute, 60_000),
       kakaoTotal: new RateLimiter(r.kakaoTotalPerMinute, 60_000),
       kakaoAuthFail: new RateLimiter(r.kakaoAuthFailPer10Minutes, 10 * 60_000),
+      linkFailUser: new RateLimiter(5, 10 * 60_000),
+      linkFailTotal: new RateLimiter(50, 10 * 60_000),
+      kakaoAccount: new RateLimiter(20, 60_000),
     };
   }
   return { reply: { llm, faq: () => fillFaq(loadFaq(faqFile), applyUrl), applyUrl }, kakao: kakaoConfigFromEnv(env), limiters: g.__aiLimiters };

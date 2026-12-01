@@ -7,9 +7,11 @@ import { normalizePostalCode } from "@/src/lib/validation";
 export async function submitApplication(prev: FormState, fd: FormData): Promise<FormState> {
   const { svc } = await ctx();
   const raw = formToRaw(fd);
-  const res = await svc.submit(raw, { source: await clientSource() });
+  // 카카오의 '신청하기'가 낸 링크(/apply#k=…)의 코드. 화면이 # 뒤에서 읽어 숨은 칸으로 보낸다 (서버가 모양·기한·한 번만을 본다)
+  const k = fd.get("$kakao");
+  const res = await svc.submit(raw, { source: await clientSource(), kakaoApplyCode: typeof k === "string" && k.length <= 64 ? k : undefined });
   if (!res.ok) return { seq: prev.seq + 1, ok: false, message: res.message, errors: res.errors, values: raw };
-  return { seq: prev.seq + 1, ok: true, token: res.token };
+  return { seq: prev.seq + 1, ok: true, token: res.token, refNo: res.refNo, kakaoLinked: res.kakaoLinked };
 }
 
 export type PostalLookupResult =

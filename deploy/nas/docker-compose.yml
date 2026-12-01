@@ -75,6 +75,15 @@ services:
       KAKAO_BOT_ID: ${KAKAO_BOT_ID:-}
       # 카카오 자동 답은 faq-only 뿐 (FAQ 의 문장만). llm 은 시작할 때 거절한다 (AI 가 쓴 답은 관리 화면의 초안에만)
       KAKAO_REPLY_MODE: ${KAKAO_REPLY_MODE:-faq-only}
+      # feat/kakao-flow: 카카오 사용자와 신청을 잇는 열쇠 (32자 이상. 비면 /api/kakao/account 는 503, AI 답에 상태를 붙이지 않는다)
+      KAKAO_LINK_KEY: ${KAKAO_LINK_KEY:-}
+      # 입금 기한 = 배송일의 N일 전 (기본 3)
+      PAYMENT_DUE_DAYS_BEFORE: ${PAYMENT_DUE_DAYS_BEFORE:-}
+      # 관리 화면을 Cloudflare Access 뒤에서 열 때 (둘 다 적으면 켜짐. 비우면 지금과 같다).
+      # 켜면 사내 LAN(ADMIN_LAN_CIDRS) 밖·Cloudflare 를 거친 요청은 Access 의 JWT 가 맞을 때만 사내 입구 3330 을 지난다
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
+      ADMIN_LAN_CIDRS: ${ADMIN_LAN_CIDRS:-10.10.10.0/24}
     volumes:
       # Google 서비스 계정 키(JSON)를 둘 NAS 의 폴더 (권한 600). 키 경로는 /run/intake-secrets/<파일 이름>
       - ${SECRETS_DIR:-./secrets}:/run/intake-secrets:ro

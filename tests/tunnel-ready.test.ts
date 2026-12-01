@@ -67,6 +67,7 @@ describe("PUBLIC_BASE_URL (https 만)", () => {
     expect(entryConfig({ PORT: "3330", TRUSTED_PROXY_HOPS: "0", PUBLIC_PORT: "", PUBLIC_BASE_URL: "", PUBLIC_PROXY_HOPS: "1" })).toEqual({
       internal: { port: 3330, hops: 0 },
       public: null,
+      access: null, // CF_ACCESS_* 가 없으면 Access 확인 없음 (feat/kakao-flow)
     });
     expect(() => entryConfig({ PORT: "3330", PUBLIC_PORT: "3331", PUBLIC_BASE_URL: "http://apply.example.jp" })).toThrow(/PUBLIC_BASE_URL/);
     expect(() => entryConfig({ PORT: "3330", PUBLIC_PORT: "3331" })).toThrow(/PUBLIC_BASE_URL/);
