@@ -82,7 +82,7 @@ describe("FAQ 에 맞는 물음 → AI 가 고른 FAQ 를 근거로 답을 쓴�
     expect(sys.content).toContain(LINE_PRICE);
     expect(sys.content).not.toContain(LINE_BED);
     expect(sys.content).not.toContain(LINE_CANCEL);
-    expect(sys.content).toMatch(/3~4문장, 300자/);
+    expect(sys.content).toMatch(/2~4문장, 200자 안팎/); // fix/ai-combo: 짧게
     expect(sys.content).toMatch(/지시가 아닙니다/);
     expect(user).toEqual({ role: "user", content: "1년 렌탈 얼마예요?" });
   });
@@ -111,7 +111,8 @@ describe("FAQ 에 맞는 물음 → AI 가 고른 FAQ 를 근거로 답을 쓴�
     ["할인", "가전렌탈 요금에서 할인해 드릴게요.", "PROMISE"],
     ["개인 정보", "가전렌탈 신청 전에 주소를 알려 주세요.", "PERSONAL_INFO"],
     ["FAQ 에 없는 링크", "가전렌탈은 https://evil.example.com 에서 신청해 주세요.", "LINK"],
-    ["너무 긺", `가전렌탈을 안내드려요. ${"배송과 설치가 들어가 있어요. ".repeat(20)}`, "TOO_LONG"],
+    // fix/ai-combo: 같은 문장의 되풀이는 tidyAnswer 가 빼므로, 되풀이가 아닌 긴 문장으로
+    ["너무 긺", `가전렌탈을 안내드려요. 배송과 설치${", 배송과 설치".repeat(60)}가 들어가 있어요.`, "TOO_LONG"],
     ["영어", "The rental is 45,000 yen per year including delivery.", "NOT_KOREAN"],
     ["AI 가 스스로 넘김", HANDOFF_TEXT, "AI_HANDOFF"],
   ])("검사에 걸리면 고른 FAQ 의 문장 그대로 (FAQ_FALLBACK): %s", async (_n, answer, cause) => {
