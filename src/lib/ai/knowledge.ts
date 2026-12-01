@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { foldDigits, normalizeText } from "./normalize";
 import { publicHostnameFromEnv } from "../public-entry.mjs";
-import { fillItemPrices } from "./item-prices";
+import { fillItemPrices, fillPriceSlots } from "./item-prices";
+import type { PriceSettings } from "../estimate";
 
 /** 대표님이 고치는 FAQ 파일. AI_FAQ_FILE 로 바꿀 수 있다 (기본: <앱 폴더>/content/ai/faq-ko.md) */
 export function faqPathFromEnv(env: Record<string, string | undefined>, cwd: string): string {
@@ -88,10 +89,12 @@ export function applyUrlFromEnv(env: Record<string, string | undefined>): string
 }
 
 /** FAQ 의 {{ITEM_PRICES}} 를 품목 목록으로, {{APPLY_URL}} 을 한 문장으로 (주소가 없으면 카카오톡 채팅 안내 문장). AI·카카오 자동 답에 가기 전에 부른다 */
-export function fillFaq(faq: string, applyUrl: string | null): string {
+export function fillFaq(faq: string, applyUrl: string | null, prices?: PriceSettings): string {
   const sentence = applyUrl ? applyUrlSentence(applyUrl) : APPLY_URL_FALLBACK;
-  // fix/ai-items: {{ITEM_PRICES}} → 추가렌탈·가구렌탈의 품목마다의 값 (신청서·견적의 표에서. item-prices.ts)
-  return fillItemPrices(faq).replace(APPLY_URL_MARK_RE, () => sentence);
+  // fix/ai-items: {{ITEM_PRICES}} → 추가렌탈·가구렌탈의 품목마다의 값, {{PRICE:…}} → 그 금액 (item-prices.ts).
+  // REVIEW-ai-items M1: 값은 신청서·견적과 같은 가격 설정 (prices = loadPrices(db), ai/prices.ts). 없으면 처음 값
+  const filled = prices ? fillItemPrices(fillPriceSlots(faq, prices), prices.addons) : fillItemPrices(fillPriceSlots(faq));
+  return filled.replace(APPLY_URL_MARK_RE, () => sentence);
 }
 
 const MULT: Record<string, number> = { 만: 10000, 万: 10000, 천: 1000, 千: 1000, 백: 100, 百: 100 };

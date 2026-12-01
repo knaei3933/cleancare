@@ -1,12 +1,13 @@
 import { findAddon, qtyMaxOf } from "../addons";
 import { loadOptions } from "../config";
-import { DEFAULT_PRICES, type Tier } from "../estimate";
+import { DEFAULT_PRICES, type PriceSettings, type Tier } from "../estimate";
 import { faqForPrompt, numberSpans } from "./knowledge";
 import { compactKey, normalizeText } from "./normalize";
 
 /**
  * fix/ai-combo: 여러 품목·여러 개의 값을 묻는 물음 ("침대 밑 수납함 3개랑 전등 하나 빌리면 얼마예요?").
- * 서버가 물음에서 품목과 개수를 읽고, 값의 표(estimate.ts DEFAULT_PRICES — 새 값을 만들지 않는다)로 품목마다의 값과 합계를 계산한다.
+ * 서버가 물음에서 품목과 개수를 읽고, 값의 표로 품목마다의 값과 합계를 계산한다 (새 값을 만들지 않는다).
+ * 값의 표 = 신청서·견적과 같은 가격 설정 (REVIEW-ai-items M1: prices = loadPrices(db). 없으면 estimate.ts DEFAULT_PRICES).
  * 값의 표의 값이 FAQ 의 그 품목의 값과 같을 때만 쓴다 (FAQ 와 다르면 계산하지 않고 보통의 길로).
  * 손님 글은 저장하지도, 로그에 찍지도 않는다.
  */
@@ -173,7 +174,7 @@ const topic = (name: string) => {
  * - 한 품목 1개 (지금의 FAQ 답으로 된다), 여러 품목인데 값도 수도 묻지 않음
  * - 값이 FAQ 와 다름 (FAQ 의 세금·상담의 문장이 없음 포함)
  */
-export function readCombo(customerText: string, faq: string): Combo | null {
+export function readCombo(customerText: string, faq: string, prices: PriceSettings = DEFAULT_PRICES): Combo | null {
   const key = normalizeText(customerText).toLowerCase().replace(/\s+/g, "");
   if (!key || SWAP_RE.test(key) || MONTHLY_RE.test(key) || NOT_RENTAL_RE.test(key)) return null;
   const lines = faqLines(faq);
@@ -272,7 +273,7 @@ export function readCombo(customerText: string, faq: string): Combo | null {
     else vague = true;
   }
 
-  const unitOf = (id: string): number | null => (Object.hasOwn(DEFAULT_PRICES.addons, id) ? (DEFAULT_PRICES.addons[id] ?? null) : null);
+  const unitOf = (id: string): number | null => (Object.hasOwn(prices.addons, id) ? (prices.addons[id] ?? null) : null);
   for (const id of ids) {
     const def = ITEMS.find((d) => d.id === id)!;
     const unit = unitOf(id);
@@ -285,7 +286,7 @@ export function readCombo(customerText: string, faq: string): Combo | null {
   const hasBase = spans.some((x) => x.id === "base");
   let base: Record<Tier, number> | null = null;
   if (hasBase) {
-    const b = DEFAULT_BASE_1Y;
+    const b = base1y(prices);
     if (!b || !baseAgrees(lines, b)) return null;
     base = b;
   }
@@ -362,12 +363,12 @@ export const CONSULT_SENTENCE = "에어컨 렌탈은 금액이 정해져 있지 
 export const CONSULT_TOTAL_NOTE = "에어컨이 들어가므로 합계는 상담으로 확정됩니다.";
 
 /** 가전렌탈 1년의 기본 요금 (값의 표에 셋 다 있을 때만) */
-const DEFAULT_BASE_1Y = ((): Record<Tier, number> | null => {
-  const b = DEFAULT_PRICES.terms["1y"]?.base;
+function base1y(prices: PriceSettings): Record<Tier, number> | null {
+  const b = prices.terms["1y"]?.base;
   return b && b.non_affiliate != null && b.affiliate != null && b.affiliate_review != null
     ? { non_affiliate: b.non_affiliate, affiliate: b.affiliate, affiliate_review: b.affiliate_review }
     : null;
-})();
+}
 
 /**
  * fix/ai-items: 글(compactKey 의 모양) 속의 품목 (긴 찾는 말부터, 겹치지 않게). 남은 글도 돌려준다 (items.ts 가 물음의 모양을 본다)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import path from "node:path";
-import { allowedAmounts, faqForPrompt, loadFaq } from "../src/lib/ai/knowledge";
+import { allowedAmounts, faqForPrompt, fillFaq, loadFaq } from "../src/lib/ai/knowledge";
 import { buildSystemPrompt, checkAnswer, HANDOFF_TEXT, screenInput } from "../src/lib/ai/policy";
 
 /** 테스트용 가상의 FAQ (실제 요금 아님) */
@@ -18,7 +18,9 @@ describe("knowledge (FAQ 파일)", () => {
   it("저장소의 content/ai/faq-ko.md 를 읽는다 (한국어, 요금·답변 시간은 채움, 신청서 링크는 {{APPLY_URL}} 로 앱이 채움)", () => {
     const f = loadFaq(path.resolve(import.meta.dirname, "..", "content/ai/faq-ko.md"));
     expect(f).toContain("## 요금");
-    expect(f).toContain("45,000엔");
+    // REVIEW-ai-items M1: /admin/prices 에 칸이 있는 금액은 자리({{PRICE:…}})로 적고 앱이 채운다 (손으로 적은 금액은 /admin/prices 에 칸이 없는 것)
+    expect(f).toContain("{{PRICE:term.1y.base.non_affiliate}}");
+    expect(fillFaq(f, null)).toContain("45,000엔");
     expect(f).toContain("{{APPLY_URL}}");
     expect(faqForPrompt(f)).not.toContain("(여기에");
   });

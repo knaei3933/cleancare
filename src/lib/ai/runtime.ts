@@ -4,6 +4,7 @@ import { llmConfigFromEnv, type LlmConfig } from "./llm";
 import { RateLimiter } from "./rate-limit";
 import type { ReplyDeps } from "./reply";
 import { rateSettingsFromEnv } from "../rate-settings";
+import type { PriceSettings } from "../estimate";
 
 /** 관리 화면: 대표 1명당 1분에 이만큼 */
 export const DRAFT_PER_MINUTE = 10;
@@ -41,7 +42,7 @@ const g = globalThis as unknown as { __aiLimiters?: Limiters };
  * 환경 변수에서 AI 의 설정을 만든다 (부를 때마다 읽는다. 값이 작아 부담이 없다).
  * LLM 설정이 잘못되었으면(주소 형식 등) "설정 없음"으로 다루고, 이유만 로그에 남긴다 (값은 남기지 않는다).
  */
-export function aiRuntime(env: Record<string, string | undefined> = process.env, cwd = process.cwd()): {
+export function aiRuntime(env: Record<string, string | undefined> = process.env, cwd = process.cwd(), prices?: PriceSettings): {
   reply: ReplyDeps;
   kakao: KakaoConfig;
   limiters: Limiters;
@@ -66,5 +67,6 @@ export function aiRuntime(env: Record<string, string | undefined> = process.env,
       kakaoAccount: new RateLimiter(20, 60_000),
     };
   }
-  return { reply: { llm, faq: () => fillFaq(loadFaq(faqFile), applyUrl), applyUrl }, kakao: kakaoConfigFromEnv(env), limiters: g.__aiLimiters };
+  // REVIEW-ai-items M1: prices = 신청서·견적과 같은 가격 설정 (ai/prices.ts aiPrices). FAQ 의 금액·품목 목록·계산이 모두 이 값
+  return { reply: { llm, faq: () => fillFaq(loadFaq(faqFile), applyUrl, prices), applyUrl, ...(prices ? { prices } : {}) }, kakao: kakaoConfigFromEnv(env), limiters: g.__aiLimiters };
 }

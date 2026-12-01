@@ -885,14 +885,14 @@ export async function kakaoReply(
     } catch {
       faqText = null;
     }
-    const combo = faqText ? readCombo(customerText, faqText) : null;
+    const combo = faqText ? readCombo(customerText, faqText, deps.prices) : null;
     if (combo && faqText) {
       step("faq");
       opts.onPick?.({ shape: "combo" });
       return comboReply(customerText, combo, faqText, within, budget - (Date.now() - t0), step, opts);
     }
     // fix/ai-items: 추가렌탈·가구렌탈의 목록, 품목 하나의 값, 목록에 없는 것 → AI 를 거치지 않고 값의 표로 만든 글 (items.ts)
-    const items = faqText ? readItemsAsk(customerText, faqText, deps.applyUrl) : null;
+    const items = faqText ? readItemsAsk(customerText, faqText, deps.applyUrl, deps.prices) : null;
     if (items) {
       step("faq");
       opts.onPick?.({ shape: "items" });

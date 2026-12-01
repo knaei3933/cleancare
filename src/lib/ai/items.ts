@@ -3,10 +3,11 @@ import { catalogItem, itemCatalog, itemPhrase, ITEM_TAX_NOTE, priceText, type Ca
 import { applyUrlSentence, APPLY_URL_FALLBACK, faqForPrompt } from "./knowledge";
 import { compactKey } from "./normalize";
 import { checkAnswer } from "./policy";
+import { DEFAULT_PRICES, type PriceSettings } from "../estimate";
 
 /**
  * fix/ai-items (대표 12/02): 추가렌탈·가구렌탈의 값을 물으면 폭("2,000엔~26,000엔")이 아니라 품목마다의 값을 안내한다.
- * AI 를 거치지 않고 서버가 값의 표(item-prices.ts = 신청서·견적의 표)로 글을 만든다. 3 가지 물음만 (그 밖은 null → 지금의 길):
+ * AI 를 거치지 않고 서버가 값의 표(item-prices.ts = 신청서·견적과 같은 가격 설정, prices)로 글을 만든다. 3 가지 물음만 (그 밖은 null → 지금의 길):
  * - list: "가구 렌탈 얼마예요?"·"추가렌탈 뭐 있어요?" → 품목과 값의 짧은 목록 (카카오에서 읽기 쉽게 한 줄에 하나).
  *   LIST_MAX 개보다 많으면 자주 찾는 품목 + "전체 목록은 신청서에서" + 신청서 링크
  * - one: "TV 빌리면 얼마?"·"에어컨은요?" → 그 품목의 값 (에어컨은 상담)
@@ -130,12 +131,12 @@ export function notListedText(name: string, basic: boolean, applyUrl: string | n
  * 물음을 읽는다. 목록·품목 하나·목록에 없는 것의 물음이 아니면 null.
  * faq: 채운 FAQ (fillFaq 뒤). 만든 글은 checkAnswer 를 지나야 한다 (줄바꿈은 그대로 둔다: 카카오에서 읽기 쉽게)
  */
-export function readItemsAsk(customerText: string, faq: string, applyUrl: string | null | undefined): ItemsAsk | null {
+export function readItemsAsk(customerText: string, faq: string, applyUrl: string | null | undefined, prices: PriceSettings = DEFAULT_PRICES): ItemsAsk | null {
   const key = compactKey(customerText);
   if (!key) return null;
   const lead = new RegExp(`^${LEAD}`).exec(key)?.[0] ?? "";
   const body = key.slice(lead.length);
-  const groups = itemCatalog();
+  const groups = itemCatalog(prices.addons);
   const out = (kind: ItemsAsk["kind"], text: string): ItemsAsk | null => {
     // 검사는 정규화한 글로, 보내는 글은 줄바꿈을 지닌 그대로
     return checkAnswer(text, faq).ok ? { kind, text } : null;
@@ -156,7 +157,7 @@ export function readItemsAsk(customerText: string, faq: string, applyUrl: string
   const { ids, rest } = findItems(body);
   const uniq = [...new Set(ids)];
   if (uniq.length === 1 && ids.length === 1) {
-    const it = catalogItem(uniq[0]);
+    const it = catalogItem(uniq[0], prices.addons);
     const g = groups.find((x) => x.items.some((y) => y.id === uniq[0]));
     if (!it || !g || !hasListLine(faq, g)) return null;
     if (FOLLOW_UP_RE.test(rest) || (ONE_REST_RE.test(rest) && ONE_ASK_RE.test(rest))) return out("one", oneText(it));

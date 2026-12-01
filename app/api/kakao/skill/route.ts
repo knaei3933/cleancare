@@ -1,4 +1,5 @@
 import { handleKakaoSkill, KAKAO_BODY_READ_TIMEOUT_MS, logAuthFailLocked, logReject, MAX_BODY_BYTES, readBodyLimited, SECRET_HEADER, secretMatches } from "@/src/lib/ai/kakao";
+import { aiPrices } from "@/src/lib/ai/prices";
 import { aiRuntime } from "@/src/lib/ai/runtime";
 import { statusExtras, withExtras } from "@/src/lib/kakao-account";
 import { linkKeyFromEnv } from "@/src/lib/kakao-link";
@@ -46,11 +47,13 @@ export async function POST(req: Request): Promise<Response> {
     if (read.status === 413) logReject("body_too_large", 413);
     return new Response(null, { status: read.status });
   }
+  // REVIEW-ai-items M1: AI 가 말하는 값 = 신청서·견적과 같은 가격 설정 (짧게 기억, 못 읽으면 처음 값 + 로그 한 줄)
+  const prices = await aiPrices(async () => (await ctx()).db);
   const r = await handleKakaoSkill(
     { secretHeader: req.headers.get(SECRET_HEADER), body: read.text },
     {
       config: rt.kakao,
-      reply: rt.reply,
+      reply: aiRuntime(process.env, process.cwd(), prices).reply,
       limiter: rt.limiters.kakao,
       totalLimiter: rt.limiters.kakaoTotal,
       startedAt,
