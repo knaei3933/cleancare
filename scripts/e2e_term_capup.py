@@ -167,9 +167,9 @@ with sync_playwright() as p:
     a.wait_for_selector(".estimate-panel .banner-ok")
     m1 = phone("192.0.2.44").new_page()
     m1.goto(link1y)
-    m1.wait_for_selector(".estimate-card")
+    m1.wait_for_selector("section.estimate-card:has(#estimate-card-title)")
     check("/my: 렌탈 기간 1년이 보임", "렌탈 기간 1년" in (m1.locator(".status-card").text_content() or ""))
-    card = m1.locator(".estimate-card").text_content() or ""
+    card = m1.locator("section.estimate-card:has(#estimate-card-title)").text_content() or ""
     check("/my: 견적에 용량 업 (유료) 줄과 금액", "용량 업 (유료)" in card and "7,000엔" in card)
     shot(m1, "tc_07_my_estimate_1y.png")
     m1.click("text=이 견적에 동의합니다")

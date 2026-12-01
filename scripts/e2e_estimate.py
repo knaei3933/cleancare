@@ -124,8 +124,8 @@ with sync_playwright() as p:
 
     # ── 2. 고객 /my: 견적 확인 → 문의 → 동의
     c.goto(link)
-    c.wait_for_selector(".estimate-card")
-    card = c.locator(".estimate-card").text_content() or ""
+    c.wait_for_selector("section.estimate-card:has(#estimate-card-title)")
+    card = c.locator("section.estimate-card:has(#estimate-card-title)").text_content() or ""
     check("/my: 상태 '견적 확인 대기'", "견적 확인 대기" in (c.locator(".status-card").text_content() or ""))
     check("/my: 줄·소계·세금·합계", "커튼 1년" in card and "86,900엔" in card and "7,900엔" in card)
     check("/my: 대표의 '확인 필요' 표시는 보이지 않음", "확인 필요" not in card)
@@ -161,7 +161,7 @@ with sync_playwright() as p:
     a.click(".estimate-form button.primary")
     a.wait_for_selector(".estimate-panel .banner-ok")
     c2.goto(link2)
-    c2.wait_for_selector(".estimate-card")
+    c2.wait_for_selector("section.estimate-card:has(#estimate-card-title)")
     c2.click("text=이 견적에 동의합니다")
     c2.wait_for_selector(".estimate-agreed")
     open_admin(a, "가상 고침손님")
@@ -173,8 +173,8 @@ with sync_playwright() as p:
     a.wait_for_selector(".estimate-panel .banner-ok")
     check("고침: v2 → 고객 동의 다시 (승인 꺼짐)", "v2 을 보냄" in (a.locator(".estimate-stage").text_content() or "") and a.locator(".approve button.primary").is_disabled())
     c2.reload()
-    c2.wait_for_selector(".estimate-card")
-    check("/my: v2 와 다시 동의 버튼", "v2" in (c2.locator(".estimate-card h2").text_content() or "") and c2.locator("text=이 견적에 동의합니다").count() == 1 and "52,800엔" in (c2.locator(".estimate-card").text_content() or ""))
+    c2.wait_for_selector("section.estimate-card:has(#estimate-card-title)")
+    check("/my: v2 와 다시 동의 버튼", "v2" in (c2.locator("#estimate-card-title").text_content() or "") and c2.locator("text=이 견적에 동의합니다").count() == 1 and "52,800엔" in (c2.locator("section.estimate-card:has(#estimate-card-title)").text_content() or ""))
     shot(c2, "est_06_my_revised.png")
 
     # ── 5. 고객이 신청을 바꾸면 견적은 다시 (동의할 수 없음)
@@ -185,8 +185,13 @@ with sync_playwright() as p:
     c2.check("input[name=calendarConsent]", force=True)
     c2.click("button.primary >> text=바꾼 내용 저장")
     c2.wait_for_selector(".banner-ok")
-    c2.wait_for_selector(".estimate-card")
-    check("/my: 바꾸면 '대표가 견적을 다시 확인' + 동의 버튼 없음", "다시 확인" in (c2.locator(".estimate-card").text_content() or "") and c2.locator("text=이 견적에 동의합니다").count() == 0)
+    c2.wait_for_selector("section.estimate-card:has(#estimate-card-title)")
+    # 저장 직후에는 앞의 견적 카드가 남아 있을 수 있다 — 다시 그려질 때까지 기다린다 (없으면 아래 check 가 FAIL)
+    try:
+        c2.wait_for_selector("section.estimate-card:has(#estimate-card-title) .banner-warn", timeout=10000)
+    except Exception:
+        pass
+    check("/my: 바꾸면 '대표가 견적을 다시 확인' + 동의 버튼 없음", "다시 확인" in (c2.locator("section.estimate-card:has(#estimate-card-title)").text_content() or "") and c2.locator("text=이 견적에 동의합니다").count() == 0)
     open_admin(a, "가상 고침손님")
     check("관리: '견적 다시 작성' 표시", "견적 다시 작성" in (a.locator(".detail-head").text_content() or ""))
 
