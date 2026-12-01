@@ -16,6 +16,7 @@ start = date.today() + timedelta(days=5)
 results = []
 SHEET_LINE = "Google LLC(미국)의 Google 스프레드시트"
 SHARE_LINE = "대표와 신청 관리 프로그램(서비스 계정)에만 공유"
+KAKAO_LINE = "카카오 채널 식별값(상담 연결용)"
 
 
 def check(name, cond, detail=""):
@@ -42,7 +43,8 @@ with sync_playwright() as p:
     c.goto(f"{BASE}/apply")
     body = open_privacy(c)
     check("/apply: ① 에 Google 스프레드시트", SHEET_LINE in body and SHARE_LINE in body, body[:200])
-    check("/apply: ① 의 판은 v2", c.input_value("input[name=consentPrivacyVersion]").startswith("privacy-v2-"))
+    check("/apply: ① 의 판은 v3 (feat/kakao-flow)", c.input_value("input[name=consentPrivacyVersion]").startswith("privacy-v3-"))
+    check("/apply: ① 에 카카오 채널 식별값(상담 연결용)", KAKAO_LINE in (c.locator("details.consent-doc").first.text_content() or ""))
     c.screenshot(path=os.path.join(OUT, "c1_apply_privacy_sheet_phone.png"))
     w = pc.new_page()
     w.goto(f"{BASE}/apply")
@@ -82,6 +84,7 @@ with sync_playwright() as p:
     c.wait_for_selector("details.consent-doc")
     body = open_privacy(c)
     check("/my 고치기: ① 에 Google 스프레드시트", SHEET_LINE in body and SHARE_LINE in body, body[:200])
+    check("/my 고치기: ① 에 카카오 채널 식별값", KAKAO_LINE in body)
     check("/my 고치기: 동의 체크는 비어 있음 (다시 받음)", not c.is_checked("input[name=privacyConsent]"))
     c.screenshot(path=os.path.join(OUT, "c3_my_edit_privacy_sheet_phone.png"))
 

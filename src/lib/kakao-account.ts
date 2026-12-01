@@ -37,6 +37,8 @@ export type AccountDeps = {
   /** 연결 코드를 틀린 횟수: 사용자마다 / 모두 합쳐 */
   linkFailUser: RateLimiter;
   linkFailTotal: RateLimiter;
+  /** 지금의 ① 개인정보 동의 판 (카카오 채널 식별값을 담은 판). 이 판에 동의한 신청만 잇는다 */
+  privacyVersion: string;
   now?: () => Date;
 };
 
@@ -85,6 +87,7 @@ export const TEXT = {
   linkBad: "코드가 맞지 않거나 시간이 지났습니다. 내 신청 화면에서 새 코드를 받아 다시 입력해 주세요.",
   linkTaken: "이 신청은 이미 다른 카카오톡과 이어져 있습니다. [상담원 연결] 로 문의해 주세요.",
   linkLocked: "코드를 여러 번 틀려 잠시 연결할 수 없습니다. 10분 뒤에 다시 해 주세요.",
+  linkNeedConsent: "개인정보 동의 문구가 바뀌었습니다. 내 신청 화면(/my)의 '카카오톡 연결'에서 새 문구에 동의한 뒤 코드를 다시 받아 입력해 주세요.",
   noEstimate: "지금 확인할 견적이 없습니다. 견적이 나오면 대표가 알려 드립니다.",
   pressAgree: "아래 [동의합니다] 버튼을 눌러 동의해 주세요.",
   rateLimited: "메시지가 많아 잠시 후 다시 보내 주세요.",
@@ -287,13 +290,14 @@ async function linkReply(p: Parsed, userHash: string, now: Date, deps: AccountDe
     logReject("rate_limited_user", 200, "account: link locked");
     return reply([text(TEXT.linkLocked)], [Q_OPERATOR]);
   }
-  const r = await redeemLinkCode(deps.db, code, userHash, now);
+  const r = await redeemLinkCode(deps.db, code, userHash, now, deps.privacyVersion);
   if (!r.ok) {
     if (r.reason === "BAD_CODE") {
       deps.linkFailUser.take(userHash);
       deps.linkFailTotal.take("all");
       return reply([text(TEXT.linkBad)], [Q_LINK, Q_OPERATOR]);
     }
+    if (r.reason === "NEED_CONSENT") return reply([text(TEXT.linkNeedConsent)], [Q_OPERATOR]);
     return reply([text(TEXT.linkTaken)], [Q_OPERATOR]);
   }
   const v = await deps.svc.getForAdmin(r.applicationId);

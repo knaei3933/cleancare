@@ -547,27 +547,34 @@ function RealEstate({
   );
 }
 
+/** 동의 문구 전문 (접어 둔다). 신청서와 /my 의 '카카오톡 연결'이 함께 쓴다 */
+export function ConsentDocDetails({ doc, open }: { doc: ConsentDoc; open?: boolean }) {
+  return (
+    <details className="consent-doc" open={open}>
+      <summary>{doc.title} — 전문 보기</summary>
+      {doc.sections.map((sec) => (
+        <section key={sec.heading}>
+          <h3>{sec.heading}</h3>
+          {sec.lines.length === 1 ? (
+            <p>{sec.lines[0]}</p>
+          ) : (
+            <ul>
+              {sec.lines.map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
+    </details>
+  );
+}
+
 function ConsentBox({ doc, name, versionName, checked, error }: { doc: ConsentDoc; name: string; versionName: string; checked: boolean; error?: string }) {
   return (
     <div className={`consent-item${error ? " has-error" : ""}`} data-field={name}>
       <input type="hidden" name={versionName} value={doc.version} />
-      <details className="consent-doc">
-        <summary>{doc.title} — 전문 보기</summary>
-        {doc.sections.map((sec) => (
-          <section key={sec.heading}>
-            <h3>{sec.heading}</h3>
-            {sec.lines.length === 1 ? (
-              <p>{sec.lines[0]}</p>
-            ) : (
-              <ul>
-                {sec.lines.map((l) => (
-                  <li key={l}>{l}</li>
-                ))}
-              </ul>
-            )}
-          </section>
-        ))}
-      </details>
+      <ConsentDocDetails doc={doc} />
       <label className="check">
         <input type="checkbox" name={name} value="yes" defaultChecked={checked} aria-describedby={error ? `${name}-error` : undefined} />
         <span>{doc.checkboxLabel}</span>

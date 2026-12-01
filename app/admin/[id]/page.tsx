@@ -53,6 +53,7 @@ const ACTION_LABELS: Record<string, string> = {
   kakao_linked: "카카오톡과 연결",
   kakao_unlinked: "카카오톡 연결 해제",
   kakao_agree_reply: "카카오톡에서 동의 답을 보냄",
+  consent_renewed: "고객이 개인정보 동의를 새 판으로 다시 함",
 };
 
 /** 안내 문구의 보기 링크의 기한: 오늘(UTC)의 시작 + 8일 → 같은 날에 다시 열어도 같은 링크 (복사한 뒤 새로고침해도 그대로) */

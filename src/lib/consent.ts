@@ -15,9 +15,13 @@ import { retentionFromEnv, type RetentionPolicy } from "./retention";
  * 틀의 역사
  *  - privacy v2 (feat/consent-sheet, 오너 결정 2026-12-01): "4. 보관·처리하는 곳" 에 Google 스프레드시트를 더함.
  *    수집하는 항목에 배송 후보일·시간대를 더함 (feat/schedule-sheet 에서 받기 시작한 항목). 뒤의 번호를 하나씩 밀었다.
+ *  - privacy v3 (feat/kakao-flow, 오너 결정 2026-12-01): "카카오 채널 식별값(상담 연결용)" 을 항목·목적·보관에 더함.
+ *    v3 전의 판으로 동의한 신청은 카카오톡과 이을 때(잇기 전에) 새 판에 다시 동의해야 한다 (src/lib/kakao-link.ts).
  */
 export const UNSET = "(미정)";
-const TEMPLATE: Record<ConsentKind, number> = { privacy: 2, calendar: 1 };
+const TEMPLATE: Record<ConsentKind, number> = { privacy: 3, calendar: 1 };
+/** 카카오 채널 식별값을 담은 첫 ① 의 틀 번호. 이보다 앞의 판으로 동의한 신청은 카카오톡과 잇지 않는다 */
+export const PRIVACY_KAKAO_TEMPLATE = 3;
 
 export type ConsentSettings = {
   businessName: string | null;
@@ -70,6 +74,7 @@ export function buildConsentDocs(s: ConsentSettings): ConsentDocs {
           "거래 정보: 이용 부동산, 서비스 이용 종류, 신청 품목(가전·가구·시트·자전거 등), 할인·용량 업 희망 여부, 배송 희망 기간, 배송 후보일과 시간대",
           "처리 기록: 신청·변경·취소 요청·승인·거절의 날짜와 내용",
           "자동으로 남는 정보: 접속한 곳(IP 주소)을 변환한 값 — 신청 횟수 제한·부정 접속 방지용, 1일 후 삭제",
+          "카카오 채널 식별값(상담 연결용): 카카오톡 채널에서 신청을 이을 때만. 카카오가 주는 이용자 식별값을 되돌릴 수 없는 값으로 바꿔 저장합니다 (원래 값은 저장하지 않습니다)",
         ],
       },
       {
@@ -78,6 +83,7 @@ export function buildConsentDocs(s: ConsentSettings): ConsentDocs {
           "신청 내용 확인, 배송일·시간대 결정",
           "물품 배송·설치·회수",
           "카카오톡으로 확정·변경·취소 등 연락",
+          "카카오톡 채널에서 내 신청의 진행 확인·견적 동의 (상담 연결)",
           "할인·이벤트 적용 여부 확인",
           "부정한 신청·접속 방지",
           "위 목적 밖으로는 쓰지 않습니다.",
@@ -85,7 +91,11 @@ export function buildConsentDocs(s: ConsentSettings): ConsentDocs {
       },
       {
         heading: "3. 보관 기간",
-        lines: [`배송이 끝난 신청: 배송일로부터 ${days(s.retention.doneDays)} 지웁니다.`, `거절·취소된 신청: 거절·취소한 날로부터 ${days(s.retention.closedDays)} 지웁니다.`],
+        lines: [
+          `배송이 끝난 신청: 배송일로부터 ${days(s.retention.doneDays)} 지웁니다.`,
+          `거절·취소된 신청: 거절·취소한 날로부터 ${days(s.retention.closedDays)} 지웁니다.`,
+          "카카오 채널 식별값: 신청을 지울 때 함께 지웁니다. 「내 신청 링크」의 '연결 해제' 로 언제든 지울 수 있습니다.",
+        ],
       },
       {
         heading: "4. 보관·처리하는 곳",
@@ -147,3 +157,9 @@ export const CONSENT_FIELDS = {
   privacy: { check: "privacyConsent", version: "consentPrivacyVersion" },
   calendar: { check: "calendarConsent", version: "consentCalendarVersion" },
 } as const;
+
+/** ① 의 판에서 틀 번호 (privacy-v3-… → 3). 모양이 아니면 0 */
+export function privacyTemplateOf(version: string | null | undefined): number {
+  const m = /^privacy-v(\d+)-[0-9a-f]{12}$/.exec(version ?? "");
+  return m ? Number(m[1]) : 0;
+}

@@ -36,6 +36,8 @@ export type MyView = {
   kakaoLinked: boolean;
   /** 카카오 연결 기능이 켜져 있는가 (KAKAO_LINK_KEY) */
   kakaoAvailable: boolean;
+  /** ① 개인정보 동의가 지금의 판인가. 아니면 카카오톡과 잇기 전에 새 판(카카오 채널 식별값을 담은 것)에 다시 동의 */
+  privacyConsentCurrent: boolean;
   changeRequested: boolean;
   cancelRequested: boolean;
   /** 승인 후의 취소 요청 → 취소 수수료가 붙는다 (금액은 대표가 연락) */
@@ -97,13 +99,27 @@ export async function agreeByViewLink(raw: string, estimateVersion: number): Pro
   return { ok: true, message: res.already ? "이미 이 견적에 동의하셨습니다." : "견적에 동의했습니다. 대표가 배송일을 정해 승인하면 카카오톡으로 알려 드립니다." };
 }
 
-/** /my 의 '카카오톡 연결': 6자리 코드 (10분, 한 번). 채널에서 [신청 연결] 을 누르고 입력한다 */
-export async function issueKakaoLinkCode(token: string): Promise<{ ok: true; code: string; minutes: number } | { ok: false; message: string }> {
+/**
+ * /my 의 '카카오톡 연결': 6자리 코드 (10분, 한 번). 채널에서 [신청 연결] 을 누르고 입력한다.
+ * ① 개인정보 동의가 예전 판이면(카카오 채널 식별값이 없던 판) 코드를 내기 전에 지금의 판에 동의를 받는다:
+ *   seenPrivacyVersion = 고객이 화면에서 읽고 체크한 판. 없으면 needConsent (화면이 문구와 체크를 보여 준다)
+ */
+export async function issueKakaoLinkCode(
+  token: string,
+  seenPrivacyVersion?: string,
+): Promise<{ ok: true; code: string; minutes: number } | { ok: false; message: string; needConsent?: boolean }> {
   if (!linkKeyFromEnv(process.env).key) return { ok: false, message: "지금은 카카오톡 연결을 쓸 수 없습니다." };
   const { svc, db } = await ctx();
   const v = await svc.getForCustomer(String(token));
   if (!v) return { ok: false, message: "링크가 올바르지 않습니다." };
   if (v.status === "cancelled" || v.status === "rejected" || v.status === "completed") return { ok: false, message: "끝난 신청은 연결할 수 없습니다." };
+  if (v.consent.privacy?.version !== svc.consentDocs().privacy.version) {
+    if (typeof seenPrivacyVersion !== "string" || seenPrivacyVersion === "") {
+      return { ok: false, needConsent: true, message: "카카오톡과 잇기 전에 바뀐 개인정보 동의 문구를 읽고 동의해 주세요." };
+    }
+    const r = await svc.renewPrivacyConsent(String(token), seenPrivacyVersion, "kakao_link");
+    if (!r.ok) return { ok: false, needConsent: true, message: r.message };
+  }
   const r = await issueLinkCode(db, v.id, new Date());
   return { ok: true, code: r.code, minutes: 10 };
 }
@@ -144,6 +160,7 @@ async function toMyView(v: ApplicationView, mode: "full" | "view", inquiries: { 
     cancelFeeAmount: v.cancelFeeAmount,
     kakaoLinked: v.kakaoLinked,
     kakaoAvailable: linkKeyFromEnv(process.env).key !== null,
+    privacyConsentCurrent: v.consent.privacy?.version === (await ctx()).consent.privacy.version,
     status: v.status,
     changeRequested: v.changeRequested,
     cancelRequested: v.cancelRequested,

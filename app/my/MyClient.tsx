@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { IntakeOptions } from "@/src/lib/config";
 import type { ConsentDocs } from "@/src/lib/consent";
-import { ApplicationForm } from "../components/ApplicationForm";
+import { ApplicationForm, ConsentDocDetails } from "../components/ApplicationForm";
 import { CANCEL_FEE_NOTICE } from "@/src/lib/cancel-fee";
 import {
   agreeByViewLink,
@@ -255,7 +255,13 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
         </div>
       )}
 
-      {!isView && view.kakaoAvailable && view.status !== "cancelled" && view.status !== "rejected" && <KakaoLinkCard token={token} linked={view.kakaoLinked} onChanged={() => refresh(token)} />}
+      {!isView && view.kakaoAvailable && view.status !== "cancelled" && view.status !== "rejected" && <KakaoLinkCard
+          token={token}
+          linked={view.kakaoLinked}
+          needConsent={!view.privacyConsentCurrent}
+          privacyDoc={consent.privacy}
+          onChanged={() => refresh(token)}
+        />}
 
       {view.status === "approved" && editing && (
         <p className="banner banner-warn">내용을 바꾸면 대표가 다시 확인할 때까지 배송일이 &lsquo;변경 확인 중&rsquo;으로 바뀝니다.</p>
@@ -336,9 +342,23 @@ function PaymentCard({ view }: { view: MyView }) {
 }
 
 /** 카카오톡 연결: 6자리 코드를 받아 채널의 [신청 연결] 에 입력한다. 연결하면 채널에서 진행 상황을 볼 수 있다 */
-function KakaoLinkCard({ token, linked, onChanged }: { token: string; linked: boolean; onChanged: () => Promise<void> }) {
+function KakaoLinkCard({
+  token,
+  linked,
+  needConsent,
+  privacyDoc,
+  onChanged,
+}: {
+  token: string;
+  linked: boolean;
+  /** ① 개인정보 동의가 예전 판 → 잇기 전에 지금의 판(카카오 채널 식별값을 담은 것)에 동의 */
+  needConsent: boolean;
+  privacyDoc: ConsentDocs["privacy"];
+  onChanged: () => Promise<void>;
+}) {
   const [code, setCode] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
+  const [agreed, setAgreed] = useState(false);
   return (
     <section className="estimate-card kakao-link" aria-labelledby="kakao-link-title">
       <h2 id="kakao-link-title">카카오톡 연결 {linked && <span className="muted">· 연결됨</span>}</h2>
@@ -368,15 +388,31 @@ function KakaoLinkCard({ token, linked, onChanged }: { token: string; linked: bo
       ) : (
         <>
           <p>카카오톡 채널과 이 신청을 이으면 채팅에서 진행 상황·견적을 보고 동의할 수 있습니다.</p>
+          {needConsent && (
+            <div className="consent-item kakao-consent" data-field="kakaoPrivacyConsent">
+              <p className="banner banner-warn" role="note">
+                개인정보 동의 문구가 바뀌었습니다 (카카오 채널 식별값(상담 연결용)을 더했습니다). 카카오톡과 잇기 전에 읽고 동의해 주세요.
+              </p>
+              <ConsentDocDetails doc={privacyDoc} />
+              <label className="check">
+                <input type="checkbox" name="kakaoPrivacyConsent" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+                <span>{privacyDoc.checkboxLabel}</span>
+              </label>
+            </div>
+          )}
           <button
             type="button"
+            disabled={needConsent && !agreed}
             onClick={async () => {
-              const r = await issueKakaoLinkCode(token);
-              if (r.ok) setCode(r.code);
-              else setMsg(r.message);
+              const r = await issueKakaoLinkCode(token, needConsent ? privacyDoc.version : undefined);
+              if (r.ok) {
+                setCode(r.code);
+                setMsg("");
+                if (needConsent) await onChanged();
+              } else setMsg(r.message);
             }}
           >
-            연결 코드 받기
+            {needConsent ? "동의하고 연결 코드 받기" : "연결 코드 받기"}
           </button>
         </>
       )}

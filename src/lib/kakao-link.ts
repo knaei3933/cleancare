@@ -81,15 +81,22 @@ export async function issueLinkCode(db: Db, applicationId: string, now: Date): P
   });
 }
 
-export type RedeemResult = { ok: true; applicationId: string; already: boolean } | { ok: false; reason: "BAD_CODE" | "TAKEN" };
+export type RedeemResult = { ok: true; applicationId: string; already: boolean } | { ok: false; reason: "BAD_CODE" | "TAKEN" | "NEED_CONSENT" };
 
 /**
  * 카카오에서 친 6자리 → 그 사용자와 신청을 잇는다 (한 번만, 10분 안).
  * 이미 다른 카카오 사용자에 이어진 신청이면 TAKEN (대표에게 문의. 덮어쓰지 않는다)
+ * privacyVersion: 지금의 ① 개인정보 동의 판 (카카오 채널 식별값을 담은 판). 신청의 동의가 이것과 다르면 잇지 않는다 (NEED_CONSENT, 코드는 쓰지 않은 채로)
  */
-export async function redeemLinkCode(db: Db, code: string, userHash: string, now: Date): Promise<RedeemResult> {
+export async function redeemLinkCode(db: Db, code: string, userHash: string, now: Date, privacyVersion: string): Promise<RedeemResult> {
   if (!/^\d{6}$/.test(code)) return { ok: false, reason: "BAD_CODE" };
   return db.transaction(async (tx): Promise<RedeemResult> => {
+    const [pre] = await tx.query<{ v: string | null }>(
+      `select a.consent_privacy_version as v from kakao_link_codes c join applications a on a.id = c.application_id
+       where c.code_hash = $1 and c.kind = 'link' and c.used_at is null and c.expires_at > $2`,
+      [hashToken(`link:${code}`), now],
+    );
+    if (pre && pre.v !== privacyVersion) return { ok: false, reason: "NEED_CONSENT" };
     const [c] = await tx.query<{ application_id: string }>(
       `update kakao_link_codes set used_at = $2, user_hash = $3
        where code_hash = $1 and kind = 'link' and used_at is null and expires_at > $2 and application_id is not null returning application_id`,

@@ -455,6 +455,29 @@ export class ApplicationService {
     return res.ok ? { ok: true, id: res.id, token, refNo: res.refNo, kakaoLinked: res.kakaoLinked } : res;
   }
 
+  /**
+   * ① 개인정보 동의만 지금의 판으로 다시 받는다 (카카오톡과 잇기 전에. 오너 결정: v3 에 카카오 채널 식별값을 더함).
+   * seenVersion = 고객이 화면에서 본 판. 지금의 판과 다르면 CONSENT 를 다시 읽게 한다. 이미 지금의 판이면 아무것도 하지 않는다.
+   */
+  async renewPrivacyConsent(token: string, seenVersion: string, via: string): Promise<{ ok: true; renewed: boolean } | Fail> {
+    if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+    const current = this.consent.privacy.version;
+    if (seenVersion !== current) return fail("INVALID", CONSENT_CHANGED);
+    const now = this.clock.now();
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; renewed: boolean } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
+      if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+      if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
+      if (row.consent_privacy_version === current) return { ok: true, id: row.id, renewed: false };
+      await tx.query("update applications set consent_privacy_version = $2, consent_privacy_at = $3, updated_at = $3 where id = $1", [row.id, current, now]);
+      await this.log(tx, row.id, now, "customer", "consent_renewed", { kinds: ["privacy"], from: { privacy: row.consent_privacy_version }, to: { privacy: current }, via });
+      return { ok: true, id: row.id, renewed: true };
+    });
+    if (!res.ok) return res;
+    if (res.renewed) this.changed(res.id);
+    return { ok: true, renewed: res.renewed };
+  }
+
   /** 신청 번호가 없는 예전 신청에 번호를 붙인다 (서버 시작 때 한 번. 몇 번 돌려도 같다) */
   async backfillRefNos(): Promise<number> {
     const rows = await this.db.query<{ id: string }>("select id from applications where ref_no is null");

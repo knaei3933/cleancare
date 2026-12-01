@@ -46,7 +46,7 @@ describe("동의 문구 (두 가지로 나눔)", () => {
     // 같은 설정이면 같은 판
     const again = buildConsentDocs({ businessName: "가상상사", contact: "카카오톡 demo_owner", retention: { doneDays: 365, closedDays: 180 } });
     expect(again.privacy.version).toBe(set.privacy.version);
-    expect(set.privacy.version).toMatch(/^privacy-v2-[0-9a-f]{12}$/);
+    expect(set.privacy.version).toMatch(/^privacy-v3-[0-9a-f]{12}$/);
     expect(set.calendar.version).toMatch(/^calendar-v1-[0-9a-f]{12}$/);
   });
 
@@ -156,10 +156,11 @@ describe("① 에 Google 스프레드시트 (feat/consent-sheet, 오너 결정)"
     ]);
   });
 
-  it("① 의 판은 v2 로 오르고, ② 캘린더의 판은 전과 똑같다 (② 는 다시 받지 않는다)", () => {
+  it("① 의 판은 v3 로 오르고 (feat/kakao-flow: 카카오 채널 식별값), ② 캘린더의 판은 전과 똑같다 (② 는 다시 받지 않는다)", () => {
     const d = buildConsentDocs(unset);
-    expect(d.privacy.version).toMatch(/^privacy-v2-/);
-    expect(d.privacy.version).not.toBe("privacy-v1-e9a3ffbc4293"); // 바로 전(master e404244)의 ① 판
+    expect(d.privacy.version).toMatch(/^privacy-v3-/);
+    expect(d.privacy.version).not.toBe("privacy-v2-c8d8dce91d76"); // 바로 전(feat/term-capup cb714c7)의 ① 판
+    expect(d.privacy.version).not.toBe("privacy-v1-e9a3ffbc4293"); // 그 전(master e404244)의 ① 판
     expect(d.calendar.version).toBe("calendar-v1-b22328e40a94"); // 바로 전과 같음
   });
 

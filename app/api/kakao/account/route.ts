@@ -53,6 +53,7 @@ export async function POST(req: Request): Promise<Response> {
       limiter: rt.limiters.kakaoAccount,
       linkFailUser: rt.limiters.linkFailUser,
       linkFailTotal: rt.limiters.linkFailTotal,
+      privacyVersion: svc.consentDocs().privacy.version,
     });
     return r.json !== undefined ? Response.json(r.json, { status: r.status }) : new Response(null, { status: r.status });
   } catch {

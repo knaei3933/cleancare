@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { approveInput, sampleForm, setup, FIXED_NOW } from "./helpers";
+import { approveInput, sampleForm, setup, FIXED_NOW, DEFAULT_CONSENT } from "./helpers";
+import { buildConsentDocs, privacyTemplateOf, PRIVACY_KAKAO_TEMPLATE } from "../src/lib/consent";
 import { flowStage, normalizeRefNo, REF_RE, paymentDueDaysFromEnv } from "../src/lib/flow";
 import { bankLine, loadBank, saveBank, validateBank, EMPTY_BANK } from "../src/lib/bank";
 import { noticesFor, noticeText, NOTICE_MAX_CHARS, maskedName, type NoticeKind } from "../src/lib/kakao-notice";
@@ -334,6 +335,7 @@ function deps(w: { svc: AccountDeps["svc"]; db: Db }, over: Partial<AccountDeps>
     limiter: new RateLimiter(100, 60_000),
     linkFailUser: new RateLimiter(5, 600_000),
     linkFailTotal: new RateLimiter(50, 600_000),
+    privacyVersion: DEFAULT_CONSENT.privacy.version,
     now: () => FIXED_NOW,
     ...over,
   };
@@ -613,5 +615,103 @@ describe("/api/kakao/account (route) 의 문", () => {
     expect((await ACCOUNT_POST(req("wrong-secret-wrong-secret-wrong"))).status).toBe(401);
     expect((await ACCOUNT_POST(req())).status).toBe(401);
     expect((await ACCOUNT_GET()).status).toBe(404);
+  });
+});
+
+// ───────── ① 개인정보 동의 v3 (카카오 채널 식별값) ─────────
+
+/** v3 전(feat/term-capup cb714c7)의 ① 판. 이 판으로 동의한 신청 = 예전 신청 */
+const OLD_PRIVACY = "privacy-v2-c8d8dce91d76";
+
+describe("동의 v3: 카카오와 잇기 전에 새 판에 동의", () => {
+  async function oldApp(w: Awaited<ReturnType<typeof world>>) {
+    const r = await newApp(w);
+    await w.db.query("update applications set consent_privacy_version = $2 where id = $1", [r.id, OLD_PRIVACY]);
+    return r;
+  }
+
+  it("문구: ① 에 '카카오 채널 식별값(상담 연결용)' 이 항목·목적·보관에 있고, 판은 v3. ② 는 그대로", () => {
+    const d = buildConsentDocs({ businessName: null, contact: null, retention: { doneDays: null, closedDays: null } });
+    const t = JSON.stringify(d.privacy.sections);
+    expect(t).toContain("카카오 채널 식별값(상담 연결용)");
+    expect(t).toContain("카카오톡 채널에서 내 신청의 진행 확인·견적 동의 (상담 연결)");
+    expect(t).toContain("'연결 해제'");
+    expect(privacyTemplateOf(d.privacy.version)).toBe(PRIVACY_KAKAO_TEMPLATE);
+    expect(privacyTemplateOf(OLD_PRIVACY)).toBe(2);
+    expect(privacyTemplateOf(null)).toBe(0);
+    expect(d.calendar.version).toBe("calendar-v1-b22328e40a94");
+  });
+
+  it("예전 판으로 동의한 신청은 6자리를 쳐도 잇지 않는다 (코드는 쓰이지 않고 남는다) → 새 판에 동의하면 같은 코드로 이어진다", async () => {
+    const w = await world();
+    const d = deps(w);
+    const r = await oldApp(w);
+    const { code } = await issueLinkCode(w.db, r.id, FIXED_NOW);
+    const no = await call(d, "link", body("user-A", { params: { code } }));
+    expect(textOf(no.json)).toContain(TEXT.linkNeedConsent.slice(0, 15));
+    expect((await w.svc.getForAdmin(r.id))!.kakaoLinked).toBe(false);
+    expect(await w.db.query("select 1 from kakao_links")).toHaveLength(0);
+    // 틀린 횟수로 세지 않는다 (맞는 코드이므로)
+    expect(d.linkFailUser.blocked(kakaoUserHash(KEY, "user-A"))).toBe(false);
+    // 고객이 /my 에서 새 판을 읽고 동의
+    expect(await w.svc.renewPrivacyConsent(r.token, OLD_PRIVACY, "kakao_link")).toMatchObject({ ok: false, code: "INVALID" });
+    expect(await w.svc.renewPrivacyConsent(r.token, DEFAULT_CONSENT.privacy.version, "kakao_link")).toEqual({ ok: true, renewed: true });
+    expect(await w.svc.renewPrivacyConsent(r.token, DEFAULT_CONSENT.privacy.version, "kakao_link")).toEqual({ ok: true, renewed: false });
+    const v = (await w.svc.getForAdmin(r.id))!;
+    expect(v.consent.privacy?.version).toBe(DEFAULT_CONSENT.privacy.version);
+    expect(v.consent.privacy?.at).toEqual(FIXED_NOW);
+    const h = (await w.svc.history(r.id)).filter((x) => x.action === "consent_renewed");
+    expect(h).toHaveLength(1);
+    expect(h[0].detail).toMatchObject({ kinds: ["privacy"], from: { privacy: OLD_PRIVACY }, via: "kakao_link" });
+    const ok = await call(d, "link", body("user-A", { params: { code } }));
+    expect(textOf(ok.json)).toContain(`신청 ${r.refNo}`);
+    expect((await w.svc.getForAdmin(r.id))!.kakaoLinked).toBe(true);
+  });
+
+  it("새 판(지금의 판)으로 낸 신청은 그대로 이어진다 (신청하기 링크·6자리 모두)", async () => {
+    const w = await world();
+    const d = deps(w);
+    const r = await newApp(w);
+    expect((await w.svc.getForAdmin(r.id))!.consent.privacy?.version).toBe(DEFAULT_CONSENT.privacy.version);
+    const { code } = await issueLinkCode(w.db, r.id, FIXED_NOW);
+    expect(textOf((await call(d, "link", body("user-N", { params: { code } }))).json)).toContain(`신청 ${r.refNo}`);
+    const a = await call(d, "apply", body("user-M"));
+    const k = (a.json.template.outputs[0] as { textCard: { buttons: { webLinkUrl: string }[] } }).textCard.buttons[0].webLinkUrl.split("#k=")[1];
+    // 예전 판의 글로 신청하면 신청부터 거절 (판이 바뀌었다고 안내) → 이어지지도 않는다
+    const stale = await w.svc.submit(sampleForm({ consentPrivacyVersion: OLD_PRIVACY }), { kakaoApplyCode: k });
+    expect(stale).toMatchObject({ ok: false, code: "INVALID" });
+    expect(await w.db.query("select 1 from kakao_link_codes where used_at is not null and kind = 'apply'")).toHaveLength(0);
+    expect(await w.svc.submit(sampleForm(), { kakaoApplyCode: k })).toMatchObject({ ok: true, kakaoLinked: true });
+  });
+
+  it("코드를 받은 뒤 동의 판이 바뀌면(문구 설정이 바뀜) 잇지 않는다", async () => {
+    const w = await world();
+    const r = await newApp(w);
+    const { code } = await issueLinkCode(w.db, r.id, FIXED_NOW);
+    const changed = buildConsentDocs({ businessName: "가상상사", contact: null, retention: { doneDays: null, closedDays: null } });
+    const res = await call(deps(w, { privacyVersion: changed.privacy.version }), "link", body("user-A", { params: { code } }));
+    expect(textOf(res.json)).toContain(TEXT.linkNeedConsent.slice(0, 15));
+  });
+
+  it("예전 신청은 그대로 돈다: 보기·견적·동의·승인·입금·납품·고치기(새 판에 다시 동의)·끝난 신청은 다시 동의 불가", async () => {
+    const w = await world();
+    const r = await oldApp(w);
+    expect((await w.svc.getForCustomer(r.token))!.consent.privacy?.version).toBe(OLD_PRIVACY);
+    await w.svc.saveEstimate(r.id, 0, { tier: "non_affiliate", lines: LINES });
+    expect(await w.svc.agreeEstimate(r.token, 1)).toEqual({ ok: true });
+    expect(await w.svc.approve(r.id, approveInput({ expectedVersion: await ver(w, r.id) }))).toEqual({ ok: true });
+    expect(await w.svc.confirmPayment(r.id, pay(await ver(w, r.id)))).toEqual({ ok: true, already: false });
+    expect(await w.svc.markDelivered(r.id, await ver(w, r.id))).toEqual({ ok: true });
+    // 동의 판은 승인·입금으로 바뀌지 않는다 (고객이 동의한 것만 남긴다)
+    expect((await w.svc.getForAdmin(r.id))!.consent.privacy?.version).toBe(OLD_PRIVACY);
+    // 다른 예전 신청: 고치면 새 판에 동의 (전과 같은 규칙)
+    const r2 = await oldApp(w);
+    const up = await w.svc.updateByCustomer(r2.token, sampleForm({ roomNumber: "707" }), 1);
+    expect(up.ok).toBe(true);
+    expect((await w.svc.getForAdmin(r2.id))!.consent.privacy?.version).toBe(DEFAULT_CONSENT.privacy.version);
+    // 끝난 신청은 다시 동의(=잇기 준비)할 수 없다
+    const r3 = await oldApp(w);
+    await w.svc.cancelByCustomer(r3.token);
+    expect(await w.svc.renewPrivacyConsent(r3.token, DEFAULT_CONSENT.privacy.version, "kakao_link")).toMatchObject({ ok: false, code: "CLOSED" });
   });
 });

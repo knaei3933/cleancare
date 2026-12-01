@@ -5,6 +5,8 @@
   이 브랜치의 빌드를 새 DATA_DIR 로, ESTIMATE_REQUIRED=on · CALENDAR_PROVIDER=fake · POSTAL_PROVIDER=fake · TRUSTED_PROXY_HOPS=1 ·
   KAKAO_SKILL_ENABLED=true · KAKAO_SKILL_SECRET · KAKAO_LINK_KEY · APP_BASE_URL=https://apply.example.jp 로 띄운 뒤
   BASE=... ADMIN_USER=owner ADMIN_PASS=... SKILL_SECRET=... python3 scripts/e2e_kakao_flow.py <out-dir>
+  (선택) 예전 신청 (① 동의 v2, 카카오 채널 식별값 전): v3 전의 빌드(feat/term-capup cb714c7)를 같은 DATA_DIR 로 띄워
+  BASE=... python3 scripts/e2e_kakao_flow.py seed-legacy <out-dir>  → <out-dir>/legacy-link.txt  (본 시험이 그 신청으로 '새 판에 동의한 뒤 잇기'를 본다)
   (APP_BASE_URL 의 https://apply.example.jp 는 카드·문구의 링크에만 쓰이고, 시험은 그 뒤를 BASE 로 바꿔 연다)
 실패가 하나라도 있으면 종료 코드 1.
 """
@@ -18,11 +20,14 @@ from datetime import date, timedelta
 from playwright.sync_api import sync_playwright
 
 BASE = os.environ.get("BASE", "http://127.0.0.1:3471")
-USER = os.environ["ADMIN_USER"]
-PASS = os.environ["ADMIN_PASS"]
-SECRET = os.environ["SKILL_SECRET"]
-OUT = sys.argv[1] if len(sys.argv) > 1 else "screenshots/kakao-flow"
+USER = os.environ.get("ADMIN_USER", "")
+PASS = os.environ.get("ADMIN_PASS", "")
+SECRET = os.environ.get("SKILL_SECRET", "")
+MODE = "seed-legacy" if len(sys.argv) > 1 and sys.argv[1] == "seed-legacy" else "run"
+ARGS = sys.argv[2:] if MODE == "seed-legacy" else sys.argv[1:]
+OUT = ARGS[0] if ARGS else "screenshots/kakao-flow"
 os.makedirs(OUT, exist_ok=True)
+LEGACY_FILE = os.path.join(OUT, "legacy-link.txt")
 FAKE_ORIGIN = "https://apply.example.jp"
 
 start = date.today() + timedelta(days=5)
@@ -96,6 +101,18 @@ with sync_playwright() as p:
         ctx = browser.new_context(viewport={"width": w, "height": 812}, device_scale_factor=2, locale="ko-KR", extra_http_headers={"X-Forwarded-For": ip}, has_touch=True, is_mobile=True)
         ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE)
         return ctx
+
+    if MODE == "seed-legacy":
+        s0 = phone("192.0.2.80").new_page()
+        s0.goto(f"{BASE}/apply")
+        fill(s0, "가상 예전동의손님")
+        s0.click("form button.primary")
+        s0.wait_for_selector(".done")
+        with open(LEGACY_FILE, "w") as f:
+            f.write(s0.input_value(".secret input"))
+        print("seeded legacy application")
+        browser.close()
+        sys.exit(0)
 
     # ── 0. 카카오: 아직 이어진 신청 없음 → '신청하기' 카드 (한 번용 신청서 링크)
     st, j = skill("/api/kakao/account?op=my", "e2e-user-A")
@@ -287,6 +304,39 @@ with sync_playwright() as p:
     check("카카오 [신청 연결] 에 코드 → 이어짐", "연결되었습니다" in texts(j))
     st, j = skill("/api/kakao/account?op=link", "e2e-user-D", utterance=code)
     check("같은 코드를 다시 쓰면 거절", "연결되었습니다" not in texts(j))
+
+    # ── 9. 예전 신청 (① 동의 v2): 잇기 전에 새 판(카카오 채널 식별값)에 동의 → 그 뒤 잇는다. 신청 자체는 그대로 열린다
+    if os.path.exists(LEGACY_FILE):
+        legacy = BASE + "/my" + open(LEGACY_FILE).read().strip().split("/my", 1)[1]
+        L = phone("192.0.2.81").new_page()
+        L.goto(legacy)
+        L.wait_for_selector(".kakao-link")
+        check("예전 신청 /my: 그대로 열린다 (상태·번호)", "신청 번호 CC" in (L.locator(".status-card").text_content() or ""))
+        box = L.locator(".kakao-consent")
+        check("예전 신청: '카카오톡 연결' 에 바뀐 동의 문구와 체크", box.count() == 1 and "카카오 채널 식별값" in (box.text_content() or ""))
+        btn = L.locator(".kakao-link button:has-text('연결 코드 받기')")
+        check("예전 신청: 체크 전에는 코드를 받을 수 없다", btn.is_disabled())
+        L.locator(".kakao-consent summary").click()
+        check("예전 신청: 전문에 '카카오 채널 식별값(상담 연결용)'", "카카오 채널 식별값(상담 연결용)" in (L.locator(".kakao-consent details").text_content() or ""))
+        L.locator(".kakao-consent").scroll_into_view_if_needed()
+        shot(L, "kf_13_my_legacy_consent.png", full=False)
+        L.check("input[name=kakaoPrivacyConsent]", force=True)
+        btn.click()
+        L.wait_for_selector(".link-code")
+        code = (L.locator(".link-code").text_content() or "").strip()
+        check("예전 신청: 동의하면 6자리", re.fullmatch(r"\d{6}", code) is not None, code)
+        st, j = skill("/api/kakao/account?op=link", "e2e-user-L", utterance=code)
+        check("예전 신청: 새 판에 동의한 뒤에는 카카오와 이어진다", "연결되었습니다" in texts(j))
+        L.reload()
+        L.wait_for_selector(".kakao-link")
+        check("예전 신청: /my 에 '연결됨', 동의 상자는 더 나오지 않는다", "연결됨" in (L.locator(".kakao-link").text_content() or "") and L.locator(".kakao-consent").count() == 0)
+        a.goto(f"{BASE}/admin")
+        a.click("table.apps a:text('가상 예전동의손님')")
+        a.wait_for_selector(".detail-head")
+        hist = a.locator(".history").text_content() or ""
+        check("예전 신청 관리: 기록에 '개인정보 동의를 새 판으로'·'카카오톡과 연결'", "새 판" in hist and "카카오톡과 연결" in hist, hist[-200:])
+    else:
+        print("SKIP 예전 신청 (seed-legacy 를 먼저 돌리지 않음)")
 
     # 375px 의 목록 (마지막 모습)
     a.goto(f"{BASE}/admin")
