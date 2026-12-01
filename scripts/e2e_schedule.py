@@ -10,6 +10,8 @@ from datetime import date, timedelta
 
 from playwright.sync_api import sync_playwright
 
+from confirm_step import admin_proposed, customer_confirm
+
 BASE = os.environ.get("BASE", "http://127.0.0.1:3471")
 USER = os.environ["ADMIN_USER"]
 PASS = os.environ["ADMIN_PASS"]
@@ -173,7 +175,8 @@ with sync_playwright() as p:
     check("승인 칸: 후보를 누르면 배송일·시간대가 들어감", a.input_value("#deliveryDate") == d2.isoformat() and a.is_checked("input[name=timeSlotId][value=pm]"))
     shot(a, "s4_admin_detail_candidates_pc.png")
     a.click(".approve button.primary")
-    a.wait_for_selector(".status-pill.st-approved")
+    admin_proposed(a)
+    customer_confirm(c, link)
     a.goto(f"{BASE}/admin/calendar")
     cal = a.locator(".cal-list").text_content() or ""
     check("승인: 캘린더에 그 날 13:00~19:00", d2.isoformat() in cal and "13:00~19:00" in cal, cal[:120])

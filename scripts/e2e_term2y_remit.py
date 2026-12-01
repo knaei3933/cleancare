@@ -14,6 +14,8 @@ from datetime import date, timedelta
 
 from playwright.sync_api import sync_playwright
 
+from confirm_step import admin_proposed, customer_confirm
+
 BASE = os.environ.get("BASE", "http://127.0.0.1:3471")
 USER = os.environ.get("ADMIN_USER", "")
 PASS = os.environ.get("ADMIN_PASS", "")
@@ -223,6 +225,9 @@ with sync_playwright() as p:
     a.wait_for_selector(".approve")
     a.locator(".approve .cand-pick button:not([disabled])").first.tap()
     a.locator(".approve button.primary").tap()
+    admin_proposed(a)
+    customer_confirm(m, link2y)
+    a.reload()
     a.wait_for_selector(".flow")
     check("2년 신청: 승인 → 입금 대기", "입금 대기" in (a.locator(".detail-head").text_content() or ""))
 
@@ -238,7 +243,7 @@ with sync_playwright() as p:
     open_admin("가상 이년견적손님")
     titles = a.eval_on_selector_all(".notices .notice-head b", "els => els.map(e => e.textContent)")
     nts = a.eval_on_selector_all(".notices textarea", "els => els.map(e => e.value)")
-    check("해외 칸이 비면: '해외 송금 안내' 문구가 없다", "해외 송금 안내" not in titles, str(titles))
+    check("해외 칸이 비면: 해외 송금 소제목이 없다 (한 통)", len(titles) == 1 and all("■ 해외" not in t for t in nts), str(titles))
     check("해외 칸이 비면: 입금 안내에 '해외'·SWIFT 가 없다 (예전 그대로)", all("해외" not in t and "SWIFT" not in t for t in nts) and any("가상은행 본점 普通 7654321" in t for t in nts))
     my = phone("192.0.2.141").new_page()
     my.goto(link2y)
@@ -268,15 +273,16 @@ with sync_playwright() as p:
     open_admin("가상 이년견적손님")
     titles = a.eval_on_selector_all(".notices .notice-head b", "els => els.map(e => e.textContent)")
     nts = a.eval_on_selector_all(".notices textarea", "els => els.map(e => e.value)")
-    check("안내 문구: '배송일 확정·입금 안내' 다음에 '해외 송금 안내'", titles[:2] == ["배송일 확정·입금 안내", "해외 송금 안내"], str(titles))
-    ov = nts[1] if len(nts) > 1 else ""
-    for s in ["[해외 송금 시]", "SWIFT (BIC): SMPLJPJT", "은행 (영문): SAMPLE BANK, LTD.", "계좌 번호: 9997654321", "지점 번호 999 + 계좌 번호 7654321", "받는 사람: SAMPLE CO., LTD.", "송금 목적: 렌탈 이용료", "받는 사람 이름은 통장 명의와 똑같이", "송금 수수료는 고객님 부담"]:
-        check(f"해외 송금 문구에 '{s}'", s in ov, ov[:200])
-    check("해외 송금 문구: 스마트폰에서 읽을 길이 (600자 이내)", len(ov) <= 600, str(len(ov)))
-    check("입금 안내(국내): 계좌 줄은 그대로 + 해외는 한 줄로 가리킨다", "· 계좌: 가상은행 본점 普通 7654321" in nts[0] and "[해외 송금 시]" in nts[0] and "SWIFT" not in nts[0])
+    # feat/confirm-flow: 배송일 확정·국내 이체·해외 송금을 한 통에 (복사 1번). 해외는 소제목으로
+    check("안내 문구: '배송일 확정·입금 안내' 한 통", titles == ["배송일 확정·입금 안내"], str(titles))
+    ov = nts[0] if nts else ""
+    for s in ["■ 해외(한국 등)의 은행에서", "SWIFT (BIC): SMPLJPJT", "은행 (영문): SAMPLE BANK, LTD.", "계좌 번호: 9997654321", "지점 번호 999 + 계좌 번호 7654321", "받는 사람: SAMPLE CO., LTD.", "송금 목적: 렌탈 이용료", "받는 사람 이름은 통장 명의와 똑같이", "송금 수수료는 고객님 부담"]:
+        check(f"해외 송금 소제목에 '{s}'", s in ov, ov[:200])
+    check("한 통: 카카오 말풍선 1000자 안", len(ov) <= 1000, str(len(ov)))
+    check("한 통: 국내 계좌 줄도 같은 통에", "■ 일본의 은행에서" in ov and "· 계좌: 가상은행 본점 普通 7654321" in ov)
     with open(os.path.join(OUT, "tr_05_notice_texts.txt"), "w") as f:
         f.write("\n\n────────\n\n".join(nts))
-    a.locator(".notices textarea").nth(1).scroll_into_view_if_needed()
+    a.locator(".notices textarea").nth(0).scroll_into_view_if_needed()
     shot(a, "tr_05_admin_notice_overseas_phone.png", full=False)
 
     my.reload()

@@ -14,6 +14,9 @@ export function statusInfo(a: S) {
     if (a.stage === "delivered") return { cls: "st-approved", text: "납품 완료" };
     return { cls: "st-approved", text: "승인됨" };
   }
+  // feat/confirm-flow: 대표가 고른 배송일이 고객의 확정을 기다림 / 고객이 다른 날을 바람
+  if (a.stage === "date_proposed") return { cls: "st-estimate st-proposed", text: "고객 확정 대기" };
+  if (a.stage === "date_declined") return { cls: "st-changed st-declined", text: "고객이 다른 날 희망" };
   const stage = estimateStage(a);
   if (stage === "draft") return { cls: "st-estimate", text: a.estimate ? "견적 다시 작성 (고객 변경)" : "견적 작성 대기" };
   if (stage === "awaiting") return { cls: "st-estimate", text: "견적 확인 대기 (고객)" };

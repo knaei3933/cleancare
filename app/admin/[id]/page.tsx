@@ -6,7 +6,8 @@ import type { ApplicationData } from "@/src/lib/validation";
 import { autoLockText, candidatesText, preferredSlotText, realEstateText } from "@/src/lib/display";
 import { FIELD_LABELS } from "@/src/lib/field-labels";
 import type { DeliveryCandidate } from "@/src/lib/validation";
-import { CANCEL_FEE_NOTICE } from "@/src/lib/cancel-fee";
+import { CANCEL_FEE_NOTICE, confirmedCancelFeeNotice } from "@/src/lib/cancel-fee";
+import { loadTerms } from "@/src/lib/confirm-terms";
 import { AdminShell } from "../AdminShell";
 import { CalendarBadge, StatusBadge } from "../StatusBadge";
 import { ApprovePanel } from "./ApprovePanel";
@@ -38,6 +39,9 @@ const ACTION_LABELS: Record<string, string> = {
   cancel_approved: "대표가 취소 승인",
   rejected: "대표가 거절",
   approved: "대표가 승인",
+  date_proposed: "대표가 배송일을 골라 고객에게 확정 요청",
+  customer_confirmed: "고객이 배송일을 확정 (취소·변경 조건 동의)",
+  proposal_declined: "고객이 다른 날을 요청",
   link_reissued: "대표가 링크 재발급",
   calendar_error: "캘린더 반영 실패",
   note_changed: "대표가 메모를 고침",
@@ -79,7 +83,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
   const { svc, db } = await ctx();
   const app = await svc.getForAdmin(id);
   if (!app) notFound();
-  const [draft, prices, inquiries, bank] = await Promise.all([svc.draftEstimateFor(id), loadPrices(db), svc.estimateInquiries(id), loadBank(db)]);
+  const [draft, prices, inquiries, bank, terms] = await Promise.all([svc.draftEstimateFor(id), loadPrices(db), svc.estimateInquiries(id), loadBank(db), loadTerms(db)]);
   const stage = estimateStage(app);
   const history = await svc.history(id);
   const wasUnseen = app.adminAttention;
@@ -93,7 +97,13 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
   const linkKey = linkKeyFromEnv(process.env).key;
   const origin = customerOrigin();
   const noticeUrl = linkKey && origin && app.refNo ? `${origin}/my#v=${signViewToken(linkKey, app.refNo, app.accessEpoch, noticeExpiry(now))}` : null;
-  const notices = noticesFor(app, { bank, viewUrl: noticeUrl, options: o });
+  const notices = noticesFor(app, { bank, viewUrl: noticeUrl, options: o, today, cancelFeeYen: terms.cancelFeeYen });
+  // 확정할 때 동의한 수수료 (예전에 대표가 승인만 한 신청은 null → 금액은 대표가 정한다)
+  const agreedFee = app.confirmTerms?.cancelFeeYen ?? null;
+  const feeNotice = agreedFee !== null ? confirmedCancelFeeNotice(agreedFee).admin : CANCEL_FEE_NOTICE.admin;
+  const proposal = app.proposal;
+  const fitText = (f: string) => (f === "outside" ? "고객의 후보일이 아닌 날" : f === "date_only" ? "후보일이지만 다른 시간대" : f === "in" ? "고객의 후보 그대로" : "후보일이 없는 예전 신청");
+  const canReschedule = app.status === "approved" && !app.cancelRequested && !app.deliveredAt;
   const overdue = app.stage === "payment_awaiting" && !!app.payment.dueDate && app.payment.dueDate < today;
   const inFlow = app.payment.status !== "none" || app.deliveredAt !== null || app.status === "completed";
   const names = (ids: string[], list: { id: string; label: string }[]) => ids.map((x) => labelOf(list, x)).join(", ") || "없음";
@@ -140,7 +150,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
               ? `${fmt(app.cancelledAt)}에 취소를 승인했습니다. 캘린더 일정은 지웠습니다.`
               : `${fmt(app.cancelledAt)}에 고객이 승인 전에 직접 취소했습니다 (취소 수수료 없음).`}
           </p>
-          {app.cancelFee && <p className="cancel-fee">{CANCEL_FEE_NOTICE.admin}</p>}
+          {app.cancelFee && <p className="cancel-fee">{agreedFee !== null ? `확정 후의 취소 (동의한 수수료 ${agreedFee.toLocaleString("ja-JP")}엔, 받은 수수료 ${(app.cancelFeeAmount ?? 0).toLocaleString("ja-JP")}엔)` : CANCEL_FEE_NOTICE.admin}</p>}
         </div>
       )}
       {app.status === "rejected" && (
@@ -162,6 +172,23 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
               </li>
             ))}
           </ul>
+        </div>
+      )}
+      {proposal && (
+        <div className={`banner ${proposal.declined ? "banner-error" : "banner-warn"} proposal-state`} role="status">
+          {proposal.declined ? (
+            <>
+              <p>
+                고객이 고른 날({proposal.deliveryDate} {labelOf(o.timeSlots, proposal.timeSlotId)})을 받지 않고 다른 날을 요청했습니다 ({fmt(proposal.declined.at)}). 아래에서 다시 골라 주세요.
+              </p>
+              <blockquote className="pre">{proposal.declined.message}</blockquote>
+            </>
+          ) : (
+            <p>
+              고객 확정 대기: {proposal.deliveryDate} {labelOf(o.timeSlots, proposal.timeSlotId)} ({fitText(proposal.fit)}). 고객이 내 신청 화면에서 확정하기 전에는
+              {app.approved ? " 지금 확정된 일정이 그대로이고 새 날은 캘린더에 들어가지 않습니다." : " 캘린더에 들어가지 않고 입금 안내도 나가지 않습니다."}
+            </p>
+          )}
         </div>
       )}
       {app.calendarStatus === "error" && (
@@ -253,6 +280,23 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             <dd>{app.consent.privacy ? `${fmt(app.consent.privacy.at)} · ${app.consent.privacy.version}` : "기록 없음 (동의를 나누기 전 신청)"}</dd>
             <dt>동의 ② Google 캘린더</dt>
             <dd>{app.consent.calendar ? `${fmt(app.consent.calendar.at)} · ${app.consent.calendar.version}` : "기록 없음 (동의를 나누기 전 신청)"}</dd>
+            <dt>③ 취소·변경 조건 (확정)</dt>
+            <dd>
+              {app.confirmTerms ? (
+                <>
+                  {fmt(app.confirmTerms.at)} · {app.confirmTerms.version}
+                  <ul className="terms-agreed">
+                    {app.confirmTerms.items.map((t) => (
+                      <li key={t}>{t}</li>
+                    ))}
+                  </ul>
+                </>
+              ) : app.status === "approved" || app.approved ? (
+                "기록 없음 (고객 확정 전의 흐름에서 대표가 승인한 신청: 확정으로 봅니다)"
+              ) : (
+                "아직 확정 전"
+              )}
+            </dd>
           </dl>
         </section>
 
@@ -264,6 +308,8 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
               requestedAt={fmt(app.cancelRequestedAt)}
               hasEvent={!!app.approved}
               fee={app.cancelFee}
+              feeNotice={feeNotice}
+              agreedFee={agreedFee}
               paid={app.payment.status === "confirmed" ? (app.payment.paid?.amount ?? 0) : null}
             />
           )}
@@ -315,6 +361,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
           )}
           {app.status === "pending" && !app.cancelRequested ? (
             <ApprovePanel
+              proposal={proposal}
               blocked={
                 stage === "draft"
                   ? "견적을 먼저 보내 주세요. 고객이 견적에 동의해야 승인할 수 있습니다."
@@ -365,12 +412,38 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
                   )}
                 </dl>
               ) : (
-                <p className="muted">{app.status === "pending" ? "아직 승인 전입니다." : "승인 전에 끝난 신청입니다."}</p>
+                <p className="muted">{app.status === "pending" ? "아직 확정 전입니다." : "확정 전에 끝난 신청입니다."}</p>
               )}
               <p className="muted">
                 희망 기간 {d.rangeStart} ~ {d.rangeEnd}
+                {app.customerConfirmedAt ? ` · 고객 확정 ${fmt(app.customerConfirmedAt)}` : ""}
               </p>
             </section>
+          )}
+          {canReschedule && (
+            <details className="sheet reschedule-box" open={!!proposal}>
+              <summary>배송일 바꾸기 (고객 확정 필요)</summary>
+              <ApprovePanel
+                mode="reschedule"
+                proposal={proposal}
+                id={app.id}
+                version={app.version}
+                rangeStart={d.rangeStart}
+                rangeEnd={d.rangeEnd}
+                moveInDate={d.moveInDate}
+                timeSlots={o.timeSlots}
+                wantsDiscount={d.wantsDiscount}
+                wantsUpgrade={d.wantsUpgrade}
+                discountLabel={o.discountLabel}
+                upgradeLabel={o.upgradeLabel}
+                minDays={o.delivery.minRangeDays}
+                maxDays={o.delivery.maxRangeDays}
+                previous={app.approved ? { ...app.approved } : null}
+                preferredTimeSlot={d.preferredTimeSlot}
+                candidates={d.deliveryCandidates}
+                adminNote={app.adminNote}
+              />
+            </details>
           )}
 
           {(app.status === "pending" || app.status === "approved") && !app.deliveredAt && (
@@ -387,7 +460,9 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
                   <time>{fmt(h.at)}</time> {ACTION_LABELS[h.action] ?? h.action}
                   {h.detail.via === "sheet" && <span className="muted"> (스프레드시트에서)</span>}
                   {h.action === "sheet_rejected" && typeof h.detail.column === "string" && <span className="muted"> ({h.detail.column})</span>}
-                  {h.action === "approved" && typeof h.detail.deliveryDate === "string" && <span className="muted"> ({h.detail.deliveryDate})</span>}
+                  {(h.action === "approved" || h.action === "date_proposed" || h.action === "customer_confirmed") && typeof h.detail.deliveryDate === "string" && (
+                    <span className="muted"> ({h.detail.deliveryDate})</span>
+                  )}
                   {h.detail.changes && (
                     <span className="muted"> ({Object.keys(h.detail.changes).map((k) => FIELD_LABELS[k as keyof ApplicationData] ?? k).join(", ")})</span>
                   )}

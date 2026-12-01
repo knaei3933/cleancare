@@ -117,7 +117,7 @@ describe("합계와 검사 (엔·정수·0 이상)", () => {
 });
 
 describe("견적 → 동의 → 승인 → 캘린더", () => {
-  it("견적이 없거나 동의가 없으면 승인할 수 없다. 동의하면 승인되고 일정에 합계가 들어간다 (이름·연락처는 없음)", async () => {
+  it("견적이 없거나 동의가 없으면 승인할 수 없다. 동의하면 승인되고 일정에 합계가 들어간다 (feat/confirm-flow: 드라이버용 이름·카카오톡 ID 도)", async () => {
     const { svc, calendar, id, token, view } = await world();
     expect(estimateStage(await view())).toBe("draft");
     const no1 = await svc.approve(id, approveInput());
@@ -145,8 +145,9 @@ describe("견적 → 동의 → 승인 → 캘린더", () => {
     expect(await svc.approve(id, approveInput())).toEqual({ ok: true });
     const ev = calendar.events.get(id)!;
     expect(ev.description).toContain("견적 합계: 60,500엔 (세금 포함, 세전 55,000엔, 견적 v1)");
-    expect(JSON.stringify(ev)).not.toContain("가상 견적고객");
-    expect(JSON.stringify(ev)).not.toContain("estimate_demo_01");
+    expect(ev.description).toContain("이름: 가상 견적고객");
+    expect(ev.description).toContain("카카오톡 ID: estimate_demo_01");
+    expect(JSON.stringify(ev)).not.toContain(token);
     const actions = (await svc.history(id)).map((h) => h.action);
     expect(actions).toEqual(["created", "estimate_issued", "estimate_agreed", "approved"]);
     // 승인된 신청의 견적은 고칠 수 없다

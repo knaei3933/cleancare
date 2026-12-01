@@ -17,9 +17,14 @@ import { retentionFromEnv, type RetentionPolicy } from "./retention";
  *    수집하는 항목에 배송 후보일·시간대를 더함 (feat/schedule-sheet 에서 받기 시작한 항목). 뒤의 번호를 하나씩 밀었다.
  *  - privacy v3 (feat/kakao-flow, 오너 결정 2026-12-01): "카카오 채널 식별값(상담 연결용)" 을 항목·목적·보관에 더함.
  *    v3 전의 판으로 동의한 신청은 카카오톡과 이을 때(잇기 전에) 새 판에 다시 동의해야 한다 (src/lib/kakao-link.ts).
+ *  - calendar v2 (feat/confirm-flow, 오너 결정 2026-12-01): 배송 담당자(드라이버)가 캘린더를 보고 현장에 가므로
+ *    이름·전화·카카오톡 ID·렌탈 기간·회수 예정일·입금 상태를 캘린더에 넣는다. 기록하는 때는 "고객이 배송일을 확정하면".
+ *    v2 전의 판으로 동의한 신청은 배송일을 확정할 때 새 판에 다시 동의한다. 그 전의(다시 동의하지 않은) 신청의 일정에는 연락처를 넣지 않는다.
  */
 export const UNSET = "(미정)";
-const TEMPLATE: Record<ConsentKind, number> = { privacy: 3, calendar: 1 };
+const TEMPLATE: Record<ConsentKind, number> = { privacy: 3, calendar: 2 };
+/** 캘린더에 연락처(이름·전화·카카오톡 ID)를 넣어도 되는 ② 의 첫 틀 번호 */
+export const CALENDAR_CONTACT_TEMPLATE = 2;
 /** 카카오 채널 식별값을 담은 첫 ① 의 틀 번호. 이보다 앞의 판으로 동의한 신청은 카카오톡과 잇지 않는다 */
 export const PRIVACY_KAKAO_TEMPLATE = 3;
 
@@ -135,18 +140,18 @@ export function buildConsentDocs(s: ConsentSettings): ConsentDocs {
     sections: [
       {
         heading: "기록하는 곳",
-        lines: [`${biz}(이)가 운영하는 배송 일정 관리를 위해, 대표가 신청을 승인하면 Google LLC(미국)의 Google 캘린더에 배송 일정을 기록합니다.`],
+        lines: [`${biz}(이)가 운영하는 배송 일정 관리를 위해, 고객이 배송일을 확정하면 Google LLC(미국)의 Google 캘린더에 배송 일정을 기록합니다.`],
       },
       {
         heading: "캘린더에 들어가는 항목",
         lines: [
-          "들어가는 것: 신청번호, 배송일·시간대, 입주일, 주소·맨션 이름·호실, 엘리베이터 유무, 입주 인원, 서비스 종류, 신청 품목, 할인·용량 업 적용 여부, 배송 메모",
-          "들어가지 않는 것: 이름, 연락처, 이용 부동산, 입국 형태",
+          "들어가는 것: 신청번호, 이름, 전화번호, 카카오톡 ID, 배송일·시간대, 입주일, 주소·맨션 이름·호실, 엘리베이터·오토록 유무, 입주 인원, 서비스 종류, 렌탈 기간·회수 예정일, 신청 품목과 수량, 할인·용량 업 적용 여부, 입금 상태(금액·기한), 견적 합계, 배송 메모",
+          "들어가지 않는 것: 이용 부동산, 입국 형태, 계좌 정보, 내 신청 링크",
         ],
       },
-      { heading: "보는 사람", lines: ["캘린더는 공개하지 않고, 대표와 배송 담당자만 봅니다."] },
+      { heading: "보는 사람", lines: ["캘린더는 공개하지 않고, 대표와 배송 담당자(기사)만 봅니다. 배송 담당자는 현장에서 연락·확인하는 데에만 씁니다."] },
       { heading: "문의처", lines: [`사업자 이름: ${biz}`, `연락 방법: ${contact}`] },
-      { heading: "동의", lines: ["동의하지 않으시면 신청을 받을 수 없습니다. (승인 전에는 캘린더에 아무것도 기록하지 않습니다.)"] },
+      { heading: "동의", lines: ["동의하지 않으시면 신청을 받을 수 없습니다. (배송일을 확정하기 전에는 캘린더에 아무것도 기록하지 않습니다.)"] },
     ],
   });
 
@@ -161,5 +166,11 @@ export const CONSENT_FIELDS = {
 /** ① 의 판에서 틀 번호 (privacy-v3-… → 3). 모양이 아니면 0 */
 export function privacyTemplateOf(version: string | null | undefined): number {
   const m = /^privacy-v(\d+)-[0-9a-f]{12}$/.exec(version ?? "");
+  return m ? Number(m[1]) : 0;
+}
+
+/** ② 의 판에서 틀 번호 (calendar-v2-… → 2). 모양이 아니면 0 */
+export function calendarTemplateOf(version: string | null | undefined): number {
+  const m = /^calendar-v(\d+)-[0-9a-f]{12}$/.exec(version ?? "");
   return m ? Number(m[1]) : 0;
 }

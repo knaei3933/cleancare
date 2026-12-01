@@ -19,6 +19,8 @@ from datetime import date, timedelta
 
 from playwright.sync_api import sync_playwright
 
+from confirm_step import admin_proposed, customer_confirm
+
 BASE = os.environ.get("BASE", "http://127.0.0.1:3471")
 USER = os.environ.get("ADMIN_USER", "")
 PASS = os.environ.get("ADMIN_PASS", "")
@@ -202,6 +204,11 @@ with sync_playwright() as p:
     check("동의 뒤 승인 버튼이 켜진다", not a.locator(".approve button.primary").is_disabled() or a.locator(".approve .cand-pick button").count() > 0)
     a.locator(".approve .cand-pick button:not([disabled])").first.tap()
     a.locator(".approve button.primary").tap()
+    admin_proposed(a)
+    nts = a.eval_on_selector_all(".notices textarea", "els => els.map(e => e.value)")
+    check("고른 뒤: 안내 문구는 '배송일 확인 요청' 한 통 (보기 링크)", len(nts) == 1 and "[이 일정으로 확정합니다]" in nts[0] and "/my#v=" in nts[0], str(nts)[:200])
+    customer_confirm(phone("192.0.2.79").new_page(), local(re.search(r"https?://\S+/my#v=\S+", nts[0]).group(0)) if nts else my_link)
+    a.reload()
     a.wait_for_selector(".flow")
     check("승인 → 입금 대기 (입금·납품 칸)", "입금 대기" in (a.locator(".detail-head").text_content() or ""))
     check("입금 확인 전에는 '납품 완료' 버튼이 없다 (선불)", a.locator(".flow button:has-text('납품 완료')").count() == 0)

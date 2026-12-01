@@ -14,6 +14,8 @@ from datetime import date, timedelta
 
 from playwright.sync_api import sync_playwright
 
+from confirm_step import admin_proposed, customer_confirm
+
 BASE = os.environ.get("BASE", "http://127.0.0.1:3471")
 MODE = sys.argv[1] if len(sys.argv) > 1 else "run"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "screenshots/form-v3"
@@ -352,6 +354,9 @@ with sync_playwright() as p:
         # 승인 → 캘린더
         a.locator(".approve .cand-pick button").first.click()
         a.click(".approve button.primary")
+        admin_proposed(a)
+        customer_confirm(m, legacy_link)
+        a.reload()
         a.wait_for_selector(".status-pill.st-approved")
         check("예전 신청: 승인됨 (캘린더 반영)", a.locator(".status-pill.st-approved").count() >= 1)
     else:

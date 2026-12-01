@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { ADMIN_COOKIE, clientSource, ctx, requireAdminOrRedirect } from "@/src/lib/server";
 import { adminCookieOptions } from "@/src/lib/cookie";
 import { BANK_FIELDS, saveBank } from "@/src/lib/bank";
+import { saveTerms } from "@/src/lib/confirm-terms";
 
 export async function login(_prev: { error?: string }, fd: FormData): Promise<{ error?: string }> {
   const { auth } = await ctx();
@@ -49,7 +50,14 @@ export async function approve(prev: ApproveState, fd: FormData): Promise<Approve
   });
   revalidatePath(`/admin/${id}`);
   revalidatePath("/admin");
-  return res.ok ? { seq: prev.seq + 1, ok: true, message: "승인했습니다. 캘린더에 일정을 넣었습니다." } : { seq: prev.seq + 1, ok: false, message: res.message };
+  if (!res.ok) return { seq: prev.seq + 1, ok: false, message: res.message };
+  return {
+    seq: prev.seq + 1,
+    ok: true,
+    message: res.proposed
+      ? "배송일을 골랐습니다. 아래 '카톡 안내 문구'(배송일 확인 요청)를 복사해 보내 주세요. 고객이 확정하면 캘린더에 들어갑니다."
+      : "승인했습니다. 캘린더에 일정을 넣었습니다.",
+  };
 }
 
 export async function retryCalendar(fd: FormData) {
@@ -179,4 +187,15 @@ export async function saveBankAction(prev: StepState, fd: FormData): Promise<Ste
   );
   revalidatePath("/admin/settings");
   return res.ok ? { seq: prev.seq + 1, ok: true, message: "저장했습니다." } : { seq: prev.seq + 1, ok: false, message: res.message };
+}
+
+/** 배송일 확정 때 고객이 동의하는 취소·변경 조건 (수수료·문구). 바꾸면 판이 바뀌고, 이미 확정한 고객의 조건은 그대로 */
+export async function saveTermsAction(prev: StepState, fd: FormData): Promise<StepState> {
+  await requireAdminOrRedirect();
+  const { db } = await ctx();
+  const res = await saveTerms(db, { cancelFeeYen: fd.get("cancelFeeYen"), lines: String(fd.get("lines") ?? "") }, new Date());
+  revalidatePath("/admin/settings");
+  return res.ok
+    ? { seq: prev.seq + 1, ok: true, message: `저장했습니다 (판 ${res.terms.version}). 이제부터 확정하는 고객에게 이 조건이 보입니다.` }
+    : { seq: prev.seq + 1, ok: false, message: res.message };
 }

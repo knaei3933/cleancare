@@ -16,7 +16,10 @@ describe("동의 문구 (두 가지로 나눔)", () => {
     expect(text(d.privacy)).toContain("수집하는 항목");
     expect(text(d.privacy)).toContain("이용 목적");
     expect(text(d.calendar)).toContain("Google LLC(미국)");
-    expect(text(d.calendar)).toContain("들어가지 않는 것: 이름, 연락처, 이용 부동산, 입국 형태");
+    // feat/confirm-flow (calendar v2): 드라이버가 보므로 이름·전화·카카오톡 ID 가 들어간다. 부동산·입국 형태·계좌·링크는 넣지 않는다
+    expect(text(d.calendar)).toContain("들어가지 않는 것: 이용 부동산, 입국 형태, 계좌 정보, 내 신청 링크");
+    expect(text(d.calendar)).toContain("이름, 전화번호, 카카오톡 ID");
+    expect(text(d.calendar)).toContain("고객이 배송일을 확정하면");
     // ① 에는 캘린더 이야기를 섞지 않는다 (② 에서 따로 동의받으므로). Google 은 스프레드시트만 (오너 결정, feat/consent-sheet)
     expect(text(d.privacy)).not.toContain("캘린더");
     expect(text(d.privacy).match(/Google[^\s]*/g)).toEqual(["Google", "Google"]);
@@ -47,7 +50,7 @@ describe("동의 문구 (두 가지로 나눔)", () => {
     const again = buildConsentDocs({ businessName: "가상상사", contact: "카카오톡 demo_owner", retention: { doneDays: 365, closedDays: 180 } });
     expect(again.privacy.version).toBe(set.privacy.version);
     expect(set.privacy.version).toMatch(/^privacy-v3-[0-9a-f]{12}$/);
-    expect(set.calendar.version).toMatch(/^calendar-v1-[0-9a-f]{12}$/);
+    expect(set.calendar.version).toMatch(/^calendar-v2-[0-9a-f]{12}$/);
   });
 
   it("환경 변수에서 읽는다 (공백만이면 미정)", () => {
@@ -114,7 +117,7 @@ describe("신청에 동의 시각·문구 판을 남긴다", () => {
 
     // 같은 DB 를 새 문구로 띄운 서비스 (대표가 사업자 이름을 넣고 다시 시작한 상황)
     const { ApplicationService } = await import("../src/lib/applications");
-    const svc2 = new ApplicationService(t1.db, t1.calendar, opts, { now: () => later }, { consent: newer, requireEstimate: false });
+    const svc2 = new ApplicationService(t1.db, t1.calendar, opts, { now: () => later }, { consent: newer, requireEstimate: false, requireCustomerConfirm: false });
     const old = await svc2.updateByCustomer(r.token, sampleForm({ kakaoId: "test_user_002" }), 2);
     expect(old.ok).toBe(false); // 옛 판을 보고 보냄 → 다시 확인
     const ok = await svc2.updateByCustomer(
@@ -156,12 +159,13 @@ describe("① 에 Google 스프레드시트 (feat/consent-sheet, 오너 결정)"
     ]);
   });
 
-  it("① 의 판은 v3 로 오르고 (feat/kakao-flow: 카카오 채널 식별값), ② 캘린더의 판은 전과 똑같다 (② 는 다시 받지 않는다)", () => {
+  it("① 의 판은 v3 (feat/kakao-flow: 카카오 채널 식별값), ② 캘린더는 feat/confirm-flow 에서 v2 (연락처를 넣음)", () => {
     const d = buildConsentDocs(unset);
     expect(d.privacy.version).toMatch(/^privacy-v3-/);
     expect(d.privacy.version).not.toBe("privacy-v2-c8d8dce91d76"); // 바로 전(feat/term-capup cb714c7)의 ① 판
     expect(d.privacy.version).not.toBe("privacy-v1-e9a3ffbc4293"); // 그 전(master e404244)의 ① 판
-    expect(d.calendar.version).toBe("calendar-v1-b22328e40a94"); // 바로 전과 같음
+    expect(d.calendar.version).toBe("calendar-v2-a40f59f36f4f");
+    expect(d.calendar.version).not.toBe("calendar-v1-b22328e40a94"); // 바로 전(fix/faq-prices 00bc530)의 ② 판
   });
 
   it("전의 ① 판으로 동의한 신청: 다음 변경 때 ① 만 다시 받는다 (② 의 동의 시각은 그대로)", async () => {
@@ -179,7 +183,7 @@ describe("① 에 Google 스프레드시트 (feat/consent-sheet, 오너 결정)"
     expect(ok.ok).toBe(true);
     const v = (await t.svc.getForAdmin(r.id))!;
     expect(v.consent.privacy).toEqual({ version: DEFAULT_CONSENT.privacy.version, at: new Date("2026-12-03T01:00:00Z") });
-    expect(v.consent.calendar).toEqual({ version: "calendar-v1-b22328e40a94", at: FIXED_NOW });
+    expect(v.consent.calendar).toEqual({ version: DEFAULT_CONSENT.calendar.version, at: FIXED_NOW });
     const renewed = (await t.svc.history(r.id)).find((h) => h.action === "consent_renewed")!;
     expect(renewed.detail).toMatchObject({ kinds: ["privacy"], from: { privacy: "privacy-v1-e9a3ffbc4293" } });
   });

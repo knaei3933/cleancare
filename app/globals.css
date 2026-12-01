@@ -466,3 +466,25 @@ button.big { width: 100%; min-height: 56px; font-size: 1.0625rem; }
   .estimate-rows li > input:first-child { grid-column: 1 / -1; }
 }
 .one-of-before { margin-bottom: 10px; }
+
+/* feat/confirm-flow: 배송일 확정 (고객) */
+.confirm-card { border: 2px solid var(--accent); }
+.confirm-date { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin: 4px 0 12px; font-size: 1.5rem; font-weight: 800; }
+.confirm-date .slot { font-size: 1rem; font-weight: 700; color: var(--accent); }
+.terms-box { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--bg); }
+.terms-box h3 { margin: 0 0 6px; font-size: 1rem; }
+.terms-box ul { margin: 0; padding-left: 1.2em; }
+.terms-box li { margin: 4px 0; line-height: 1.5; }
+.terms-box li:first-child { font-weight: 700; color: var(--bad); }
+.confirm-agree { font-weight: 700; }
+.confirm-go { width: 100%; }
+.decline-box { margin-top: 14px; }
+.decline-box summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--muted); }
+.decline-box form { display: grid; gap: 8px; }
+.decline-box textarea { width: 100%; }
+.fit-note { margin: 8px 0; }
+.proposal-state blockquote, .confirm-card blockquote { margin: 6px 0 0; padding: 6px 10px; border-left: 3px solid var(--line); white-space: pre-wrap; }
+.terms-preview { margin: 8px 0 12px; }
+.terms-agreed { margin: 4px 0 0; padding-left: 1.2em; font-size: 0.875rem; }
+.reschedule-box summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }
+.reschedule-box .approve { border: 0; padding: 0; box-shadow: none; }

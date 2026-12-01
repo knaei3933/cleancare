@@ -10,6 +10,8 @@ from datetime import date, timedelta
 
 from playwright.sync_api import sync_playwright
 
+from confirm_step import admin_proposed, customer_confirm
+
 BASE = os.environ.get("BASE", "http://127.0.0.1:3471")
 USER = os.environ["ADMIN_USER"]
 PASS = os.environ["ADMIN_PASS"]
@@ -150,10 +152,12 @@ with sync_playwright() as p:
     shot(a, "est_05_admin_agreed.png")
     a.locator(".approve .cand-pick button").first.click()
     a.click(".approve button.primary")
-    a.wait_for_selector(".status-pill.st-approved")
+    admin_proposed(a)
+    customer_confirm(c, link)
     a.goto(f"{BASE}/admin/calendar")
     cal = a.locator("main").text_content() or ""
-    check("캘린더: 설명에 견적 합계 (이름·카카오 ID 없음)", "견적 합계: 86,900엔" in cal and "estimate_demo" not in cal and "가상 견적손님" not in cal, cal[:200])
+    # feat/confirm-flow: 드라이버용으로 이름·카카오톡 ID 가 들어간다 (② 캘린더 동의 v2)
+    check("캘린더: 설명에 견적 합계 · 드라이버용 이름", "견적 합계: 86,900엔" in cal and "가상 견적손님" in cal, cal[:200])
     c.reload()
     c.wait_for_selector(".status-card")
     check("/my: 배송일 확정", "배송일 확정" in (c.locator(".status-card").text_content() or ""))

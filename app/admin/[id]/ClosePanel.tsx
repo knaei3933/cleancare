@@ -11,6 +11,8 @@ export function CancelRequestPanel({
   requestedAt,
   hasEvent,
   fee,
+  feeNotice,
+  agreedFee,
   paid,
 }: {
   id: string;
@@ -18,10 +20,14 @@ export function CancelRequestPanel({
   requestedAt: string;
   hasEvent: boolean;
   fee: boolean;
+  /** 수수료 안내 (확정할 때 동의한 금액이 있으면 그 금액) */
+  feeNotice?: string;
+  /** 확정할 때 동의한 취소 수수료 (칸의 처음 값). 예전 신청은 null */
+  agreedFee?: number | null;
   /** 입금이 확인된 신청이면 그 금액 (환불액 = 입금액 - 수수료) */
   paid: number | null;
 }) {
-  const [feeText, setFeeText] = useState("");
+  const [feeText, setFeeText] = useState(fee && agreedFee !== null && agreedFee !== undefined ? String(agreedFee) : "");
   const feeNum = /^\d{1,8}$/.test(feeText.replace(/[,\s]/g, "")) ? Number(feeText.replace(/[,\s]/g, "")) : null;
   const [state, action, pending] = useActionState(approveCancel, { seq: 0, ok: false });
   return (
@@ -32,7 +38,7 @@ export function CancelRequestPanel({
       </p>
       {fee && (
         <p className="banner banner-warn cancel-fee" role="note">
-          {CANCEL_FEE_NOTICE.admin}
+          {feeNotice ?? CANCEL_FEE_NOTICE.admin}
         </p>
       )}
       {state.message && (

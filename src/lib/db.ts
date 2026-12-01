@@ -269,6 +269,19 @@ create table if not exists kakao_link_codes (
 );
 create index if not exists kakao_link_codes_exp_idx on kakao_link_codes (expires_at);
 
+-- v9 (feat/confirm-flow): 배송일은 고객이 마지막으로 확정한다.
+--   date_proposal: 대표가 고른 배송일 (고객 확정 전). {seq, deliveryDate, timeSlotId, discountApplied, upgradeApplied,
+--     outsideCandidates, proposedAt, declined: null | {at, message}}. 고객이 확정하면 null 로 되돌리고 approved_* 에 옮긴다
+--   proposal_seq: 제안의 번호 (대표가 날을 바꿀 때마다 +1. 고객은 본 번호로 확정한다 → 옛 화면의 확정을 막는다)
+--   customer_confirmed_at: 고객이 확정한 시각 (예전에 대표가 승인만 한 신청은 null 이고 그대로 확정으로 본다)
+--   confirm_terms_*: 고객이 확정할 때 동의한 취소·변경 조건의 판·시각·그 문구와 수수료 (그때의 것을 그대로 남긴다)
+alter table applications add column if not exists date_proposal jsonb;
+alter table applications add column if not exists proposal_seq integer not null default 0;
+alter table applications add column if not exists customer_confirmed_at timestamptz;
+alter table applications add column if not exists confirm_terms_version text;
+alter table applications add column if not exists confirm_terms_at timestamptz;
+alter table applications add column if not exists confirm_terms jsonb;
+
 -- 개발용 가짜 캘린더 (실제 Google 에 연결하기 전 화면 확인용)
 create table if not exists dev_calendar_events (
   key text primary key,

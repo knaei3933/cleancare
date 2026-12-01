@@ -311,7 +311,7 @@ describe("캘린더 반영과 상태 변화가 겹칠 때 (M1)", () => {
     if (!res.ok) throw new Error();
     // 승인 쪽 upsert 를 멈춰 둔다 (Google 왕복이 느린 상황)
     const hold = ctx.calendar.holdNextUpsert();
-    const other = twoProcesses ? new ApplicationService(ctx.db, ctx.calendar, loadOptions(), { now: () => new Date("2026-12-01T01:00:00Z") }, { requireEstimate: false }) : ctx.svc;
+    const other = twoProcesses ? new ApplicationService(ctx.db, ctx.calendar, loadOptions(), { now: () => new Date("2026-12-01T01:00:00Z") }, { requireEstimate: false, requireCustomerConfirm: false }) : ctx.svc;
     const approving = ctx.svc.approve(res.id, approveInput());
     await hold.started;
     return { ...ctx, id: res.id, token: res.token, approving, other, release: hold.release };
@@ -459,7 +459,7 @@ describe("예전 시간대 id 옮기기 (L-r2-4)", () => {
 });
 
 describe("캘린더 일정에 넣는 내용 (개인정보 최소)", () => {
-  it("제목은 '입주 배송 #번호 시간대'. 이름·연락처·비밀 토큰은 일정 어디에도 없다", async () => {
+  it("제목은 '입주 배송 #번호 시간대'. 비밀 토큰·부동산·입국 형태는 일정 어디에도 없다 (이름·전화는 설명에: feat/confirm-flow ② v2)", async () => {
     const { svc, calendar } = await setup();
     const res = await svc.submit(sampleForm({ name: "가상 이름표", contact: "kakao: secret_contact_77" }));
     if (!res.ok) throw new Error();
@@ -468,8 +468,11 @@ describe("캘린더 일정에 넣는 내용 (개인정보 최소)", () => {
     const shortId = res.id.slice(0, 8);
     expect(ev.title).toBe(`입주 배송 #${shortId} 오후`);
     const all = JSON.stringify(ev);
-    expect(all).not.toContain("가상 이름표");
-    expect(all).not.toContain("secret_contact_77");
+    expect(ev.title).not.toContain("가상 이름표");
+    expect(ev.description).toContain("이름: 가상 이름표");
+    expect(all).not.toContain("secret_contact_77"); // 카카오톡 ID 가 있으면 예전 연락처 칸은 넣지 않는다
+    expect(all).not.toContain("가상부동산");
+    expect(all).not.toContain("워킹홀리데이");
     expect(all).not.toContain("090-0000-7777");
     expect(ev.description).toContain("오토록: 있음");
     expect(all).not.toContain(res.token);
@@ -493,7 +496,7 @@ describe("시간대 옮기기를 두 프로세스가 동시에 (L-r3-3)", () => 
     for (const x of [a, b]) await svc.markSeen(x.id);
     const before = Object.fromEntries(await Promise.all([a, b].map(async (x) => [x.id, (await svc.getForAdmin(x.id))!.version])));
 
-    const other = new ApplicationService(db, calendar, loadOptions(), { now: () => new Date("2026-12-01T01:00:00Z") }, { requireEstimate: false });
+    const other = new ApplicationService(db, calendar, loadOptions(), { now: () => new Date("2026-12-01T01:00:00Z") }, { requireEstimate: false, requireCustomerConfirm: false });
     const [r1, r2] = await Promise.all([svc.migrateLegacyTimeSlots(), other.migrateLegacyTimeSlots()]);
     expect(r1.moved + r2.moved).toBe(2);
 

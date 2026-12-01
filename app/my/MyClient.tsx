@@ -4,11 +4,16 @@ import { useCallback, useEffect, useState } from "react";
 import type { IntakeOptions } from "@/src/lib/config";
 import type { ConsentDocs } from "@/src/lib/consent";
 import { ApplicationForm, ConsentDocDetails } from "../components/ApplicationForm";
-import { CANCEL_FEE_NOTICE } from "@/src/lib/cancel-fee";
+import { CANCEL_FEE_NOTICE, confirmedCancelFeeNotice } from "@/src/lib/cancel-fee";
+import type { ConsentDoc } from "@/src/lib/consent";
 import {
   agreeByViewLink,
   agreeMine,
   cancelMine,
+  confirmByViewLink,
+  confirmMine,
+  declineByViewLink,
+  declineMine,
   inquireMine,
   issueKakaoLinkCode,
   loadByViewLink,
@@ -78,9 +83,13 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
   }
 
   const closed = view.status === "cancelled" || view.status === "rejected" || view.status === "completed";
+  // 확정할 때 동의한 수수료가 있으면 그 금액, 예전(대표가 승인만 한) 신청은 '금액은 대표가 연락'
+  const feeText = view.agreedCancelFee !== null ? confirmedCancelFeeNotice(view.agreedCancelFee).customer : CANCEL_FEE_NOTICE.customer;
   const isView = view.mode === "view";
   const reload = () => (isView ? refreshView(viewLink) : refresh(token));
   const stageCard: Partial<Record<MyView["stage"], { cls: string; text: string; body: string | null }>> = {
+    date_proposed: { cls: "st-estimate", text: "배송일 확인 요청", body: "대표가 배송일을 골랐습니다. 아래에서 날짜와 취소·변경 조건을 확인하고 확정해 주세요. 확정하셔야 예약이 정해집니다." },
+    date_declined: { cls: "st-changed", text: "다른 날 조정 중", body: "보내 주신 요청을 대표가 보고 있습니다. 새 날을 고르면 카카오톡으로 알려 드립니다." },
     payment_awaiting: { cls: "st-estimate", text: "입금 대기", body: "배송일 확정 · 입금을 기다리고 있습니다. 아래 안내대로 입금해 주세요. 입금을 확인하면 배송을 준비합니다 (선불)." },
     paid: { cls: "st-approved", text: "입금 확인", body: null },
     delivered: { cls: "st-approved", text: "납품 완료", body: null },
@@ -132,7 +141,7 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
         )}
         {view.cancelFee && (view.cancelRequested || view.status === "cancelled") && (
           <p className="banner banner-warn cancel-fee" role="note">
-            {CANCEL_FEE_NOTICE.customer}
+            {feeText}
           </p>
         )}
         {view.approved && !view.cancelRequested && status.body && view.stage === "payment_awaiting" && <p>{status.body}</p>}
@@ -163,7 +172,38 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
         </p>
       )}
 
+      {view.proposal && !editing && (
+        <ProposalCard
+          view={view}
+          calendarDoc={consent.calendar}
+          onConfirm={async (a) => {
+            const r = isView ? await confirmByViewLink(viewLink, a) : await confirmMine(token, a);
+            setNotice(r.message);
+            if (r.ok) window.scrollTo({ top: 0 });
+            await reload();
+            return r;
+          }}
+          onDecline={async (msg) => {
+            const r = isView ? await declineByViewLink(viewLink, view.proposal!.seq, msg) : await declineMine(token, view.proposal!.seq, msg);
+            setNotice(r.message);
+            await reload();
+            return r;
+          }}
+        />
+      )}
+
       {view.payment && <PaymentCard view={view} />}
+
+      {view.agreedTerms && !view.proposal && (
+        <details className="estimate-card agreed-terms">
+          <summary>확정할 때 동의하신 취소·변경 조건 ({view.agreedTerms.at})</summary>
+          <ul>
+            {view.agreedTerms.items.map((t) => (
+              <li key={t}>{t}</li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       {view.estimate && !closed && !editing && (
         <EstimateCard
@@ -185,7 +225,7 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
 
       {isView && !closed && (
         <p className="banner banner-warn" role="note">
-          이 링크(카카오톡에서 연 것)로는 보기와 견적 동의만 할 수 있습니다. 내용 변경·취소는 신청할 때 받은 내 신청 링크에서 해 주세요.
+          이 링크(카카오톡에서 연 것)로는 보기·견적 동의·배송일 확정만 할 수 있습니다. 내용 변경·취소는 신청할 때 받은 내 신청 링크에서 해 주세요.
         </p>
       )}
 
@@ -211,13 +251,13 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
               {view.approvedOnce ? (
                 <>
                   <p>
-                    대표가 이미 승인한 신청이라 바로 취소할 수 없고, 취소를 요청하게 됩니다. 대표가 확인하면 취소가 확정되고, 정해진 배송 일정도
+                    배송일이 확정된 신청이라 바로 취소할 수 없고, 취소를 요청하게 됩니다. 대표가 확인하면 취소가 확정되고, 정해진 배송 일정도
                     지워집니다. 요청한 뒤에는 내용을 바꿀 수 없습니다.
                   </p>
-                  <p className="cancel-fee">{CANCEL_FEE_NOTICE.customer}</p>
+                  <p className="cancel-fee">{feeText}</p>
                 </>
               ) : (
-                <p>아직 대표가 승인하기 전이라 바로 취소됩니다. 취소 수수료는 없습니다. 취소한 뒤에는 되돌릴 수 없습니다.</p>
+                <p>아직 배송일을 확정하기 전이라 바로 취소됩니다. 취소 수수료는 없습니다. 취소한 뒤에는 되돌릴 수 없습니다.</p>
               )}
               <div className="actions">
                 <button
@@ -288,6 +328,122 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
         />
       )}
     </div>
+  );
+}
+
+const WD = ["일", "월", "화", "수", "목", "금", "토"];
+const withWeekday = (iso: string) => `${iso}(${WD[new Date(`${iso}T00:00:00Z`).getUTCDay()]})`;
+
+/**
+ * 대표가 고른 배송일의 확정 (feat/confirm-flow). 취소·변경 조건을 읽고 체크해야 [이 일정으로 확정합니다] 를 누를 수 있다 (서버도 같은 검사).
+ * ② 캘린더 동의가 예전 판이면 새 판도 함께 읽고 체크. 어려우면 바라는 날을 적어 보낸다.
+ */
+function ProposalCard({
+  view,
+  calendarDoc,
+  onConfirm,
+  onDecline,
+}: {
+  view: MyView;
+  calendarDoc: ConsentDoc;
+  onConfirm: (a: { seq: number; termsVersion: string; agreed: boolean; calendarConsentVersion?: string }) => Promise<{ ok: boolean }>;
+  onDecline: (msg: string) => Promise<{ ok: boolean }>;
+}) {
+  const p = view.proposal!;
+  const [agree, setAgree] = useState(false);
+  const [cal, setCal] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const needCal = !view.calendarConsentCurrent;
+  if (p.declined) {
+    return (
+      <section className="estimate-card confirm-card" aria-labelledby="confirm-title">
+        <h2 id="confirm-title">다른 날을 요청하셨습니다</h2>
+        <p>
+          {withWeekday(p.deliveryDate)} {p.timeSlot} 은 어렵다고 {p.declined.at}에 보내 주셨습니다. 대표가 새 날을 고르면 다시 알려 드립니다.
+        </p>
+        <blockquote className="pre">{p.declined.message}</blockquote>
+      </section>
+    );
+  }
+  const terms = view.terms;
+  return (
+    <section className="estimate-card confirm-card" aria-labelledby="confirm-title">
+      <h2 id="confirm-title">{p.reschedule ? "바뀐 배송일 확인" : "배송일 확인"}</h2>
+      <p className="confirm-date">
+        <span>{withWeekday(p.deliveryDate)}</span>
+        <span className="slot">{p.timeSlot}</span>
+      </p>
+      {p.fit === "outside" && (
+        <p className="banner banner-warn fit-note" role="note">
+          고르신 후보일이 아닌 날입니다. 희망 기간 안에서 대표가 고른 날이에요. 어려우시면 아래에서 바라는 날을 알려 주세요.
+        </p>
+      )}
+      {p.fit === "date_only" && (
+        <p className="banner banner-warn fit-note" role="note">
+          고르신 날이지만 고르신 시간대가 아닙니다. 어려우시면 아래에서 알려 주세요.
+        </p>
+      )}
+      {p.reschedule && view.approved && (
+        <p className="muted">
+          지금 확정된 날({view.approved.deliveryDate} {view.approved.timeSlot})은 새 날을 확정하실 때까지 그대로입니다.
+        </p>
+      )}
+      {terms && (
+        <div className="terms-box">
+          <h3>{terms.title}</h3>
+          <ul>
+            {terms.items.map((t) => (
+              <li key={t}>{t}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {needCal && (
+        <div className="terms-box">
+          <p>배송 담당자가 현장에서 연락할 수 있게 캘린더에 이름·연락처가 들어가도록 안내가 바뀌었습니다.</p>
+          <ConsentDocDetails doc={calendarDoc} />
+          <label className="check">
+            <input type="checkbox" name="confirmCalendarConsent" checked={cal} onChange={(e) => setCal(e.target.checked)} />
+            <span>{calendarDoc.checkboxLabel}</span>
+          </label>
+        </div>
+      )}
+      <label className="check confirm-agree">
+        <input type="checkbox" name="confirmTermsAgree" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
+        <span>위 취소·변경 조건을 읽었고 동의합니다. (필수)</span>
+      </label>
+      <button
+        type="button"
+        className="primary big confirm-go"
+        disabled={!agree || (needCal && !cal) || busy || !terms}
+        onClick={async () => {
+          setBusy(true);
+          await onConfirm({ seq: p.seq, termsVersion: terms!.version, agreed: agree, ...(needCal ? { calendarConsentVersion: cal ? calendarDoc.version : "" } : {}) });
+          setBusy(false);
+        }}
+      >
+        이 일정으로 확정합니다
+      </button>
+      <details className="decline-box">
+        <summary>이 날은 어려워요 (다른 날 요청)</summary>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            const r = await onDecline(msg);
+            setBusy(false);
+            if (r.ok) setMsg("");
+          }}
+        >
+          <label htmlFor="decline-msg">바라는 날이나 사정 (500자까지)</label>
+          <textarea id="decline-msg" rows={3} maxLength={500} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="예: 12월 10일 오후면 좋겠어요" />
+          <button type="submit" disabled={busy || msg.trim() === ""}>
+            다른 날 요청 보내기
+          </button>
+        </form>
+      </details>
+    </section>
   );
 }
 

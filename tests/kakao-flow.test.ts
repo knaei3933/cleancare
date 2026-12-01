@@ -69,11 +69,11 @@ describe("흐름: 모든 단계", () => {
     expect(v.stage).toBe("payment_awaiting");
     // 청구액 = 동의한 견적 합계, 기한 = 배송일(12-07)의 3일 전
     expect(v.payment).toMatchObject({ status: "awaiting", amount: TOTAL, dueDate: "2026-12-04", paid: null });
-    // 캘린더: 제목에 [미입금], 설명에 기한·금액 (이름·계좌는 없다)
+    // 캘린더: 제목에 [미입금], 설명에 기한·금액. feat/confirm-flow: ② 캘린더 동의 v2 의 신청은 이름도 들어간다 (드라이버용). 계좌는 없다
     let ev = w.calendar.events.get(r.id)!;
     expect(ev.title.startsWith(`${UNPAID_MARK} `)).toBe(true);
     expect(ev.description).toContain("입금: 대기 (기한 2026-12-04");
-    expect(ev.description).not.toContain(sampleForm().name as string);
+    expect(ev.description).toContain(`이름: ${sampleForm().name as string}`);
 
     expect(await w.svc.confirmPayment(r.id, pay(v.version))).toEqual({ ok: true, already: false });
     v = (await w.svc.getForAdmin(r.id))!;
@@ -304,7 +304,8 @@ describe("카톡 안내 문구 (복사)", () => {
     await check();
     await w.svc.markCompleted(r.id, await ver(w, r.id));
     await check();
-    expect(seen).toEqual(["estimate_issued", "agreed", "payment_request", "payment_reminder", "payment_confirmed", "delivered", "completed"]);
+    // feat/confirm-flow: 한 장면에 한 통 (입금 기한 안내는 기한이 가까울 때만: tests/confirm-flow.test.ts)
+    expect(seen).toEqual(["estimate_issued", "agreed", "payment_request", "payment_confirmed", "delivered", "completed"]);
   });
   it("계좌가 비면 '계좌는 별도 안내', 입금자명은 번호+성함, 이체 수수료는 고객 부담", async () => {
     const w = await world();
@@ -639,7 +640,7 @@ describe("동의 v3: 카카오와 잇기 전에 새 판에 동의", () => {
     expect(privacyTemplateOf(d.privacy.version)).toBe(PRIVACY_KAKAO_TEMPLATE);
     expect(privacyTemplateOf(OLD_PRIVACY)).toBe(2);
     expect(privacyTemplateOf(null)).toBe(0);
-    expect(d.calendar.version).toBe("calendar-v1-b22328e40a94");
+    expect(d.calendar.version).toMatch(/^calendar-v2-/); // feat/confirm-flow
   });
 
   it("예전 판으로 동의한 신청은 6자리를 쳐도 잇지 않는다 (코드는 쓰이지 않고 남는다) → 새 판에 동의하면 같은 코드로 이어진다", async () => {

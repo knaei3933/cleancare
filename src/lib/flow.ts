@@ -3,9 +3,11 @@ import { randomInt } from "node:crypto";
 /**
  * 거래의 단계 (feat/kakao-flow). 진실은 applications 의 열(status·견적·payment_status·delivered_at)이고, 단계는 그 읽는 법이다.
  *
- *   카톡 상담 → 신청 → 견적 발행 → 견적 동의 → 배송일 확정(최종 승인·캘린더) → 입금 대기 → 입금 확인 → 납품 완료 → 거래 완료
+ *   카톡 상담 → 신청 → 견적 발행 → 견적 동의 → 대표가 배송일 제안 → 고객이 확정(캘린더) → 입금 대기 → 입금 확인 → 납품 완료 → 거래 완료
  *
- * - 승인 = 배송일 확정. 견적에 동의한 뒤에만 (estimateStage). 승인하면 payment_status = awaiting (입금 대기)
+ * - feat/confirm-flow: 대표의 '승인' = 배송일 제안 (date_proposed). 고객이 /my 에서 조건에 동의하고 확정해야 확정 (approved).
+ *   고객이 다른 날을 바라면 date_declined (대표가 다시 제안). 확정하면 payment_status = awaiting (입금 대기)
+ * - 견적에 동의한 뒤에만 제안할 수 있다 (estimateStage)
  * - 입금 확인은 대표가 관리 화면에서만 (금액·날짜). 납품 완료는 입금 확인 뒤에만 (선불만). 거래 완료는 대표가 누른다
  * - 예전에 승인된 신청(입금 흐름 전, payment_status = none)은 '배송일 확정' 그대로 (입금·납품 버튼은 나오지 않는다)
  */
@@ -13,6 +15,8 @@ export type FlowStage =
   | "estimate_draft"
   | "estimate_awaiting"
   | "agreed"
+  | "date_proposed"
+  | "date_declined"
   | "pending"
   | "payment_awaiting"
   | "paid"
@@ -31,6 +35,8 @@ export type FlowInput = {
   estimateStage: "none" | "draft" | "awaiting" | "agreed";
   paymentStatus: PaymentStatus;
   deliveredAt: Date | null;
+  /** 대표가 고른 배송일이 고객의 확정을 기다리는가 (declined = 고객이 다른 날을 바람) */
+  proposal?: "none" | "proposed" | "declined";
 };
 
 export function flowStage(v: FlowInput): FlowStage {
@@ -44,6 +50,8 @@ export function flowStage(v: FlowInput): FlowStage {
     if (v.paymentStatus === "awaiting") return "payment_awaiting";
     return "approved_legacy";
   }
+  if (v.proposal === "proposed") return "date_proposed";
+  if (v.proposal === "declined") return "date_declined";
   if (v.estimateStage === "draft") return "estimate_draft";
   if (v.estimateStage === "awaiting") return "estimate_awaiting";
   if (v.estimateStage === "agreed") return "agreed";
@@ -55,6 +63,8 @@ export const FLOW_LABEL: Record<FlowStage, string> = {
   estimate_draft: "견적 작성 대기",
   estimate_awaiting: "견적 확인 대기",
   agreed: "배송일 확정 대기",
+  date_proposed: "고객 확정 대기",
+  date_declined: "고객이 다른 날 희망",
   pending: "승인 대기",
   payment_awaiting: "입금 대기",
   paid: "입금 확인",
@@ -71,6 +81,8 @@ export const FLOW_LABEL_CUSTOMER: Record<FlowStage, string> = {
   estimate_draft: "견적 준비 중",
   estimate_awaiting: "견적 확인 대기",
   agreed: "배송일 확정 대기",
+  date_proposed: "배송일 확인 요청",
+  date_declined: "다른 날 조정 중",
   pending: "확인 중",
   payment_awaiting: "입금 대기",
   paid: "입금 확인",

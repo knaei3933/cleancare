@@ -191,28 +191,27 @@ describe("안내 문구·/my 의 해외 송금", () => {
     return (await t.svc.getForAdmin(r.id))!;
   }
 
-  it("칸이 비어 있으면 해외 송금 문구가 없고, 입금 안내도 예전 그대로", async () => {
+  it("칸이 비어 있으면 해외 송금 소제목이 없고, 입금 안내는 한 통", async () => {
     const v = await awaiting();
     const ns = noticesFor(v, { bank: DOMESTIC, viewUrl: null, options: opts });
-    expect(ns.map((n) => n.kind)).toEqual(["payment_request", "payment_reminder"]);
+    // feat/confirm-flow: 배송일 확정·국내 이체·해외 송금을 한 통에 (기한 안내는 기한이 가까울 때만)
+    expect(ns.map((n) => n.kind)).toEqual(["payment_request"]);
     for (const n of ns) {
       expect(n.text).not.toContain("해외");
       expect(n.text).not.toContain("SWIFT");
     }
   });
 
-  it("넣으면 '해외 송금 안내'가 따로 나오고, 필요한 값이 모두 들어간다 (짧게)", async () => {
+  it("넣으면 같은 한 통 안에 '해외(한국 등)의 은행에서' 소제목으로 필요한 값이 모두 들어간다", async () => {
     const v = await awaiting();
     const bank = (validateBank(OVERSEAS) as { ok: true; value: BankAccount }).value;
     const ns = noticesFor(v, { bank, viewUrl: "https://apply.example.jp/my#v=x", options: opts });
-    expect(ns.map((n) => n.kind)).toEqual(["payment_request", "payment_overseas", "payment_reminder"]);
-    const req = ns[0].text;
-    expect(req).toContain("[해외 송금 시]");
-    expect(req).not.toContain("SWIFT");
-    const t = ns[1].text;
-    expect(ns[1].title).toBe("해외 송금 안내");
+    expect(ns.map((n) => n.kind)).toEqual(["payment_request"]);
+    const t = ns[0].text;
     for (const s of [
-      "[해외 송금 시]",
+      "■ 입금",
+      "■ 일본의 은행에서",
+      "■ 해외(한국 등)의 은행에서",
       "은행 (영문): SAMPLE BANK, LTD.",
       "SWIFT (BIC): SMPLJPJT",
       "은행 주소: 1-2-3 SAMPLE, CHIYODA-KU, TOKYO 100-0000, JAPAN",
@@ -226,13 +225,12 @@ describe("안내 문구·/my 의 해외 송금", () => {
       "받는 사람 이름은 통장 명의와 똑같이",
       "송금 수수료는 고객님 부담",
       "49,500엔 (JPY)",
+      "자세히 보기: https://apply.example.jp/my#v=x",
     ]) expect(t).toContain(s);
-    // 스마폰에서 읽을 길이: 한 통 600자·25줄 안
-    expect(t.length).toBeLessThanOrEqual(600);
-    expect(t.split("\n").length).toBeLessThanOrEqual(25);
+    // 한 통이 잘리지 않는다 (링크까지 들어 있다)
     expect(t.length).toBeLessThanOrEqual(NOTICE_MAX_CHARS);
     // 비어 있는 선택 칸은 줄째 없다
-    const t2 = noticeText("payment_overseas", v, { bank: { ...bank, holderEn: "", holderAddress: "", holderPhone: "", bankAddress: "" }, viewUrl: null, options: opts });
+    const t2 = noticeText("payment_request", v, { bank: { ...bank, holderEn: "", holderAddress: "", holderPhone: "", bankAddress: "" }, viewUrl: null, options: opts });
     expect(t2).not.toContain("받는 사람:");
     expect(t2).not.toContain("받는 사람 주소");
     expect(t2).not.toContain("받는 사람 전화");

@@ -10,6 +10,8 @@ from datetime import date, timedelta
 
 from playwright.sync_api import sync_playwright
 
+from confirm_step import admin_proposed, customer_confirm
+
 BASE = os.environ.get("BASE", "http://127.0.0.1:3471")
 USER = os.environ["ADMIN_USER"]
 PASS = os.environ["ADMIN_PASS"]
@@ -202,7 +204,11 @@ with sync_playwright() as p:
     a.check("input[name=timeSlotId][value=pm]", force=True)
     shot(a, "v2_03_admin_approve_two_slots.png")
     a.click(".approve button.primary")
-    a.wait_for_selector(".status-pill.st-approved")
+    # feat/confirm-flow: 대표가 고른 날은 고객이 /my 에서 확정해야 캘린더에 들어간다
+    admin_proposed(a)
+    a.goto(f"{BASE}/admin/calendar")
+    check("확정 전: 캘린더에 아직 없음", a.locator("text=들어간 일정이 없습니다").count() == 1)
+    customer_confirm(cust, link1)
     a.goto(f"{BASE}/admin/calendar")
     cal = a.locator(".cal-list").text_content() or ""
     check("승인: 캘린더에 13:00~19:00 일정", "13:00~19:00" in cal, cal[:80])

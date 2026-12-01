@@ -200,6 +200,8 @@ export function summaryLines(v: ApplicationView, bank: string): string[] {
     lines.push(`입금 ${yen(v.payment.amount ?? 0)} · 기한 ${v.payment.dueDate ?? "-"}`, `계좌 ${bank}`, `입금자명 ${v.refNo} 성함`);
   }
   if (v.stage === "estimate_awaiting") lines.push("견적을 확인하고 동의해 주세요.");
+  // feat/confirm-flow: 대표가 고른 날 → [자세히 보기] 에서 확정 (확정된 날을 바꾸는 제안도)
+  if (v.proposal && !v.proposal.declined && !v.cancelRequested) lines.push(`배송일 ${v.proposal.deliveryDate} 확인 요청 · [자세히 보기] 에서 확정해 주세요.`);
   return lines;
 }
 
@@ -329,6 +331,7 @@ export async function statusExtras(
 }
 
 function summaryLinesShort(v: ApplicationView): string[] {
+  if (v.proposal && !v.proposal.declined && !v.cancelRequested) return [`배송일 ${v.proposal.deliveryDate} 확인 요청 · 확정해 주세요`];
   if (v.stage === "payment_awaiting") return [`입금 ${yen(v.payment.amount ?? 0)} · 기한 ${v.payment.dueDate ?? "-"}`];
   if (v.stage === "estimate_awaiting" && v.estimate) return [`견적 합계 ${yen(v.estimate.total)} · 확인하고 동의해 주세요`];
   if (v.approved && (v.stage === "paid" || v.stage === "approved_legacy")) return [`배송일 ${v.approved.deliveryDate}`];

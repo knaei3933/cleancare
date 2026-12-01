@@ -10,6 +10,8 @@ import type { EstimateLine } from "@/src/lib/estimate";
 import { FLOW_LABEL_CUSTOMER, lockedAfterPayment, type FlowStage } from "@/src/lib/flow";
 import { bankLine, loadBank, overseasRemit, type OverseasRemit } from "@/src/lib/bank";
 import { issueLinkCode, linkKeyFromEnv, parseViewToken, unlinkKakao, viewMacMatches } from "@/src/lib/kakao-link";
+import { loadTerms } from "@/src/lib/confirm-terms";
+import type { CandidateFit } from "@/src/lib/applications";
 
 /** 일본 시간 YYYY-MM-DD HH:mm */
 const jst = (d: Date) => {
@@ -60,6 +62,24 @@ export type MyView = {
   estimateStage: EstimateStage;
   estimate: null | { version: number; lines: { label: string; amount: number }[]; taxRate: number; subtotal: number; tax: number; total: number; stale: boolean; agreedAt: string | null };
   inquiries: { at: string; message: string }[];
+  /**
+   * feat/confirm-flow: 대표가 고른 배송일 (고객 확정 전). reschedule = 확정된 날을 바꾸는 제안.
+   * terms = 지금의 취소·변경 조건 (확정 전에 읽고 동의). calendarConsentCurrent = ② 캘린더 동의가 지금 판인가 (아니면 확정할 때 다시 동의)
+   */
+  proposal: null | {
+    seq: number;
+    deliveryDate: string;
+    timeSlot: string;
+    fit: CandidateFit;
+    reschedule: boolean;
+    declined: null | { at: string; message: string };
+  };
+  terms: null | { version: string; title: string; items: string[] };
+  calendarConsentCurrent: boolean;
+  /** 확정할 때 동의한 취소 수수료 (예전에 대표가 승인만 한 신청은 null) */
+  agreedCancelFee: number | null;
+  /** 확정할 때 동의한 조건 (판·시각·문구). 고객이 다시 볼 수 있게 */
+  agreedTerms: null | { version: string; at: string; items: string[] };
 };
 
 export async function loadMine(token: string): Promise<MyView | null> {
@@ -96,7 +116,7 @@ export async function agreeByViewLink(raw: string, estimateVersion: number): Pro
   const { svc } = await ctx();
   const res = await svc.agreeEstimateById(r.view.id, Number(estimateVersion), "link");
   if (!res.ok) return { ok: false, message: res.message };
-  return { ok: true, message: res.already ? "이미 이 견적에 동의하셨습니다." : "견적에 동의했습니다. 대표가 배송일을 정해 승인하면 카카오톡으로 알려 드립니다." };
+  return { ok: true, message: res.already ? "이미 이 견적에 동의하셨습니다." : "견적에 동의했습니다. 대표가 배송일을 고르면 카카오톡으로 알려 드립니다. 그 날을 이 화면에서 확정해 주세요." };
 }
 
 /**
@@ -136,8 +156,10 @@ export async function unlinkKakaoMine(token: string): Promise<{ ok: boolean; mes
 
 async function toMyView(v: ApplicationView, mode: "full" | "view", inquiries: { at: Date; message: string }[]): Promise<MyView> {
   const opts = loadOptions();
-  const { db } = await ctx();
+  const { db, consent } = await ctx();
   const p = v.payment;
+  const openProposal = v.proposal && v.status !== "cancelled" && v.status !== "rejected" && v.status !== "completed" && !v.cancelRequested ? v.proposal : null;
+  const terms = openProposal && !openProposal.declined ? await loadTerms(db) : null;
   const showPay = p.status !== "none" && p.amount !== null;
   // 계좌는 입금 대기일 때만 (설정이 비면 "계좌는 별도 안내")
   const bank = showPay && v.stage === "payment_awaiting" ? await loadBank(db) : null;
@@ -193,6 +215,20 @@ async function toMyView(v: ApplicationView, mode: "full" | "view", inquiries: { 
         }
       : null,
     inquiries: inquiries.map((q) => ({ at: jst(q.at), message: q.message })),
+    proposal: openProposal
+      ? {
+          seq: openProposal.seq,
+          deliveryDate: openProposal.deliveryDate,
+          timeSlot: labelOf(opts.timeSlots, openProposal.timeSlotId),
+          fit: openProposal.fit,
+          reschedule: v.status === "approved",
+          declined: openProposal.declined ? { at: jst(openProposal.declined.at), message: openProposal.declined.message } : null,
+        }
+      : null,
+    terms: terms ? { version: terms.version, title: terms.title, items: terms.items } : null,
+    calendarConsentCurrent: v.consent.calendar?.version === consent.calendar.version,
+    agreedCancelFee: v.confirmTerms?.cancelFeeYen ?? null,
+    agreedTerms: v.confirmTerms ? { version: v.confirmTerms.version, at: jst(v.confirmTerms.at), items: v.confirmTerms.items } : null,
     // 고객에게는 날짜·시간대만 보여 준다 (대표 메모·할인 판단은 보이지 않음)
     approved: v.approved && v.status === "approved"
       ? { deliveryDate: v.approved.deliveryDate, timeSlot: labelOf(opts.timeSlots, v.approved.timeSlotId) }
@@ -233,7 +269,7 @@ export async function withdrawCancelMine(token: string): Promise<{ ok: boolean; 
 export async function agreeMine(token: string, estimateVersion: number): Promise<{ ok: boolean; message: string }> {
   const { svc } = await ctx();
   const res = await svc.agreeEstimate(String(token), Number(estimateVersion));
-  return res.ok ? { ok: true, message: "견적에 동의했습니다. 대표가 배송일을 정해 승인하면 카카오톡으로 알려 드립니다." } : { ok: false, message: res.message };
+  return res.ok ? { ok: true, message: "견적에 동의했습니다. 대표가 배송일을 고르면 카카오톡으로 알려 드립니다. 그 날을 이 화면에서 확정해 주세요." } : { ok: false, message: res.message };
 }
 
 /** 견적에 문의 남기기 (대표가 카카오톡으로 답한다) */
@@ -241,4 +277,50 @@ export async function inquireMine(token: string, message: string): Promise<{ ok:
   const { svc } = await ctx();
   const res = await svc.inquireEstimate(String(token), typeof message === "string" ? message.slice(0, 2000) : "");
   return res.ok ? { ok: true, message: "문의를 보냈습니다. 대표가 카카오톡으로 답해 드립니다." } : { ok: false, message: res.message };
+}
+
+export type ConfirmArgs = { seq: number; termsVersion: string; agreed: boolean; calendarConsentVersion?: string };
+
+const confirmInput = (a: ConfirmArgs) => ({
+  seq: Number(a?.seq),
+  termsVersion: String(a?.termsVersion ?? ""),
+  // 체크는 서버도 본다 (true 만)
+  agreed: a?.agreed === true,
+  calendarConsentVersion: typeof a?.calendarConsentVersion === "string" ? a.calendarConsentVersion : undefined,
+});
+const CONFIRMED_MSG = "배송일을 확정했습니다. 입금 안내를 확인해 주세요.";
+
+/** 대표가 고른 배송일을 확정 (원래 링크). 조건에 동의 체크가 없으면 서버가 거절한다 */
+export async function confirmMine(token: string, a: ConfirmArgs): Promise<{ ok: boolean; message: string }> {
+  const { svc } = await ctx();
+  const res = await svc.confirmByCustomer(String(token), confirmInput(a));
+  return res.ok ? { ok: true, message: CONFIRMED_MSG } : { ok: false, message: res.message };
+}
+
+/** 보기 링크(카카오)에서의 확정 */
+export async function confirmByViewLink(raw: string, a: ConfirmArgs): Promise<{ ok: boolean; message: string }> {
+  const r = await viewTarget(String(raw));
+  if (!r) return { ok: false, message: "링크가 올바르지 않습니다." };
+  if ("expired" in r) return { ok: false, message: "링크의 기한이 지났습니다. 카카오톡 채널의 [내 신청] 을 다시 눌러 주세요." };
+  const { svc } = await ctx();
+  const res = await svc.confirmById(r.view.id, confirmInput(a));
+  return res.ok ? { ok: true, message: CONFIRMED_MSG } : { ok: false, message: res.message };
+}
+
+const DECLINED_MSG = "보내 주신 내용을 대표에게 전했습니다. 새 날을 고르면 다시 알려 드립니다.";
+
+/** 고른 날이 어려울 때 다른 날을 요청 (원래 링크) */
+export async function declineMine(token: string, seq: number, message: string): Promise<{ ok: boolean; message: string }> {
+  const { svc } = await ctx();
+  const res = await svc.declineByCustomer(String(token), Number(seq), typeof message === "string" ? message.slice(0, 2000) : "");
+  return res.ok ? { ok: true, message: DECLINED_MSG } : { ok: false, message: res.message };
+}
+
+export async function declineByViewLink(raw: string, seq: number, message: string): Promise<{ ok: boolean; message: string }> {
+  const r = await viewTarget(String(raw));
+  if (!r) return { ok: false, message: "링크가 올바르지 않습니다." };
+  if ("expired" in r) return { ok: false, message: "링크의 기한이 지났습니다. 카카오톡 채널의 [내 신청] 을 다시 눌러 주세요." };
+  const { svc } = await ctx();
+  const res = await svc.declineById(r.view.id, Number(seq), typeof message === "string" ? message.slice(0, 2000) : "");
+  return res.ok ? { ok: true, message: DECLINED_MSG } : { ok: false, message: res.message };
 }

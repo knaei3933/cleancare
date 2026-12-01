@@ -13,6 +13,8 @@ from datetime import date, timedelta
 
 from playwright.sync_api import sync_playwright
 
+from confirm_step import admin_proposed, customer_confirm
+
 BASE = os.environ.get("BASE", "http://127.0.0.1:3471")
 MODE = sys.argv[1] if len(sys.argv) > 1 else "run"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "screenshots/term-capup"
@@ -177,7 +179,8 @@ with sync_playwright() as p:
     open_admin("가상 일년손님")
     a.locator(".approve .cand-pick button").first.click()
     a.click(".approve button.primary")
-    a.wait_for_selector(".status-pill.st-approved")
+    admin_proposed(a)
+    customer_confirm(m1, link1y)
     a.goto(f"{BASE}/admin/calendar")
     cal = a.locator("main").text_content() or ""
     check("캘린더: 설명에 '렌탈 기간: 1년'", "렌탈 기간: 1년" in cal, cal[:200])

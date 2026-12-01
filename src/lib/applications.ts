@@ -6,7 +6,8 @@ import { hashToken, looksLikeToken, newToken } from "./crypto";
 import { agencyNames } from "./agencies";
 import { validateApplication, withDataDefaults, type ApplicationData, type FieldErrors, type RawForm } from "./validation";
 import { addDays, isIsoDate, todayIn } from "./dates";
-import { buildConsentDocs, CONSENT_FIELDS, type ConsentDocs } from "./consent";
+import { buildConsentDocs, calendarTemplateOf, CALENDAR_CONTACT_TEMPLATE, CONSENT_FIELDS, type ConsentDocs } from "./consent";
+import { loadTerms, type ConfirmTerms } from "./confirm-terms";
 import { RETENTION_OFF, type RetentionPolicy } from "./retention";
 import { CANCEL_FEE_NOTICE } from "./cancel-fee";
 import { stripControl } from "./text";
@@ -85,7 +86,42 @@ export type ApplicationView = {
   kakaoLinked: boolean;
   /** 화면·시트·카카오에 보이는 단계 */
   stage: FlowStage;
+  /** 대표가 고른 배송일 (고객 확정 전). 확정하면 null. 확정된 신청의 날짜를 바꾸는 제안이면 approved 와 함께 있다 */
+  proposal: ProposalView | null;
+  /** 고객이 확정한 시각. 예전에 대표가 승인만 한 신청은 null (그래도 확정으로 본다) */
+  customerConfirmedAt: Date | null;
+  /** 고객이 확정할 때 동의한 취소·변경 조건 (그때의 판·문구·수수료) */
+  confirmTerms: null | { version: string; at: Date; cancelFeeYen: number; items: string[] };
 };
+
+/**
+ * 제안의 날이 고객의 후보와 어떤가.
+ * in = 후보의 날·시간대 그대로 / date_only = 후보의 날이지만 다른 시간대 / outside = 후보 밖의 날 (희망 기간 안) / no_candidates = 후보가 없는 예전 신청
+ */
+export type CandidateFit = "in" | "date_only" | "outside" | "no_candidates";
+
+export type ProposalView = {
+  seq: number;
+  deliveryDate: string;
+  timeSlotId: string;
+  discountApplied: boolean;
+  upgradeApplied: boolean;
+  fit: CandidateFit;
+  proposedAt: Date;
+  /** 고객이 이 날을 받지 않고 다른 날을 바람 */
+  declined: null | { at: Date; message: string };
+};
+
+type ProposalJson = Omit<ProposalView, "proposedAt" | "declined"> & { proposedAt: string; declined: null | { at: string; message: string } };
+type TermsJson = { cancelFeeYen: number; items: string[] };
+
+/** 제안의 날이 고객의 후보와 맞는가 */
+export function candidateFit(candidates: { date: string; slots: string[] }[], date: string, slot: string): CandidateFit {
+  if (candidates.length === 0) return "no_candidates";
+  const c = candidates.find((x) => x.date === date);
+  if (!c) return "outside";
+  return c.slots.includes(slot) ? "in" : "date_only";
+}
 
 export type ConsentRecord = { version: string; at: Date };
 
@@ -139,6 +175,9 @@ export type ApproveInput = {
   adminNote: string;
 };
 
+/** 고객의 확정 (본 제안 번호 · 본 조건의 판 · 동의 체크 · (예전 판이면) ② 캘린더 동의의 지금 판) */
+export type ConfirmInput = { seq: number; termsVersion: string; agreed: boolean; calendarConsentVersion?: string };
+
 export type FailCode =
   | "NOT_FOUND"
   | "VERSION_CONFLICT"
@@ -155,7 +194,10 @@ export type FailCode =
   | "NOT_PAID"
   | "NOT_DELIVERED"
   | "NOT_REFUND_PENDING"
-  | "LOCKED";
+  | "LOCKED"
+  | "NO_PROPOSAL"
+  | "PROPOSAL_CONFLICT"
+  | "TERMS_REQUIRED";
 export type Fail = { ok: false; code: FailCode; message: string; errors?: FieldErrors };
 
 export const CHANGE_MARK = "[변경 요청·재승인 대기]";
@@ -211,6 +253,12 @@ type Row = {
   refunded_at: Date | null;
   access_epoch: number;
   kakao_linked: boolean;
+  date_proposal: ProposalJson | null;
+  proposal_seq: number;
+  customer_confirmed_at: Date | null;
+  confirm_terms_version: string | null;
+  confirm_terms_at: Date | null;
+  confirm_terms: TermsJson | null;
 };
 
 type EstimateJson = Omit<EstimateView, "issuedAt" | "agreedAt"> & { issuedAt: string; agreedAt: string | null };
@@ -225,7 +273,13 @@ const COLS = `id, status, change_requested, cancel_requested, cancel_requested_a
    from application_estimates e where e.application_id = applications.id) as estimate,
   ref_no, payment_status, payment_amount, payment_due_date::text as payment_due_date, paid_amount, paid_on::text as paid_on, paid_note,
   payment_confirmed_at, delivered_at, completed_at, cancel_fee_amount, refund_amount, refunded_at, access_epoch,
-  exists (select 1 from kakao_links k where k.application_id = applications.id) as kakao_linked`;
+  exists (select 1 from kakao_links k where k.application_id = applications.id) as kakao_linked,
+  date_proposal, proposal_seq, customer_confirmed_at, confirm_terms_version, confirm_terms_at, confirm_terms`;
+
+function toProposal(j: ProposalJson | null): ProposalView | null {
+  if (!j) return null;
+  return { ...j, proposedAt: new Date(j.proposedAt), declined: j.declined ? { at: new Date(j.declined.at), message: j.declined.message } : null };
+}
 
 function toEstimate(j: EstimateJson | null): EstimateView | null {
   if (!j) return null;
@@ -237,6 +291,20 @@ function toEstimate(j: EstimateJson | null): EstimateView | null {
  * 시작 시각으로 옮긴다: 13시 전 → am(8–13), 13시부터 → pm(13–19). 모르는 id 는 시간대 없음(종일).
  */
 const LEGACY_SLOT_STARTS: Record<string, string> = { pm1: "12:00", pm2: "15:00", eve: "18:00" };
+
+/** Google 캘린더 설명의 길이 (API 의 한도 8,192자보다 조금 작게) */
+export const CALENDAR_DESCRIPTION_MAX = 8000;
+
+/** 회수 예정일 = 배송일 + 렌탈 기간 (기간 id 가 "<n>y" 일 때만. 예전 신청·모르는 기간은 null) */
+export function pickupDate(deliveryDate: string, term: string): string | null {
+  const m = /^(\d{1,2})y$/.exec(term);
+  if (!m || !isIsoDate(deliveryDate)) return null;
+  const [y, mo, d] = deliveryDate.split("-").map(Number);
+  const t = new Date(Date.UTC(y + Number(m[1]), mo - 1, d));
+  // 2/29 + 1년 → 3/1 이 되지 않게 그 달의 끝으로
+  if (t.getUTCMonth() !== mo - 1) t.setUTCDate(0);
+  return t.toISOString().slice(0, 10);
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_SYNC_ROUNDS = 5;
@@ -306,7 +374,14 @@ function toView(r: Row): ApplicationView {
       estimateStage: estimateStage({ estimate: toEstimate(r.estimate), estimateRequired: r.estimate_required }),
       paymentStatus: r.payment_status,
       deliveredAt: r.delivered_at,
+      proposal: r.date_proposal ? (r.date_proposal.declined ? "declined" : "proposed") : "none",
     }),
+    proposal: toProposal(r.date_proposal),
+    customerConfirmedAt: r.customer_confirmed_at,
+    confirmTerms:
+      r.confirm_terms_version && r.confirm_terms_at && r.confirm_terms
+        ? { version: r.confirm_terms_version, at: r.confirm_terms_at, cancelFeeYen: r.confirm_terms.cancelFeeYen, items: r.confirm_terms.items }
+        : null,
   };
 }
 
@@ -363,6 +438,11 @@ export class ApplicationService {
   private readonly requireEstimate: boolean;
   /** 입금 기한 = 배송일의 이 일수 전 (오너 결정: 3일) */
   private readonly paymentDueDaysBefore: number;
+  /**
+   * feat/confirm-flow: 대표의 승인 = 배송일 제안, 고객이 확정해야 확정 (기본 켬).
+   * 끄면 전처럼 대표의 승인으로 바로 확정 (앞서 있던 시험이 쓰는 흐름. 실제 서버는 늘 켠다)
+   */
+  private readonly requireCustomerConfirm: boolean;
   /** 신청이 바뀔 때마다 (커밋 뒤) 불린다. 스프레드시트 동기화가 쓴다. 실패해도 앱의 처리에는 영향이 없다 */
   private listeners: ((id: string | null) => void)[] = [];
 
@@ -371,8 +451,9 @@ export class ApplicationService {
     private readonly calendar: CalendarGateway,
     private readonly opts: IntakeOptions,
     private readonly clock: { now(): Date } = { now: () => new Date() },
-    policy: { consent?: ConsentDocs; retention?: RetentionPolicy; requireEstimate?: boolean; paymentDueDaysBefore?: number } = {},
+    policy: { consent?: ConsentDocs; retention?: RetentionPolicy; requireEstimate?: boolean; paymentDueDaysBefore?: number; requireCustomerConfirm?: boolean } = {},
   ) {
+    this.requireCustomerConfirm = policy.requireCustomerConfirm ?? true;
     this.requireEstimate = policy.requireEstimate ?? true;
     this.paymentDueDaysBefore = policy.paymentDueDaysBefore ?? 3;
     this.retention = policy.retention ?? RETENTION_OFF;
@@ -534,9 +615,10 @@ export class ApplicationService {
       if (Object.keys(changes).length === 0) return { ok: true, id: row.id, changed: false };
       const wasApproved = row.status === "approved";
       // 입금 전에 바꾸면 입금 대기를 거둔다 (견적을 다시 받고, 다시 승인할 때 새 합계로 다시 정한다)
+      // 대표가 고른 배송일(제안)은 거둔다: 바뀐 내용으로 대표가 다시 골라 다시 제안한다
       await tx.query(
         `update applications set data = $2, range_start = $3, range_end = $4, status = 'pending',
-           change_requested = $5, version = version + 1, admin_attention = true, updated_at = $6,
+           change_requested = $5, version = version + 1, admin_attention = true, updated_at = $6, date_proposal = null,
            payment_status = case when payment_status = 'awaiting' then 'none' else payment_status end,
            payment_amount = case when payment_status = 'awaiting' then null else payment_amount end,
            payment_due_date = case when payment_status = 'awaiting' then null else payment_due_date end
@@ -642,15 +724,18 @@ export class ApplicationService {
     await this.db.query("update applications set admin_attention = false where id = $1", [id]);
   }
 
-  async approve(id: string, rawInput: ApproveInput, meta: ActionMeta = {}): Promise<{ ok: true } | Fail> {
-    const now = this.clock.now();
-    const input = { ...rawInput, adminNote: stripControl(rawInput.adminNote, { multiline: true }).trim() };
-    if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
-    if (!isIsoDate(input.deliveryDate)) return fail("INVALID", "배송일을 골라 주세요.");
-    if (input.timeSlotId === null || !this.opts.timeSlots.some((s) => s.id === input.timeSlotId)) {
-      return fail("INVALID", "배송 시간대(오전/오후)를 골라 주세요.");
+  /**
+   * 대표의 '승인'. feat/confirm-flow 부터는 배송일 제안 (고객이 /my 에서 확정해야 확정. requireCustomerConfirm).
+   * 끈 서비스(앞서 있던 시험)는 전처럼 바로 확정한다.
+   */
+  async approve(id: string, rawInput: ApproveInput, meta: ActionMeta = {}): Promise<{ ok: true; proposed?: true } | Fail> {
+    if (this.requireCustomerConfirm) {
+      const r = await this.proposeDate(id, rawInput, meta);
+      return r.ok ? { ok: true, proposed: true } : r;
     }
-    if (input.adminNote.length > 1000) return fail("INVALID", "메모는 1000자 이내로 적어 주세요.");
+    const now = this.clock.now();
+    const input = this.cleanApproveInput(rawInput);
+    if ("ok" in input) return input;
     const res = await this.db.transaction(async (tx): Promise<{ ok: true } | Fail> => {
       const [row] = await tx.query<Row>(`select ${COLS} from applications where id = $1 for update`, [id]);
       if (!row) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
@@ -660,31 +745,9 @@ export class ApplicationService {
       }
       if (row.cancel_requested) return fail("CANCEL_REQUESTED", "고객이 취소를 요청했습니다. 취소를 승인하거나 거절로 처리해 주세요.");
       if (row.status !== "pending") return fail("NOT_PENDING", "이미 승인된 신청입니다.");
-      const stage = estimateStage({ estimate: toEstimate(row.estimate), estimateRequired: row.estimate_required });
-      if (stage === "draft") return fail("ESTIMATE_REQUIRED", "견적을 먼저 보내 주세요. 고객이 견적에 동의해야 승인할 수 있습니다.");
-      if (stage === "awaiting") return fail("ESTIMATE_REQUIRED", "고객이 아직 견적에 동의하지 않았습니다. 동의한 뒤에 승인할 수 있습니다.");
-      if (input.deliveryDate < row.range_start || input.deliveryDate > row.range_end) {
-        return fail("INVALID", `배송일은 고객 희망 범위(${row.range_start} ~ ${row.range_end}) 안에서 골라 주세요.`);
-      }
-      if (input.deliveryDate < row.data.moveInDate) {
-        return fail("INVALID", `배송일은 입주일(${row.data.moveInDate}) 이후여야 합니다.`);
-      }
-      // 입금 (오너 결정: 은행 이체, 선불). 동의한 견적이 있으면 그 합계를 청구액으로 → 입금 대기.
-      // 견적 없이 승인하는 예전 신청은 입금 흐름 밖 (none, 전과 같다). 입금이 이미 확인된 신청은 그대로 둔다.
-      const agreed = stage === "agreed" && row.estimate ? row.estimate.total : null;
-      const startPayment = agreed !== null && row.payment_status !== "confirmed";
-      const today = todayIn(this.opts.delivery.timeZone, now);
-      const due = addDays(input.deliveryDate, -this.paymentDueDaysBefore);
-      await tx.query(
-        `update applications set status = 'approved', change_requested = false, version = version + 1,
-           approved_delivery_date = $2, approved_time_slot = $3, discount_applied = $4, upgrade_applied = $5,
-           admin_note = $6, approved_at = $7, admin_attention = false, updated_at = $7,
-           payment_status = case when $8 then 'awaiting' else payment_status end,
-           payment_amount = case when $8 then $9::integer else payment_amount end,
-           payment_due_date = case when $8 then $10::date else payment_due_date end
-         where id = $1`,
-        [id, input.deliveryDate, input.timeSlotId, input.discountApplied, input.upgradeApplied, input.adminNote, now, startPayment, agreed, due < today ? today : due],
-      );
+      const bad = this.checkDateForRow(row, input.deliveryDate) ?? this.checkEstimateForRow(row);
+      if (bad) return bad;
+      const pay = await this.applyConfirmation(tx, row, input, now);
       await this.log(tx, id, now, "admin", "approved", {
         deliveryDate: input.deliveryDate,
         timeSlotId: input.timeSlotId,
@@ -692,7 +755,7 @@ export class ApplicationService {
         upgradeApplied: input.upgradeApplied,
         reapproval: row.change_requested,
         ...(row.estimate ? { estimateVersion: row.estimate.version, estimateTotal: row.estimate.total } : {}),
-        ...(startPayment ? { paymentAmount: agreed, paymentDueDate: due < today ? today : due } : {}),
+        ...(pay.paymentAmount !== null ? { paymentAmount: pay.paymentAmount, paymentDueDate: pay.paymentDueDate } : {}),
         ...(meta.via === "sheet" ? { via: "sheet" } : {}),
       });
       return { ok: true };
@@ -700,6 +763,243 @@ export class ApplicationService {
     if (!res.ok) return res;
     await this.syncCalendar(id);
     this.changed(id);
+    return { ok: true };
+  }
+
+  private cleanApproveInput(rawInput: ApproveInput): (ApproveInput & { timeSlotId: string }) | Fail {
+    const input = { ...rawInput, adminNote: stripControl(String(rawInput.adminNote ?? ""), { multiline: true }).trim() };
+    if (!isIsoDate(input.deliveryDate)) return fail("INVALID", "배송일을 골라 주세요.");
+    if (input.timeSlotId === null || !this.opts.timeSlots.some((s) => s.id === input.timeSlotId)) {
+      return fail("INVALID", "배송 시간대(오전/오후)를 골라 주세요.");
+    }
+    if (input.adminNote.length > 1000) return fail("INVALID", "메모는 1000자 이내로 적어 주세요.");
+    return { ...input, timeSlotId: input.timeSlotId };
+  }
+
+  /** 배송일이 고객 희망 기간 안 · 입주일 이후인가 */
+  private checkDateForRow(row: Row, date: string): Fail | null {
+    if (date < row.range_start || date > row.range_end) {
+      return fail("INVALID", `배송일은 고객 희망 범위(${row.range_start} ~ ${row.range_end}) 안에서 골라 주세요.`);
+    }
+    if (date < row.data.moveInDate) return fail("INVALID", `배송일은 입주일(${row.data.moveInDate}) 이후여야 합니다.`);
+    return null;
+  }
+
+  /** 견적 동의가 필요한 신청인데 아직이면 거절 (승인 대기 중의 신청만) */
+  private checkEstimateForRow(row: Row): Fail | null {
+    if (row.status !== "pending") return null;
+    const stage = estimateStage({ estimate: toEstimate(row.estimate), estimateRequired: row.estimate_required });
+    if (stage === "draft") return fail("ESTIMATE_REQUIRED", "견적을 먼저 보내 주세요. 고객이 견적에 동의해야 배송일을 정할 수 있습니다.");
+    if (stage === "awaiting") return fail("ESTIMATE_REQUIRED", "고객이 아직 견적에 동의하지 않았습니다. 동의한 뒤에 배송일을 정할 수 있습니다.");
+    return null;
+  }
+
+  /**
+   * 확정: approved 로, 배송일·시간대를 넣고 입금 대기를 연다 (전의 '승인' 그대로).
+   * 입금 (오너 결정: 은행 이체, 선불). 동의한 견적이 있으면 그 합계를 청구액으로 → 입금 대기.
+   * 견적 없이 확정하는 예전 신청은 입금 흐름 밖 (none, 전과 같다). 입금이 이미 확인된 신청은 그대로 둔다.
+   */
+  private async applyConfirmation(
+    tx: Db,
+    row: Row,
+    p: { deliveryDate: string; timeSlotId: string; discountApplied: boolean; upgradeApplied: boolean; adminNote: string },
+    now: Date,
+    extra: { terms?: ConfirmTerms } = {},
+  ): Promise<{ paymentAmount: number | null; paymentDueDate: string | null }> {
+    const stage = estimateStage({ estimate: toEstimate(row.estimate), estimateRequired: row.estimate_required });
+    const agreed = stage === "agreed" && row.estimate ? row.estimate.total : null;
+    const startPayment = agreed !== null && row.payment_status !== "confirmed";
+    const today = todayIn(this.opts.delivery.timeZone, now);
+    const dueRaw = addDays(p.deliveryDate, -this.paymentDueDaysBefore);
+    const due = dueRaw < today ? today : dueRaw;
+    const t = extra.terms ?? null;
+    await tx.query(
+      `update applications set status = 'approved', change_requested = false, version = version + 1,
+         approved_delivery_date = $2, approved_time_slot = $3, discount_applied = $4, upgrade_applied = $5,
+         admin_note = $6, approved_at = $7, admin_attention = false, updated_at = $7,
+         payment_status = case when $8 then 'awaiting' else payment_status end,
+         payment_amount = case when $8 then $9::integer else payment_amount end,
+         payment_due_date = case when $8 then $10::date else payment_due_date end,
+         date_proposal = null,
+         customer_confirmed_at = case when $11 then $7::timestamptz else customer_confirmed_at end,
+         confirm_terms_version = case when $11 then $12 else confirm_terms_version end,
+         confirm_terms_at = case when $11 then $7::timestamptz else confirm_terms_at end,
+         confirm_terms = case when $11 then $13::jsonb else confirm_terms end
+       where id = $1`,
+      [row.id, p.deliveryDate, p.timeSlotId, p.discountApplied, p.upgradeApplied, p.adminNote, now, startPayment, agreed, due,
+        t !== null, t?.version ?? null, t ? JSON.stringify({ cancelFeeYen: t.cancelFeeYen, items: t.items }) : null],
+    );
+    return { paymentAmount: startPayment ? agreed : null, paymentDueDate: startPayment ? due : null };
+  }
+
+  /**
+   * 대표가 배송일을 고른다 (고객의 후보든, 후보 밖이라도 희망 기간 안이면 된다). 고객이 확정해야 확정.
+   * - 승인 대기 중: 견적 동의 뒤에만. 캘린더에는 아직 아무것도 넣지 않는다
+   * - 이미 확정된 신청의 날을 바꿀 때도 같다 (고객이 새 날을 확정할 때까지 지금 확정된 일정이 그대로)
+   * - 다시 고르면 제안 번호가 올라가고, 고객은 새 날을 다시 확정해야 한다
+   */
+  async proposeDate(id: string, rawInput: ApproveInput, meta: ActionMeta = {}): Promise<{ ok: true; seq: number } | Fail> {
+    if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+    const now = this.clock.now();
+    const input = this.cleanApproveInput(rawInput);
+    if ("ok" in input) return input;
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; seq: number } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where id = $1 for update`, [id]);
+      if (!row) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+      if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
+      if (row.version !== input.expectedVersion) return fail("VERSION_CONFLICT", "보는 사이에 신청이 바뀌었습니다. 새 내용을 확인한 뒤 다시 골라 주세요.");
+      if (row.cancel_requested) return fail("CANCEL_REQUESTED", "고객이 취소를 요청했습니다. 취소를 승인하거나 거절로 처리해 주세요.");
+      if (row.delivered_at) return fail("LOCKED", "납품이 끝난 신청입니다.");
+      const bad = this.checkDateForRow(row, input.deliveryDate) ?? this.checkEstimateForRow(row);
+      if (bad) return bad;
+      const today = todayIn(this.opts.delivery.timeZone, now);
+      if (input.deliveryDate < today) return fail("INVALID", "지난 날은 고를 수 없습니다.");
+      if (row.status === "approved" && row.approved_delivery_date === input.deliveryDate && row.approved_time_slot === input.timeSlotId) {
+        return fail("INVALID", "지금 확정된 날·시간대와 같습니다. 바꿀 날을 골라 주세요.");
+      }
+      const seq = row.proposal_seq + 1;
+      const fit = candidateFit(withDataDefaults(row.data).deliveryCandidates, input.deliveryDate, input.timeSlotId);
+      const proposal: ProposalJson = {
+        seq,
+        deliveryDate: input.deliveryDate,
+        timeSlotId: input.timeSlotId,
+        discountApplied: input.discountApplied,
+        upgradeApplied: input.upgradeApplied,
+        fit,
+        proposedAt: now.toISOString(),
+        declined: null,
+      };
+      await tx.query(
+        `update applications set date_proposal = $2, proposal_seq = $3, admin_note = $4, version = version + 1, admin_attention = false, updated_at = $5 where id = $1`,
+        [id, JSON.stringify(proposal), seq, input.adminNote, now],
+      );
+      await this.log(tx, id, now, "admin", "date_proposed", {
+        seq,
+        deliveryDate: input.deliveryDate,
+        timeSlotId: input.timeSlotId,
+        fit,
+        discountApplied: input.discountApplied,
+        upgradeApplied: input.upgradeApplied,
+        ...(row.status === "approved" ? { reschedule: { from: row.approved_delivery_date, fromSlot: row.approved_time_slot } } : {}),
+        ...(row.change_requested ? { reapproval: true } : {}),
+        ...((row.admin_note ?? "") !== input.adminNote ? { noteChanged: true } : {}),
+        ...(meta.via === "sheet" ? { via: "sheet" } : {}),
+      });
+      return { ok: true, seq };
+    });
+    if (!res.ok) return res;
+    // 확정된 신청의 날을 바꾸는 제안이면 캘린더 설명에 '변경 제안 중' 을 단다 (승인 전이면 아무것도 넣지 않는다)
+    await this.syncCalendar(id);
+    this.changed(id);
+    return res;
+  }
+
+  /** 지금의 취소·변경 조건 (고객 화면·관리 화면) */
+  async confirmTerms(): Promise<ConfirmTerms> {
+    return loadTerms(this.db);
+  }
+
+  /**
+   * 고객이 대표가 고른 배송일을 확정한다 (/my 의 '이 일정으로 확정합니다').
+   * - seq: 고객이 본 제안의 번호 (그사이 대표가 날을 바꿨으면 거절)
+   * - termsVersion: 고객이 본 취소·변경 조건의 판. 지금의 판과 다르면 거절 (다시 읽고 동의). agreed 가 아니면 거절
+   * - calendarConsentVersion: ② 캘린더 동의가 예전 판인 신청은 지금의 판에 다시 동의해야 한다 (캘린더에 연락처가 들어가므로)
+   * 확정하면 approved (캘린더 [미입금]·입금 안내). 조건의 판·문구·수수료·시각을 남긴다.
+   */
+  async confirmByCustomer(token: string, input: ConfirmInput): Promise<{ ok: true } | Fail> {
+    if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+    return this.confirmWhere("token_hash = $1", hashToken(token), input, "web");
+  }
+
+  /** 보기 링크(서명을 확인한 쪽이 id 를 준다)에서의 확정. 규칙은 같다 */
+  async confirmById(id: string, input: ConfirmInput): Promise<{ ok: true } | Fail> {
+    if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+    return this.confirmWhere("id = $1", id, input, "link");
+  }
+
+  private async confirmWhere(where: string, key: string, input: ConfirmInput, via: "web" | "link"): Promise<{ ok: true } | Fail> {
+    if (input.agreed !== true) return fail("TERMS_REQUIRED", "취소·변경 조건을 읽고 동의에 체크해 주세요.");
+    const terms = await loadTerms(this.db);
+    if (input.termsVersion !== terms.version) return fail("TERMS_REQUIRED", "취소·변경 조건이 바뀌었습니다. 새로고침한 뒤 조건을 다시 읽고 동의해 주세요.");
+    const now = this.clock.now();
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where ${where} for update`, [key]);
+      if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+      if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
+      if (row.cancel_requested) return fail("CANCEL_REQUESTED", "취소를 요청한 신청입니다.");
+      const p = toProposal(row.date_proposal);
+      if (!p) return fail("NO_PROPOSAL", row.status === "approved" ? "이미 확정된 신청입니다." : "대표가 아직 배송일을 정하지 않았습니다.");
+      if (!Number.isInteger(input.seq) || p.seq !== input.seq) return fail("PROPOSAL_CONFLICT", "대표가 배송일을 바꿨습니다. 새로고침한 뒤 새 날을 확인해 주세요.");
+      if (p.declined) return fail("PROPOSAL_CONFLICT", "다른 날을 요청하신 일정입니다. 대표가 새 날을 정하면 다시 확인해 주세요.");
+      const bad = this.checkDateForRow(row, p.deliveryDate) ?? this.checkEstimateForRow(row);
+      if (bad) return fail("PROPOSAL_CONFLICT", "신청 내용이 바뀌어 이 날로 확정할 수 없습니다. 대표가 다시 정하면 알려 드립니다.");
+      if (p.deliveryDate < todayIn(this.opts.delivery.timeZone, now)) return fail("PROPOSAL_CONFLICT", "이 날은 이미 지났습니다. 대표가 새 날을 정하면 알려 드립니다.");
+      const calNow = this.consent.calendar.version;
+      const renewCal = row.consent_calendar_version !== calNow;
+      if (renewCal && input.calendarConsentVersion !== calNow) return fail("TERMS_REQUIRED", "캘린더 기록 동의 문구가 바뀌었습니다. 문구를 읽고 동의에 체크해 주세요.");
+      const result = await this.applyConfirmation(
+        tx,
+        row,
+        { deliveryDate: p.deliveryDate, timeSlotId: p.timeSlotId, discountApplied: p.discountApplied, upgradeApplied: p.upgradeApplied, adminNote: row.admin_note ?? "" },
+        now,
+        { terms },
+      );
+      if (renewCal) {
+        await tx.query("update applications set consent_calendar_version = $2, consent_calendar_at = $3 where id = $1", [row.id, calNow, now]);
+        await this.log(tx, row.id, now, "customer", "consent_renewed", { kinds: ["calendar"], from: { calendar: row.consent_calendar_version }, to: { calendar: calNow }, via: "confirm" });
+      }
+      await this.log(tx, row.id, now, "customer", "customer_confirmed", {
+        seq: p.seq,
+        deliveryDate: p.deliveryDate,
+        timeSlotId: p.timeSlotId,
+        fit: p.fit,
+        termsVersion: terms.version,
+        cancelFeeYen: terms.cancelFeeYen,
+        ...(row.status === "approved" ? { reschedule: { from: row.approved_delivery_date, fromSlot: row.approved_time_slot } } : {}),
+        ...(row.estimate ? { estimateVersion: row.estimate.version, estimateTotal: row.estimate.total } : {}),
+        ...(result.paymentAmount !== null ? { paymentAmount: result.paymentAmount, paymentDueDate: result.paymentDueDate } : {}),
+        ...(via !== "web" ? { via } : {}),
+      });
+      return { ok: true, id: row.id };
+    });
+    if (!res.ok) return res;
+    await this.syncCalendar(res.id);
+    this.changed(res.id);
+    return { ok: true };
+  }
+
+  /** 고객이 대표가 고른 날을 받지 않고 다른 날을 바란다 (글은 필수, 500자). 확정된 신청이면 지금 일정이 그대로 */
+  async declineByCustomer(token: string, seq: number, message: string): Promise<{ ok: true } | Fail> {
+    if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+    return this.declineWhere("token_hash = $1", hashToken(token), seq, message, "web");
+  }
+
+  async declineById(id: string, seq: number, message: string): Promise<{ ok: true } | Fail> {
+    if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+    return this.declineWhere("id = $1", id, seq, message, "link");
+  }
+
+  private async declineWhere(where: string, key: string, seq: number, message: string, via: "web" | "link"): Promise<{ ok: true } | Fail> {
+    const text = stripControl(String(message ?? ""), { multiline: true }).trim();
+    if (!text) return fail("INVALID", "바라는 날이나 사정을 적어 주세요.");
+    if (text.length > 500) return fail("INVALID", "500자 이내로 적어 주세요.");
+    const now = this.clock.now();
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where ${where} for update`, [key]);
+      if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+      if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
+      if (row.cancel_requested) return fail("CANCEL_REQUESTED", "취소를 요청한 신청입니다.");
+      const p = row.date_proposal;
+      if (!p) return fail("NO_PROPOSAL", "확인할 배송일이 없습니다.");
+      if (!Number.isInteger(seq) || p.seq !== seq) return fail("PROPOSAL_CONFLICT", "대표가 배송일을 바꿨습니다. 새로고침한 뒤 새 날을 확인해 주세요.");
+      const declined = { ...p, declined: { at: now.toISOString(), message: text } };
+      await tx.query("update applications set date_proposal = $2, version = version + 1, admin_attention = true, updated_at = $3 where id = $1", [row.id, JSON.stringify(declined), now]);
+      await this.log(tx, row.id, now, "customer", "proposal_declined", { seq: p.seq, deliveryDate: p.deliveryDate, timeSlotId: p.timeSlotId, message: text, ...(via !== "web" ? { via } : {}) });
+      return { ok: true, id: row.id };
+    });
+    if (!res.ok) return res;
+    await this.syncCalendar(res.id);
+    this.changed(res.id);
     return { ok: true };
   }
 
@@ -766,6 +1066,8 @@ export class ApplicationService {
       if (row.delivered_at) return fail("LOCKED", "납품이 끝난 신청은 취소·거절할 수 없습니다.");
       // 입금이 확인된 신청: 환불액 = 입금액 - 취소 수수료 (거절은 수수료 0). 환불은 대표가 직접 이체한 뒤 '환불 완료'
       const paid = row.payment_status === "confirmed" ? (row.paid_amount ?? 0) : null;
+      // feat/confirm-flow: 고객이 확정할 때 동의한 수수료가 있으면, 대표가 금액을 넣지 않은 취소(시트 등)는 그 금액으로
+      if (to === "cancelled" && feeAmount === null && row.cancel_fee && row.confirm_terms) feeAmount = row.confirm_terms.cancelFeeYen;
       if (paid !== null && to === "cancelled" && feeAmount === null) {
         return fail("INVALID", meta.via === "sheet" ? "입금이 확인된 신청의 취소는 관리 화면에서 수수료를 넣어 승인해 주세요." : "취소 수수료(엔)를 넣어 주세요. 없으면 0.");
       }
@@ -878,7 +1180,8 @@ export class ApplicationService {
            stale = false, issued_at = excluded.issued_at, agreed_version = null, agreed_at = null`,
         [id, next, v.tier, JSON.stringify(v.lines), prices.taxRatePercent, t.subtotal, t.tax, t.total, now],
       );
-      await tx.query("update applications set updated_at = $2 where id = $1", [id, now]);
+      // 견적이 바뀌면 고른 배송일(제안)도 거둔다 (고객이 새 견적에 동의한 뒤 다시 고른다)
+      await tx.query("update applications set updated_at = $2, date_proposal = null where id = $1", [id, now]);
       await this.log(tx, id, now, "admin", "estimate_issued", { estimateVersion: next, total: t.total, agreementReset: !!row.estimate?.agreedVersion });
       return { ok: true, version: next };
     });
@@ -1245,6 +1548,12 @@ export class ApplicationService {
     await this.log(this.db, id, this.clock.now(), "system", "calendar_error", { code: "SYNC_UNSTABLE" });
   }
 
+  /**
+   * 캘린더 일정 (feat/confirm-flow: 배송 담당자가 이 일정을 보고 현장에 간다).
+   * 설명은 현장에서 필요한 순서로: 표시(취소 요청 등) → 시간 → 고객·연락처 → 배송지 → 물품 → 회수 예정 → 입금 → 메모 → 번호·관리 화면.
+   * 연락처(이름·전화·카카오톡 ID)는 ② 캘린더 동의 v2 이상으로 동의한 신청만 넣는다 (v1 은 "들어가지 않는 것: 이름, 연락처" 였다).
+   * 계좌·내 신청 링크·이용 부동산·입국 형태는 넣지 않는다. Google 의 설명 길이(8,192자) 안으로 자른다.
+   */
   buildEvent(view: ApplicationView): CalendarEvent {
     const a = view.approved!;
     const d = view.data;
@@ -1255,47 +1564,71 @@ export class ApplicationService {
     const unpaid = view.status === "approved" && view.payment.status === "awaiting" ? `${UNPAID_MARK} ` : "";
     const mark = (view.cancelRequested ? `${CANCEL_MARK} ` : view.changeRequested ? `${CHANGE_MARK} ` : "") + unpaid;
     const no = view.id.slice(0, 8);
-    // 개인정보 최소: 제목에는 번호·시간대만. 이름·연락처·부동산·입국 형태·비밀 링크는 일정에 넣지 않는다
-    // (대표는 관리 화면에서 본다). 배송에 필요한 주소·맨션·호실·물품만 설명에 넣는다.
     const title = `${mark}입주 배송 #${no} ${slot?.short ?? "종일"}`;
     const base = (process.env.APP_BASE_URL ?? "").replace(/\/+$/, "");
-    const lines = [
+    const contactOk = calendarTemplateOf(view.consent.calendar?.version) >= CALENDAR_CONTACT_TEMPLATE;
+    const p = view.proposal;
+    const pickup = pickupDate(a.deliveryDate, d.rentalTerm);
+    const extra = groupCellText(d, o, "extraAppliances");
+    const furniture = groupCellText(d, o, "rentalFurniture");
+    const pay = view.payment;
+    const payLine =
+      pay.status === "awaiting"
+        ? `입금: 대기 (기한 ${pay.dueDate ?? "-"}, 청구 ${yen(pay.amount ?? 0)}) — 아직 미입금`
+        : pay.status === "confirmed" && pay.paid
+          ? `입금: 확인 (${pay.paid.on}, ${yen(pay.paid.amount)})`
+          : pay.status === "refund_pending"
+            ? "입금: 환불 대기"
+            : pay.status === "refunded"
+              ? "입금: 환불 완료"
+              : "입금: - (입금 흐름 전의 신청)";
+    const lines: (string | null)[] = [
       view.cancelRequested ? "※ 고객이 취소를 요청했습니다. 관리 화면에서 취소를 승인하면 이 일정은 지워집니다." : null,
       view.cancelRequested && view.cancelFee ? `※ ${CANCEL_FEE_NOTICE.admin}` : null,
-      !view.cancelRequested && view.changeRequested ? "※ 고객이 승인 후 내용을 바꿨습니다. 관리 화면에서 다시 승인해 주세요." : null,
-      `신청 #${no} (관리 화면: ${base}/admin/${view.id})`,
-      `입주일: ${d.moveInDate}`,
+      !view.cancelRequested && view.changeRequested ? "※ 고객이 확정 후 내용을 바꿨습니다. 관리 화면에서 배송일을 다시 정해 고객 확정을 받아 주세요." : null,
+      p && !p.declined ? `※ 날짜 변경을 고객에게 제안 중: ${p.deliveryDate} ${labelOf(o.timeSlots, p.timeSlotId)} (고객이 확정하기 전까지는 이 일정 그대로)` : null,
+      p && p.declined ? "※ 날짜 변경 제안을 고객이 받지 않았습니다 (이 일정 그대로)" : null,
+      `■ 시간: ${a.deliveryDate} ${slot ? `${slot.label}` : "종일"}`,
+      "■ 고객",
+      contactOk ? `이름: ${d.name}` : "이름·연락처: 관리 화면에서 (캘린더 기록 동의 v2 전의 신청)",
+      contactOk ? `전화: ${d.phone || "-"}` : null,
+      contactOk && d.kakaoId ? `카카오톡 ID: ${d.kakaoId}` : null,
+      contactOk && !d.kakaoId && d.contact ? `연락처: ${d.contact}` : null,
+      `인원: ${d.residentsCount}명 / 입주일: ${d.moveInDate}`,
+      "■ 배송지",
       `주소: ${d.postalCode ? `〒${d.postalCode} ` : ""}${d.addressJa}`,
       `맨션·호실: ${d.buildingNameJa} ${d.roomNumber}`,
       `엘리베이터: ${d.elevator ? "있음" : "없음"}`,
       d.autoLock ? `오토록: ${autoLockText(d.autoLock)}` : null,
-      `인원: ${d.residentsCount}명`,
+      "■ 물품",
       `서비스: ${labelOf(o.serviceTypes, d.serviceType)}`,
       // 예전 신청(기간 없음)은 줄을 넣지 않는다
       d.rentalTerm ? `렌탈 기간: ${labelOf(o.rentalTerms, d.rentalTerm)}` : null,
       `기본 가전: ${labels(d.basicAppliances, o.basicAppliances.options)}`,
       `희망 가전: ${labels(d.desiredAppliances, o.desiredAppliances.options)}`,
-      groupCellText(d, o, "extraAppliances") ? `추가 가전: ${groupCellText(d, o, "extraAppliances")}` : null,
-      groupCellText(d, o, "rentalFurniture") ? `렌탈 가구: ${groupCellText(d, o, "rentalFurniture")}` : null,
+      extra ? `추가 가전: ${extra}` : null,
+      furniture ? `렌탈 가구: ${furniture}` : null,
       `바닥 보호 시트: ${labelOf(o.floorSheet, d.floorSheet)}`,
       `자전거: ${d.bicycle ? "O" : "X"}`,
       d.otherExtras ? `기타: ${d.otherExtras}` : null,
       `할인 적용: ${a.discountApplied ? "적용" : "미적용"} / 용량 업: ${a.upgradeApplied ? "적용" : "미적용"}`,
-      a.adminNote ? `메모: ${a.adminNote}` : null,
-      // 고객이 동의한 견적의 합계 (이름·연락처는 넣지 않는다)
+      pickup ? `■ 회수 예정: ${pickup} 무렵 (배송일 + 렌탈 ${labelOf(o.rentalTerms, d.rentalTerm)}. 날짜는 따로 연락)` : null,
+      `■ ${payLine}`,
+      // 고객이 동의한 견적의 합계
       view.estimate && view.estimate.agreedVersion === view.estimate.version
         ? `견적 합계: ${yen(view.estimate.total)} (세금 포함, 세전 ${yen(view.estimate.subtotal)}, 견적 v${view.estimate.version})`
         : null,
-      // 입금 (금액·기한만. 이름·계좌는 넣지 않는다)
-      view.payment.status === "awaiting" ? `입금: 대기 (기한 ${view.payment.dueDate ?? "-"}, 청구 ${yen(view.payment.amount ?? 0)})` : null,
-      view.payment.status === "confirmed" && view.payment.paid ? `입금: 확인 (${view.payment.paid.on}, ${yen(view.payment.paid.amount)})` : null,
       view.deliveredAt ? "납품 완료" : null,
       view.status === "completed" ? "거래 완료" : null,
+      a.adminNote ? `■ 메모: ${a.adminNote}` : null,
+      `■ 신청 ${view.refNo || `#${no}`} (관리 화면: ${base}/admin/${view.id})`,
     ];
+    let description = lines.filter((x): x is string => x !== null).join("\n");
+    if (description.length > CALENDAR_DESCRIPTION_MAX) description = `${description.slice(0, CALENDAR_DESCRIPTION_MAX - 20)}\n…(관리 화면에서 확인)`;
     return {
       key: view.id,
       title,
-      description: lines.filter((x): x is string => x !== null).join("\n"),
+      description,
       date: a.deliveryDate,
       start: slot?.start ?? null,
       end: slot?.end ?? null,
