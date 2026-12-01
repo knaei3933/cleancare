@@ -13,11 +13,38 @@ import { withSubmitLimit } from "./rate-settings";
 import { buildConsentDocs, consentSettingsFromEnv, type ConsentDocs } from "./consent";
 import { validateAiEnv } from "./ai/runtime";
 import { validateCookieEnv } from "./cookie";
+import { sheetsConfigFromEnv } from "./sheets/config";
+import { GoogleSheetsClient, SHEETS_SCOPE } from "./sheets/google";
+import { SheetSync } from "./sheets/sync";
 
 export const ADMIN_COOKIE = "cc_admin";
 
+/** sheets.serviceAccountEmail: 대표가 시트를 "편집자"로 공유할 곳 (관리 화면에만 보인다. 비밀 값이 아니다) */
+export type SheetsInfo = { sync: SheetSync | null; serviceAccountEmail: string | null; intervalSeconds: number };
+
 /** devCalendar 는 CALENDAR_PROVIDER=fake 일 때만 있다 */
-type Ctx = { db: Db; svc: ApplicationService; auth: AdminAuth; devCalendar: DevDbCalendar | null; calendarProvider: "fake" | "google"; consent: ConsentDocs };
+type Ctx = {
+  db: Db;
+  svc: ApplicationService;
+  auth: AdminAuth;
+  devCalendar: DevDbCalendar | null;
+  calendarProvider: "fake" | "google";
+  consent: ConsentDocs;
+  sheets: SheetsInfo;
+};
+
+/** 키 파일은 서버가 시작할 때만 읽는다 (저장소 밖에 두고, 값은 어디에도 찍지 않는다) */
+function readServiceAccountKey(keyFile: string): { clientEmail: string; privateKey: string } {
+  let key: { client_email?: string; private_key?: string };
+  try {
+    key = JSON.parse(readFileSync(keyFile, "utf8"));
+  } catch {
+    // JSON.parse 의 오류 문구는 입력 일부를 보여 줄 수 있으므로 쓰지 않는다 (키가 로그에 새지 않게)
+    throw new Error("GOOGLE_SERVICE_ACCOUNT_KEY_FILE 를 읽지 못했습니다 (경로·형식 확인)");
+  }
+  if (!key.client_email || !key.private_key) throw new Error("GOOGLE_SERVICE_ACCOUNT_KEY_FILE 의 형식이 맞지 않습니다 (client_email/private_key)");
+  return { clientEmail: key.client_email, privateKey: key.private_key };
+}
 
 const g = globalThis as unknown as { __intakeCtx?: Promise<Ctx> };
 
@@ -30,18 +57,7 @@ async function build(): Promise<Ctx> {
   if (cal.provider === "google") {
     const getAccessToken =
       cal.auth.kind === "service_account"
-        ? (() => {
-            // 키 파일은 이 경로에서 서버가 시작할 때만 읽는다 (저장소 밖에 두고, 값은 어디에도 찍지 않는다)
-            let key: { client_email?: string; private_key?: string };
-            try {
-              key = JSON.parse(readFileSync(cal.auth.keyFile, "utf8"));
-            } catch {
-              // JSON.parse 의 오류 문구는 입력 일부를 보여 줄 수 있으므로 쓰지 않는다 (키가 로그에 새지 않게)
-              throw new Error("GOOGLE_SERVICE_ACCOUNT_KEY_FILE 를 읽지 못했습니다 (경로·형식 확인)");
-            }
-            if (!key.client_email || !key.private_key) throw new Error("GOOGLE_SERVICE_ACCOUNT_KEY_FILE 의 형식이 맞지 않습니다 (client_email/private_key)");
-            return serviceAccountTokenProvider({ clientEmail: key.client_email, privateKey: key.private_key });
-          })()
+        ? serviceAccountTokenProvider(readServiceAccountKey(cal.auth.keyFile))
         : oauthRefreshTokenProvider(cal.auth);
     calendar = new GoogleCalendarGateway({
       calendarId: cal.calendarId,
@@ -57,8 +73,28 @@ async function build(): Promise<Ctx> {
   validateCookieEnv(process.env); // ADMIN_COOKIE_SECURE 가 true/false 가 아니면 멈춘다
   const settings = consentSettingsFromEnv(process.env); // 보관 기간 값이 이상하면 여기서 시작을 멈춘다
   const consent = buildConsentDocs(settings);
-  const svc = new ApplicationService(db, calendar, withSubmitLimit(loadOptions(), process.env), undefined, { consent, retention: settings.retention });
+  const sheetsCfg = sheetsConfigFromEnv(process.env); // 설정이 이상하면 시작을 멈춘다 (값은 찍지 않음)
+  const options = withSubmitLimit(loadOptions(), process.env);
+  const svc = new ApplicationService(db, calendar, options, undefined, { consent, retention: settings.retention });
   await svc.migrateLegacyTimeSlots();
+
+  // 스프레드시트 동기화 (SHEETS_PROVIDER=google 일 때만). 시트에 닿지 않아도 앱은 그대로 돈다 (관리 화면에 오류 코드).
+  const sheets: SheetsInfo = { sync: null, serviceAccountEmail: null, intervalSeconds: 0 };
+  if (sheetsCfg.provider === "google") {
+    const key = readServiceAccountKey(sheetsCfg.keyFile);
+    const client = new GoogleSheetsClient({
+      spreadsheetId: sheetsCfg.spreadsheetId,
+      sheetGid: sheetsCfg.sheetGid,
+      getAccessToken: serviceAccountTokenProvider({ ...key, scope: SHEETS_SCOPE }),
+    });
+    const sync = new SheetSync(db, svc, client, options, { log: (line) => console.log(line) });
+    svc.onChange(() => sync.schedule());
+    sheets.sync = sync;
+    sheets.serviceAccountEmail = key.clientEmail;
+    sheets.intervalSeconds = sheetsCfg.intervalSeconds;
+    void sync.run().catch(() => undefined);
+    setInterval(() => void sync.run().catch(() => undefined), sheetsCfg.intervalSeconds * 1000).unref();
+  }
   // 보관 기간 (RETENTION_DAYS_*): 설정했을 때만. 시작할 때 한 번, 그 뒤 1시간마다.
   if (settings.retention.doneDays !== null || settings.retention.closedDays !== null) {
     // 건수만 로그에 (신청 id·개인정보는 찍지 않는다)
@@ -74,7 +110,7 @@ async function build(): Promise<Ctx> {
   const username = process.env.ADMIN_USERNAME;
   const passwordHash = process.env.ADMIN_PASSWORD_HASH;
   const auth = new AdminAuth(db, username && passwordHash ? { username, passwordHash } : null);
-  return { db, svc, auth, devCalendar, calendarProvider: cal.provider, consent };
+  return { db, svc, auth, devCalendar, calendarProvider: cal.provider, consent, sheets };
 }
 
 export function ctx(): Promise<Ctx> {

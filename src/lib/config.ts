@@ -15,6 +15,8 @@ export type IntakeOptions = {
     maxRangeDays: number;
     /** 시작일은 오늘 + 이 일수 이내 */
     maxFutureDays: number;
+    /** 고객이 고를 수 있는 배송 후보일의 최대 수 (최소는 1) */
+    maxCandidates: number;
     timeZone: string;
   };
   /** 입주일이 들어갈 수 있는 범위 (오늘 기준) */
@@ -34,7 +36,7 @@ export type IntakeOptions = {
 
 function assertOptions(o: IntakeOptions): IntakeOptions {
   const d = o.delivery;
-  if (!(d.minRangeDays >= 1 && d.maxRangeDays >= d.minRangeDays && d.minStartOffsetDays >= 0 && d.maxFutureDays > d.minStartOffsetDays)) {
+  if (!(d.minRangeDays >= 1 && d.maxRangeDays >= d.minRangeDays && d.minStartOffsetDays >= 0 && d.maxFutureDays > d.minStartOffsetDays && Number.isInteger(d.maxCandidates) && d.maxCandidates >= 1 && d.maxCandidates <= 31)) {
     throw new Error("intake-options.json: delivery 규칙 값이 잘못되었습니다");
   }
   if (!(o.moveIn.maxPastDays >= 0 && o.moveIn.maxFutureDays > 0 && o.submitLimit.max >= 1 && o.submitLimit.windowMinutes >= 1)) {

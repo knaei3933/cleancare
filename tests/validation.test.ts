@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { validateApplication } from "../src/lib/validation";
 import { loadOptions } from "../src/lib/config";
-import { FIXED_NOW, sampleForm } from "./helpers";
+import { FIXED_NOW, sampleForm, savedData } from "./helpers";
 
 const opts = loadOptions();
-// 범위 규칙만 보는 테스트: 입주일은 범위 시작과 같은 날로 둔다
-const range = (rangeStart: string, rangeEnd: string, moveInDate = rangeStart) => sampleForm({ rangeStart, rangeEnd, moveInDate });
+// 범위 규칙만 보는 테스트: 입주일은 범위 시작과 같은 날로, 후보는 범위 끝날 오전 하나로 둔다
+const range = (rangeStart: string, rangeEnd: string, moveInDate = rangeStart) =>
+  sampleForm({ rangeStart, rangeEnd, moveInDate, deliveryCandidates: [`${rangeEnd}|am`] });
 
 describe("배송 희망 범위 검사 (7일 규칙)", () => {
   it("오늘보다 뒤에서 시작하고 7일(양끝 포함) 이상이면 통과", () => {
@@ -64,7 +65,7 @@ describe("입주일과 배송 범위 (오너 답변 5)", () => {
 
   it("범위를 안 바꾼 수정이라도 입주일을 시작일 뒤로 옮기면 거절", () => {
     const later = new Date("2026-12-20T01:00:00Z");
-    const r = validateApplication(range("2026-12-05", "2026-12-11", "2026-12-08"), opts, later, { rangeStart: "2026-12-05", rangeEnd: "2026-12-11" });
+    const r = validateApplication(range("2026-12-05", "2026-12-11", "2026-12-08"), opts, later, savedData());
     expect(r.ok).toBe(false);
   });
 });
@@ -121,7 +122,7 @@ describe("항목 검사", () => {
 
   it("범위를 바꾸지 않은 수정은 오늘 기준 검사를 건너뛴다", () => {
     const later = new Date("2026-12-20T01:00:00Z");
-    const r = validateApplication(sampleForm(), opts, later, { rangeStart: "2026-12-05", rangeEnd: "2026-12-11" });
+    const r = validateApplication(sampleForm(), opts, later, savedData());
     expect(r.ok).toBe(true);
   });
 });

@@ -50,9 +50,17 @@ def fill_form(page, name, move_in=None, rs=None, re_=None):
     page.check("input[name=wantsUpgrade][value=no]", force=True)
     page.fill("#rangeStart", (rs or start).isoformat())
     page.fill("#rangeEnd", (re_ or end).isoformat())
-    page.check("input[name=preferredTimeSlot][value=am]", force=True)
+    pick_candidates(page, 1)
     page.check("input[name=privacyConsent]", force=True)
     page.check("input[name=calendarConsent]", force=True)
+
+
+def pick_candidates(page, n, skip=2):
+    """후보일 달력에서 고를 수 있는 날을 skip 번째부터 n 개 누른다 (처음엔 오전·오후 둘 다)"""
+    page.wait_for_selector(".cal-day")
+    days = page.locator(".cal-day:not([disabled])")
+    for i in range(skip, skip + n):
+        days.nth(i).click()
 
 
 def submit(page):
@@ -176,8 +184,8 @@ with sync_playwright() as p:
     a.click("table.apps a:text('가상 부동산고객')")
     a.wait_for_selector(".approve")
     sheet = a.locator(".sheet").first.text_content() or ""
-    check("렌탈: 관리 상세에 우편번호·이용 부동산·희망 시간대", "〒100-0000" in sheet and "가상부동산 우메다점" in sheet and "오전 08:00~13:00 희망" in sheet, sheet[:120])
-    check("렌탈: 승인 칸에 고객의 희망 시간대", "고객: 오전 08:00~13:00 희망" in (a.locator(".approve").text_content() or ""))
+    check("렌탈: 관리 상세에 우편번호·이용 부동산·후보일", "〒100-0000" in sheet and "가상부동산 우메다점" in sheet and f"{pick.isoformat()}(" in sheet and "오전·오후" in sheet, sheet[:120])
+    check("렌탈: 승인 칸에 고객의 후보 (오전·오후 두 개)", a.locator(".approve .cand-pick button").count() == 2)
     shot(a, "r1_admin_detail_postal_agency.png")
     a.goto(f"{BASE}/admin")
     a.click("table.apps a:text('테스트 김하나')")

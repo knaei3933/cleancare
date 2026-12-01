@@ -2,7 +2,7 @@ import { createTestDb } from "./db-helper";
 import { FakeCalendar } from "../src/lib/calendar/fake";
 import { ApplicationService } from "../src/lib/applications";
 import { loadOptions } from "../src/lib/config";
-import type { RawForm } from "../src/lib/validation";
+import { validateApplication, type ApplicationData, type RawForm } from "../src/lib/validation";
 import type { ApproveInput } from "../src/lib/applications";
 import { buildConsentDocs, type ConsentDocs } from "../src/lib/consent";
 import type { RetentionPolicy } from "../src/lib/retention";
@@ -56,7 +56,8 @@ export function sampleForm(over: Partial<RawForm> = {}): RawForm {
     wantsUpgrade: "no",
     rangeStart: "2026-12-05",
     rangeEnd: "2026-12-11",
-    preferredTimeSlot: "am",
+    // 후보일과 시간대 (feat/schedule-sheet). 희망 시간대(preferredTimeSlot)는 이제 폼에서 묻지 않는다
+    deliveryCandidates: ["2026-12-07|am", "2026-12-07|pm", "2026-12-09|pm"],
     privacyConsent: "yes",
     calendarConsent: "yes",
     consentPrivacyVersion: DEFAULT_CONSENT.privacy.version,
@@ -76,4 +77,11 @@ export function approveInput(over: Partial<ApproveInput> = {}): ApproveInput {
     adminNote: "",
     ...over,
   };
+}
+
+/** sampleForm 을 검사를 거쳐 저장된 모양으로 (수정 검사의 previous 로 쓴다) */
+export function savedData(over: Partial<RawForm> = {}): ApplicationData {
+  const r = validateApplication(sampleForm(over), loadOptions(), FIXED_NOW);
+  if (!r.ok) throw new Error(`sampleForm invalid: ${JSON.stringify(r.errors)}`);
+  return r.value;
 }

@@ -4,8 +4,8 @@ import { useActionState, useEffect, useState, type ReactNode } from "react";
 import type { IntakeOptions, Option } from "@/src/lib/config";
 import type { FormState } from "@/src/lib/form";
 import type { ConsentDoc, ConsentDocs } from "@/src/lib/consent";
-import { ANY_TIME_SLOT, type RawForm } from "@/src/lib/validation";
-import { RangeStrip } from "./RangeStrip";
+import { CANDIDATE_FIELD, parseCandidates, type LegacyOptional, type RawForm } from "@/src/lib/validation";
+import { CandidatePicker } from "./CandidatePicker";
 
 type Props = {
   options: IntakeOptions;
@@ -19,18 +19,22 @@ type Props = {
   onDone?: (state: FormState) => ReactNode;
   /** 저장에 성공했을 때 한 번 불린다 */
   onSaved?: (state: FormState) => void;
+  /** 예전 신청을 고칠 때 비워 둬도 되는 칸 (새 신청이면 없음) */
+  legacy?: LegacyOptional;
 };
 
 const s = (v: RawForm[string]) => (Array.isArray(v) ? (v[0] ?? "") : (v ?? ""));
 const arr = (v: RawForm[string]) => (Array.isArray(v) ? v : v ? [v] : []);
 
-export function ApplicationForm({ options: o, consent, earliest, action, initial = {}, hidden = {}, submitLabel, onDone, onSaved }: Props) {
+export function ApplicationForm({ options: o, consent, earliest, action, initial = {}, hidden = {}, submitLabel, onDone, onSaved, legacy }: Props) {
   const [state, formAction, pending] = useActionState(action, { seq: 0, ok: false });
   const values = state.values ?? initial;
   const err = state.errors ?? {};
   const [range, setRange] = useState({ start: s(values.rangeStart), end: s(values.rangeEnd) });
   const [moveIn, setMoveIn] = useState(s(values.moveInDate));
   const [via, setVia] = useState(s(values.realEstateVia));
+  // 후보일: 기간을 바꿔도 고른 것을 기억해 둔다 (기간 밖이 된 날은 보내지 않는다)
+  const [candidates, setCandidates] = useState(() => parseCandidates(arr(values[CANDIDATE_FIELD]), o).list);
   // 배송은 입주일 이후만 (서버도 같은 검사를 한다)
   const startMin = moveIn && moveIn > earliest ? moveIn : earliest;
 
@@ -71,7 +75,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
         <Field label="이름" name="name" error={err.name}>
           <input name="name" id="name" autoComplete="name" defaultValue={s(values.name)} required />
         </Field>
-        <Field label="우편번호" name="postalCode" error={err.postalCode} hint="7자리 숫자. 예: 530-0001" narrow>
+        <Field label="우편번호" name="postalCode" error={err.postalCode} hint={legacy?.postalCode ? "123-4567 또는 1234567. 예전 신청이라 비워 둬도 저장됩니다" : "123-4567 또는 1234567"} narrow>
           <input
             name="postalCode"
             id="postalCode"
@@ -96,7 +100,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
           </Field>
         </div>
         <YesNo label="엘리베이터" name="elevator" value={s(values.elevator)} error={err.elevator} yes="있음" no="없음" />
-        <RealEstate via={via} setVia={setVia} agency={s(values.realEstateAgency)} viaError={err.realEstateVia} agencyError={err.realEstateAgency} />
+        <RealEstate via={via} setVia={setVia} agency={s(values.realEstateAgency)} viaError={err.realEstateVia} agencyError={err.realEstateAgency} optional={legacy?.realEstate} />
       </fieldset>
 
       <fieldset>
@@ -146,7 +150,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
       <fieldset className="range-set">
         <legend>배송 희망 기간과 시간대</legend>
         <p className="note">
-          이 기간 안에서 희망 시간대를 보고 대표가 배송일과 시간대를 정해 연락드립니다. {o.delivery.minRangeDays}일 이상 넉넉히 잡아 주세요. 입주일보다 앞선 날은 고를 수 없습니다.
+          먼저 기간을 {o.delivery.minRangeDays}일 이상 넉넉히 잡고, 그 안에서 받을 수 있는 날과 시간대를 골라 주세요. 대표가 그중에서 배송일을 정해 연락드립니다. 입주일보다 앞선 날은 고를 수 없습니다.
         </p>
         <div className="row">
           <Field label="이 날부터" name="rangeStart" error={err.rangeStart}>
@@ -156,21 +160,19 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
             <input type="date" name="rangeEnd" id="rangeEnd" min={range.start || startMin} defaultValue={range.end} onChange={(e) => setRange((r) => ({ ...r, end: e.target.value }))} />
           </Field>
         </div>
-        <RangeStrip start={range.start} end={range.end} minDays={o.delivery.minRangeDays} maxDays={o.delivery.maxRangeDays} />
-        <div className={`field${err.preferredTimeSlot ? " has-error" : ""}`} role="radiogroup" aria-labelledby="preferredTimeSlot-label">
-          <span className="label" id="preferredTimeSlot-label">
-            희망 시간대
-          </span>
-          <div className="segmented segmented-wrap">
-            {[...o.timeSlots.map((t) => ({ id: t.id, label: `${t.short} ${t.start}~${t.end}` })), { id: ANY_TIME_SLOT, label: "어느 쪽이든 괜찮아요" }].map((t) => (
-              <label key={t.id}>
-                <input type="radio" name="preferredTimeSlot" value={t.id} defaultChecked={s(values.preferredTimeSlot) === t.id} />
-                <span>{t.label}</span>
-              </label>
-            ))}
-          </div>
-          {err.preferredTimeSlot && <p className="error">{err.preferredTimeSlot}</p>}
-        </div>
+        <CandidatePicker
+          start={range.start}
+          end={range.end}
+          min={startMin}
+          minDays={o.delivery.minRangeDays}
+          maxDays={o.delivery.maxRangeDays}
+          max={o.delivery.maxCandidates}
+          slots={o.timeSlots}
+          value={candidates}
+          onChange={setCandidates}
+          error={err.deliveryCandidates}
+          optional={legacy?.candidates}
+        />
       </fieldset>
 
       <fieldset className="consent">
@@ -187,7 +189,21 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
 }
 
 /** 이용 부동산 (필수): 부동산을 통해 왔으면 이름을 적고, 아니면 "부동산 없이 직접 신청" */
-function RealEstate({ via, setVia, agency, viaError, agencyError }: { via: string; setVia: (v: string) => void; agency: string; viaError?: string; agencyError?: string }) {
+function RealEstate({
+  via,
+  setVia,
+  agency,
+  viaError,
+  agencyError,
+  optional,
+}: {
+  via: string;
+  setVia: (v: string) => void;
+  agency: string;
+  viaError?: string;
+  agencyError?: string;
+  optional?: boolean;
+}) {
   return (
     <div className={`field${viaError || agencyError ? " has-error" : ""}`} role="radiogroup" aria-labelledby="realEstateVia-label">
       <span className="label" id="realEstateVia-label">
@@ -204,6 +220,7 @@ function RealEstate({ via, setVia, agency, viaError, agencyError }: { via: strin
         </label>
       </div>
       {viaError && <p className="error">{viaError}</p>}
+      {optional && !via && <p className="hint">예전 신청이라 고르지 않아도 저장됩니다.</p>}
       {via === "agency" && (
         <div className="sub-field">
           <label htmlFor="realEstateAgency">부동산 이름</label>

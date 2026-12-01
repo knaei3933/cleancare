@@ -4,7 +4,8 @@ import { useActionState, useState } from "react";
 import type { TimeSlot } from "@/src/lib/config";
 import { RangeStrip } from "../../components/RangeStrip";
 import { approve } from "../actions";
-import { preferredSlotText } from "@/src/lib/display";
+import { candidateText, preferredSlotText } from "@/src/lib/display";
+import type { DeliveryCandidate } from "@/src/lib/validation";
 
 type Props = {
   id: string;
@@ -22,6 +23,10 @@ type Props = {
   /** 고객의 희망 시간대 (timeSlots 의 id · "any" · 예전 신청은 "") */
   preferredTimeSlot: string;
   previous: { deliveryDate: string; timeSlotId: string | null; discountApplied: boolean; upgradeApplied: boolean; adminNote: string } | null;
+  /** 고객의 후보일 (예전 신청은 []) */
+  candidates: DeliveryCandidate[];
+  /** 지금의 대표 메모 (승인 전에 시트에서 적었을 수도 있다) */
+  adminNote: string;
 };
 
 export function ApprovePanel(p: Props) {
@@ -42,7 +47,37 @@ export function ApprovePanel(p: Props) {
       <form action={action} className="form">
         <input type="hidden" name="id" value={p.id} />
         <input type="hidden" name="version" value={p.version} />
-        <RangeStrip start={p.rangeStart} end={p.rangeEnd} minDays={p.minDays} maxDays={p.maxDays} pick={date} />
+        {p.candidates.length > 0 && (
+          <div className="field" role="group" aria-labelledby="cand-pick-label">
+            <span className="label" id="cand-pick-label">
+              고객의 후보 (누르면 아래에 들어갑니다)
+            </span>
+            <div className="cand-pick">
+              {p.candidates.flatMap((c) =>
+                c.slots.map((sid) => {
+                  const on = date === c.date && slot === sid;
+                  const tooEarly = c.date < earliest || c.date > p.rangeEnd;
+                  return (
+                    <button
+                      key={`${c.date}|${sid}`}
+                      type="button"
+                      aria-pressed={on}
+                      disabled={tooEarly}
+                      onClick={() => {
+                        setDate(c.date);
+                        setSlot(sid);
+                      }}
+                    >
+                      {candidateText({ date: c.date, slots: [sid] }, p.timeSlots)}
+                    </button>
+                  );
+                }),
+              )}
+            </div>
+            <p className="hint">후보 밖의 날도 아래에서 고를 수 있습니다 (희망 기간 안).</p>
+          </div>
+        )}
+        <RangeStrip start={p.rangeStart} end={p.rangeEnd} minDays={p.minDays} maxDays={p.maxDays} pick={date} marks={p.candidates.map((c) => c.date)} />
         <div className="field">
           <label htmlFor="deliveryDate">배송일 (고객 희망 기간 안, 입주일 {p.moveInDate} 이후)</label>
           <input type="date" id="deliveryDate" name="deliveryDate" min={earliest} max={p.rangeEnd} value={date} onChange={(e) => setDate(e.target.value)} required />
@@ -75,7 +110,7 @@ export function ApprovePanel(p: Props) {
         </label>
         <div className="field">
           <label htmlFor="adminNote">메모 (캘린더에 들어갑니다)</label>
-          <textarea id="adminNote" name="adminNote" rows={2} defaultValue={p.previous?.adminNote ?? ""} />
+          <textarea id="adminNote" name="adminNote" rows={2} defaultValue={p.adminNote} />
         </div>
         <button type="submit" className="primary" disabled={pending || !date || !slot}>
           {pending ? "승인하는 중…" : "승인하고 캘린더에 넣기"}

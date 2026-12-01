@@ -70,7 +70,8 @@ def fill_apply(page):
     page.check("input[name=wantsUpgrade][value=no]", force=True)
     page.fill("#rangeStart", start.isoformat())
     page.fill("#rangeEnd", (start + timedelta(days=7)).isoformat())
-    page.check("input[name=preferredTimeSlot][value=am]", force=True)
+    page.wait_for_selector(".cal-day")
+    page.locator(".cal-day:not([disabled])").nth(2).click()
     page.check("input[name=privacyConsent]", force=True)
     page.check("input[name=calendarConsent]", force=True)
 

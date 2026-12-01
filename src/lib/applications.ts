@@ -8,6 +8,7 @@ import { addDays, isIsoDate, todayIn } from "./dates";
 import { buildConsentDocs, CONSENT_FIELDS, type ConsentDocs } from "./consent";
 import { RETENTION_OFF, type RetentionPolicy } from "./retention";
 import { CANCEL_FEE_NOTICE } from "./cancel-fee";
+import { stripControl } from "./text";
 
 /**
  * 상태
@@ -37,6 +38,8 @@ export type ApplicationView = {
   rejectedAt: Date | null;
   version: number;
   data: ApplicationData;
+  /** 대표 메모 (승인 전에도 시트에서 적을 수 있다). 승인하면 approved.adminNote 와 같다 */
+  adminNote: string;
   approved: null | {
     deliveryDate: string;
     timeSlotId: string | null;
@@ -64,6 +67,9 @@ export type HistoryEntry = {
   detail: { changes?: Record<string, { from: unknown; to: unknown }>; [k: string]: unknown };
 };
 
+/** 누가 어디서 한 일인지 (기록용). sheet = 스프레드시트에서 고친 것을 동기화가 앱의 같은 처리로 넣었다 */
+export type ActionMeta = { via?: "app" | "sheet" };
+
 export type ApproveInput = {
   expectedVersion: number;
   deliveryDate: string;
@@ -73,7 +79,16 @@ export type ApproveInput = {
   adminNote: string;
 };
 
-export type FailCode = "NOT_FOUND" | "VERSION_CONFLICT" | "INVALID" | "CLOSED" | "NOT_PENDING" | "CANCEL_REQUESTED" | "NO_CANCEL_REQUEST" | "RATE_LIMITED";
+export type FailCode =
+  | "NOT_FOUND"
+  | "VERSION_CONFLICT"
+  | "INVALID"
+  | "CLOSED"
+  | "NOT_PENDING"
+  | "CANCEL_REQUESTED"
+  | "NO_CANCEL_REQUEST"
+  | "RATE_LIMITED"
+  | "NOTE_CONFLICT";
 export type Fail = { ok: false; code: FailCode; message: string; errors?: FieldErrors };
 
 export const CHANGE_MARK = "[변경 요청·재승인 대기]";
@@ -145,6 +160,7 @@ function toView(r: Row): ApplicationView {
     rejectedAt: r.rejected_at,
     version: r.version,
     data: withDataDefaults(r.data),
+    adminNote: r.admin_note ?? "",
     approved: r.approved_delivery_date
       ? {
           deliveryDate: r.approved_delivery_date,
@@ -198,6 +214,8 @@ export class ApplicationService {
 
   private readonly consent: ConsentDocs;
   private readonly retention: RetentionPolicy;
+  /** 신청이 바뀔 때마다 (커밋 뒤) 불린다. 스프레드시트 동기화가 쓴다. 실패해도 앱의 처리에는 영향이 없다 */
+  private listeners: ((id: string | null) => void)[] = [];
 
   constructor(
     private readonly db: Db,
@@ -208,6 +226,21 @@ export class ApplicationService {
   ) {
     this.retention = policy.retention ?? RETENTION_OFF;
     this.consent = policy.consent ?? buildConsentDocs({ businessName: null, contact: null, retention: this.retention });
+  }
+
+  /** 신청이 바뀐 것을 알리는 곳을 단다 (id = null 이면 여러 건이 바뀜, 예: 보관 기간 삭제) */
+  onChange(fn: (id: string | null) => void): void {
+    this.listeners.push(fn);
+  }
+
+  private changed(id: string | null): void {
+    for (const fn of this.listeners) {
+      try {
+        fn(id);
+      } catch {
+        // 알림 쪽의 실패는 신청 처리에 영향을 주지 않는다
+      }
+    }
   }
 
   /** 신청서에 보여 줄 동의 문구 (판 포함) */
@@ -246,6 +279,7 @@ export class ApplicationService {
       await this.log(tx, row.id, now, "customer", "created", {});
       return { ok: true, id: row.id };
     });
+    if (res.ok) this.changed(res.id);
     return res.ok ? { ok: true, id: res.id, token } : res;
   }
 
@@ -264,7 +298,7 @@ export class ApplicationService {
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
       if (row.cancel_requested) return fail("CANCEL_REQUESTED", "취소를 요청한 신청은 바꿀 수 없습니다. 대표의 확인을 기다려 주세요.");
       if (row.version !== expectedVersion) return fail("VERSION_CONFLICT", "다른 곳에서 내용이 바뀌었습니다. 새로고침 후 다시 해 주세요.");
-      const v = validateApplication(raw, this.opts, now, { rangeStart: row.range_start, rangeEnd: row.range_end });
+      const v = validateApplication(raw, this.opts, now, withDataDefaults(row.data));
       const ce = consentVersionErrors(raw, this.consent);
       if (!v.ok || Object.keys(ce).length > 0) return fail("INVALID", "입력 내용을 확인해 주세요.", { ...ce, ...(v.ok ? {} : v.errors) });
       // 지금 판의 문구에 다시 동의한 것 → 판이 바뀌었으면 새 판·새 시각으로 (같으면 처음 시각 그대로)
@@ -298,7 +332,10 @@ export class ApplicationService {
       return { ok: true, id: row.id, changed: true };
     });
     if (!result.ok) return result;
-    if (result.changed) await this.syncCalendar(result.id);
+    if (result.changed) {
+      await this.syncCalendar(result.id);
+      this.changed(result.id);
+    }
     return { ok: true, view: (await this.getForCustomer(token))! };
   }
 
@@ -334,6 +371,7 @@ export class ApplicationService {
     });
     if (!res.ok) return res;
     if (res.sync) await this.syncCalendar(res.id);
+    this.changed(res.id);
     return { ok: true };
   }
 
@@ -356,6 +394,7 @@ export class ApplicationService {
     });
     if (!res.ok) return res;
     await this.syncCalendar(res.id);
+    this.changed(res.id);
     return { ok: true };
   }
 
@@ -382,8 +421,9 @@ export class ApplicationService {
     await this.db.query("update applications set admin_attention = false where id = $1", [id]);
   }
 
-  async approve(id: string, input: ApproveInput): Promise<{ ok: true } | Fail> {
+  async approve(id: string, rawInput: ApproveInput, meta: ActionMeta = {}): Promise<{ ok: true } | Fail> {
     const now = this.clock.now();
+    const input = { ...rawInput, adminNote: stripControl(rawInput.adminNote, { multiline: true }).trim() };
     if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
     if (!isIsoDate(input.deliveryDate)) return fail("INVALID", "배송일을 골라 주세요.");
     if (input.timeSlotId === null || !this.opts.timeSlots.some((s) => s.id === input.timeSlotId)) {
@@ -418,28 +458,61 @@ export class ApplicationService {
         discountApplied: input.discountApplied,
         upgradeApplied: input.upgradeApplied,
         reapproval: row.change_requested,
+        ...(meta.via === "sheet" ? { via: "sheet" } : {}),
       });
       return { ok: true };
     });
     if (!res.ok) return res;
     await this.syncCalendar(id);
+    this.changed(id);
     return { ok: true };
   }
 
+  /**
+   * 대표 메모만 바꾼다 (스프레드시트의 메모 칸). 승인된 신청이면 캘린더 설명도 고친다.
+   * expectedNote: 시트가 마지막으로 본 앱의 메모. 지금 앱의 메모가 그것과 다르면(앱에서도 바뀜) 바꾸지 않는다 (NOTE_CONFLICT).
+   */
+  async updateAdminNote(id: string, expectedNote: string, note: string, meta: ActionMeta = {}): Promise<{ ok: true; changed: boolean } | Fail> {
+    if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+    const clean = stripControl(note, { multiline: true }).trim();
+    if (clean.length > 1000) return fail("INVALID", "메모는 1000자 이내로 적어 주세요.");
+    const now = this.clock.now();
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; changed: boolean } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where id = $1 for update`, [id]);
+      if (!row) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+      const current = row.admin_note ?? "";
+      if (current === clean) return { ok: true, changed: false };
+      if (current !== expectedNote) return fail("NOTE_CONFLICT", "앱에서도 메모가 바뀌었습니다.");
+      await tx.query("update applications set admin_note = $2, version = version + 1, updated_at = $3 where id = $1", [id, clean, now]);
+      await this.log(tx, id, now, "admin", "note_changed", { ...(meta.via === "sheet" ? { via: "sheet" } : {}) });
+      return { ok: true, changed: true };
+    });
+    if (!res.ok || !res.changed) return res;
+    await this.syncCalendar(id);
+    this.changed(id);
+    return res;
+  }
+
   /** 고객의 취소 요청을 승인 → 취소 성립, 일정이 있으면 지운다 */
-  async approveCancel(id: string, expectedVersion: number): Promise<{ ok: true } | Fail> {
-    return this.close(id, expectedVersion, "cancelled", null);
+  async approveCancel(id: string, expectedVersion: number, meta: ActionMeta = {}): Promise<{ ok: true } | Fail> {
+    return this.close(id, expectedVersion, "cancelled", null, meta);
   }
 
   /** 거절. 코멘트는 필수이며 고객의 링크 화면에 보인다. 일정이 있으면 지운다. */
-  async reject(id: string, expectedVersion: number, comment: string): Promise<{ ok: true } | Fail> {
-    const c = comment.trim();
+  async reject(id: string, expectedVersion: number, comment: string, meta: ActionMeta = {}): Promise<{ ok: true } | Fail> {
+    const c = stripControl(comment, { multiline: true }).trim();
     if (!c) return fail("INVALID", "거절 이유(고객에게 보이는 코멘트)를 적어 주세요.");
     if (c.length > 1000) return fail("INVALID", "코멘트는 1000자 이내로 적어 주세요.");
-    return this.close(id, expectedVersion, "rejected", c);
+    return this.close(id, expectedVersion, "rejected", c, meta);
   }
 
-  private async close(id: string, expectedVersion: number, to: "cancelled" | "rejected", comment: string | null): Promise<{ ok: true } | Fail> {
+  private async close(
+    id: string,
+    expectedVersion: number,
+    to: "cancelled" | "rejected",
+    comment: string | null,
+    meta: ActionMeta,
+  ): Promise<{ ok: true } | Fail> {
     if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
     const now = this.clock.now();
     const res = await this.db.transaction(async (tx): Promise<{ ok: true } | Fail> => {
@@ -460,11 +533,13 @@ export class ApplicationService {
         previousStatus: row.status,
         ...(to === "cancelled" ? { fee: row.cancel_fee } : {}),
         ...(comment ? { comment } : {}),
+        ...(meta.via === "sheet" ? { via: "sheet" } : {}),
       });
       return { ok: true };
     });
     if (!res.ok) return res;
     await this.syncCalendar(id);
+    this.changed(id);
     return { ok: true };
   }
 
@@ -485,6 +560,20 @@ export class ApplicationService {
   async retryCalendar(id: string): Promise<void> {
     if (!UUID.test(id)) return;
     await this.syncCalendar(id, { force: true });
+  }
+
+  /**
+   * 스프레드시트에서 고친 것을 넣지 못했을 때(겹침·규칙 위반) 기록을 남기고 관리 목록 위로 올린다.
+   * 신청의 내용·version 은 바꾸지 않는다.
+   */
+  async recordSheetIssue(id: string, detail: { code: string; column: string; message: string }): Promise<void> {
+    if (!UUID.test(id)) return;
+    const now = this.clock.now();
+    await this.db.transaction(async (tx) => {
+      const rows = await tx.query("update applications set admin_attention = true where id = $1 returning id", [id]);
+      if (rows.length === 0) return;
+      await this.log(tx, id, now, "system", "sheet_rejected", detail);
+    });
   }
 
   async history(id: string): Promise<HistoryEntry[]> {
@@ -527,6 +616,7 @@ export class ApplicationService {
       if (to) moved++;
       else cleared++;
       await this.syncCalendar(r.id);
+      this.changed(r.id);
     }
     return { moved, cleared };
   }
@@ -546,7 +636,7 @@ export class ApplicationService {
     const now = this.clock.now();
     const tz = this.opts.delivery.timeZone;
     const today = todayIn(tz, now);
-    return this.db.transaction(async (tx) => {
+    const result = await this.db.transaction(async (tx) => {
       let done = 0;
       let closed = 0;
       let keptCalendarNotRemoved = 0;
@@ -575,6 +665,8 @@ export class ApplicationService {
       }
       return { done, closed, keptCalendarNotRemoved };
     });
+    if (result.done || result.closed) this.changed(null);
+    return result;
   }
 
   // ───────── 캘린더 ─────────

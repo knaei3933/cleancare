@@ -2,7 +2,8 @@ import { notFound } from "next/navigation";
 import { ctx, requireAdminOrRedirect } from "@/src/lib/server";
 import { labelOf, loadOptions } from "@/src/lib/config";
 import type { ApplicationData } from "@/src/lib/validation";
-import { preferredSlotText, realEstateText } from "@/src/lib/display";
+import { candidatesText, preferredSlotText, realEstateText } from "@/src/lib/display";
+import type { DeliveryCandidate } from "@/src/lib/validation";
 import { CANCEL_FEE_NOTICE } from "@/src/lib/cancel-fee";
 import { AdminShell } from "../AdminShell";
 import { CalendarBadge, StatusBadge } from "../StatusBadge";
@@ -40,6 +41,7 @@ const FIELD_LABELS: Record<keyof ApplicationData, string> = {
   rangeStart: "희망 시작일",
   rangeEnd: "희망 마지막 날",
   preferredTimeSlot: "희망 시간대",
+  deliveryCandidates: "배송 후보일",
 };
 
 const ACTION_LABELS: Record<string, string> = {
@@ -54,6 +56,9 @@ const ACTION_LABELS: Record<string, string> = {
   approved: "대표가 승인",
   link_reissued: "대표가 링크 재발급",
   calendar_error: "캘린더 반영 실패",
+  note_changed: "대표가 메모를 고침",
+  sheet_rejected: "시트에서 고친 것을 넣지 않음",
+  time_slot_migrated: "예전 시간대를 옮김",
 };
 
 /** 일본 시간 YYYY-MM-DD HH:mm (서버의 ICU 언어 데이터에 기대지 않음) */
@@ -81,6 +86,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
   const yn = (b: boolean) => (b ? "있음" : "없음");
   const display = (k: keyof ApplicationData, v: unknown): string => {
     if (typeof v === "boolean") return v ? "예" : "아니요";
+    if (k === "deliveryCandidates") return candidatesText((v as DeliveryCandidate[] | undefined) ?? [], o.timeSlots) || "(비움)";
     if (Array.isArray(v)) return names(v as string[], k === "basicAppliances" ? o.basicAppliances.options : o.desiredAppliances.options);
     if (k === "entryType") return labelOf(o.entryTypes, String(v));
     if (k === "serviceType") return labelOf(o.serviceTypes, String(v));
@@ -187,10 +193,22 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             <dd>{d.wantsDiscount ? "희망" : "아니요"}</dd>
             <dt>용량 업 희망</dt>
             <dd>{d.wantsUpgrade ? "희망" : "아니요"}</dd>
-            <dt>배송 희망</dt>
+            <dt>배송 희망 기간</dt>
             <dd>
               {d.rangeStart} ~ {d.rangeEnd}
               {d.preferredTimeSlot && `, ${preferredSlotText(o.timeSlots, d.preferredTimeSlot)}`}
+            </dd>
+            <dt>배송 후보일</dt>
+            <dd>
+              {d.deliveryCandidates.length > 0 ? (
+                <ul className="cand-text">
+                  {d.deliveryCandidates.map((c) => (
+                    <li key={c.date}>{candidatesText([c], o.timeSlots)}</li>
+                  ))}
+                </ul>
+              ) : (
+                "(없음 — 후보일을 받기 전의 신청)"
+              )}
             </dd>
             <dt>동의 ① 개인정보</dt>
             <dd>{app.consent.privacy ? `${fmt(app.consent.privacy.at)} · ${app.consent.privacy.version}` : "기록 없음 (동의를 나누기 전 신청)"}</dd>
@@ -219,6 +237,8 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
               maxDays={o.delivery.maxRangeDays}
               previous={app.approved ? { ...app.approved } : null}
               preferredTimeSlot={d.preferredTimeSlot}
+              candidates={d.deliveryCandidates}
+              adminNote={app.adminNote}
             />
           ) : (
             <section className="sheet">
@@ -233,10 +253,10 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
                   <dd>{app.approved.discountApplied ? "적용" : "미적용"}</dd>
                   <dt>용량 업</dt>
                   <dd>{app.approved.upgradeApplied ? "적용" : "미적용"}</dd>
-                  {app.approved.adminNote && (
+                  {app.adminNote && (
                     <>
                       <dt>메모</dt>
-                      <dd>{app.approved.adminNote}</dd>
+                      <dd className="pre">{app.adminNote}</dd>
                     </>
                   )}
                 </dl>
@@ -261,6 +281,8 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
               {history.map((h, i) => (
                 <li key={i}>
                   <time>{fmt(h.at)}</time> {ACTION_LABELS[h.action] ?? h.action}
+                  {h.detail.via === "sheet" && <span className="muted"> (스프레드시트에서)</span>}
+                  {h.action === "sheet_rejected" && typeof h.detail.column === "string" && <span className="muted"> ({h.detail.column})</span>}
                   {h.action === "approved" && typeof h.detail.deliveryDate === "string" && <span className="muted"> ({h.detail.deliveryDate})</span>}
                   {h.detail.changes && (
                     <span className="muted"> ({Object.keys(h.detail.changes).map((k) => FIELD_LABELS[k as keyof ApplicationData] ?? k).join(", ")})</span>

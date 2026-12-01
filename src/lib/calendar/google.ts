@@ -173,6 +173,8 @@ export function serviceAccountTokenProvider(o: {
   sign?: (data: string) => Buffer;
   fetch?: Fetch;
   now?: () => number;
+  /** 기본은 캘린더 (calendar.events). 스프레드시트 동기화는 같은 서비스 계정으로 spreadsheets 를 따로 받는다 */
+  scope?: string;
 }): TokenProvider {
   const now = o.now ?? Date.now;
   const f = o.fetch ?? fetch;
@@ -184,7 +186,7 @@ export function serviceAccountTokenProvider(o: {
     });
   return cached(async () => {
     const iat = Math.floor(now() / 1000);
-    const unsigned = `${b64url({ alg: "RS256", typ: "JWT" })}.${b64url({ iss: o.clientEmail, scope: CALENDAR_SCOPE, aud: TOKEN_URL, iat, exp: iat + 3600 })}`;
+    const unsigned = `${b64url({ alg: "RS256", typ: "JWT" })}.${b64url({ iss: o.clientEmail, scope: o.scope ?? CALENDAR_SCOPE, aud: TOKEN_URL, iat, exp: iat + 3600 })}`;
     const assertion = `${unsigned}.${sign(unsigned).toString("base64url")}`;
     return postForm(f, { grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion });
   }, now);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizePostalCode, validateApplication } from "../src/lib/validation";
+import { normalizePostalCode, validateApplication, type RawForm } from "../src/lib/validation";
 import { loadOptions } from "../src/lib/config";
 import { preferredSlotText, realEstateText } from "../src/lib/display";
 import { dataToRaw } from "../src/lib/form";
@@ -9,14 +9,14 @@ import { approveInput, FIXED_NOW, sampleForm, setup } from "./helpers";
 const opts = loadOptions();
 const check = (over: Parameters<typeof sampleForm>[0]) => validateApplication(sampleForm(over), opts, FIXED_NOW);
 
-describe("우편번호 (일본 7자리)", () => {
+describe("우편번호 (일본 7자리, 123-4567 또는 1234567 만)", () => {
   it.each([
     ["5300001", "530-0001"],
     ["530-0001", "530-0001"],
-    ["〒530-0001", "530-0001"],
     ["５３０－０００１", "530-0001"],
-    [" 530 0001 ", "530-0001"],
-    ["530ー0001", "530-0001"],
+    ["５３００００１", "530-0001"],
+    [" 530-0001 ", "530-0001"],
+    ["530-0001\n", "530-0001"],
   ])("%s → %s", (input, want) => {
     expect(normalizePostalCode(input)).toBe(want);
     const r = check({ postalCode: input });
@@ -24,7 +24,7 @@ describe("우편번호 (일본 7자리)", () => {
     if (r.ok) expect(r.value.postalCode).toBe(want);
   });
 
-  it.each(["", "530-001", "53000012", "abc-defg", "530_0001"])("거절: %j", (input) => {
+  it.each(["", "530-001", "53000012", "abc-defg", "530_0001", "〒530-0001", "530 0001", "530ー0001", "530--0001", "53-00001"])("거절: %j", (input) => {
     const r = check({ postalCode: input });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.errors.postalCode).toBeDefined();
@@ -65,11 +65,11 @@ describe("이용 부동산 (필수, 직접 신청도 고를 수 있다)", () => 
   });
 });
 
-describe("희망 시간대 (8:00~13:00 / 13:00~19:00 / 상관없음)", () => {
-  it.each(["am", "pm", "any"])("%s 통과", (slot) => {
+describe("희망 시간대 (예전 칸: 이제 폼에서 묻지 않음. 보내면 검사한다)", () => {
+  it.each(["am", "pm", "any", "", undefined])("%j 통과", (slot) => {
     expect(check({ preferredTimeSlot: slot }).ok).toBe(true);
   });
-  it.each([undefined, "", "eve"])("%j 거절", (slot) => {
+  it.each(["eve", "x"])("%j 거절", (slot) => {
     const r = check({ preferredTimeSlot: slot });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.errors.preferredTimeSlot).toBeDefined();
@@ -122,17 +122,36 @@ describe("예전 신청 (새 칸이 생기기 전, jsonb 에 키가 없음)", ()
     expect(calendar.events.has(id)).toBe(false);
   });
 
-  it("고객이 예전 신청을 고치면 새 칸을 채워야 하고, 채우면 바뀐 것으로 남는다", async () => {
-    const { svc, id, token } = await legacy();
+  it("고객이 예전 신청을 고칠 때 새 칸(우편번호·후보일)이 비어 있어도 저장된다 (막히지 않음)", async () => {
+    const { svc, db, id, token } = await legacy();
+    await db.query("update applications set data = data - 'deliveryCandidates' where id = $1", [id]);
     const v = (await svc.getForAdmin(id))!;
-    const raw = { ...dataToRaw(v.data), privacyConsent: "yes", calendarConsent: "yes", consentPrivacyVersion: sampleForm().consentPrivacyVersion, consentCalendarVersion: sampleForm().consentCalendarVersion };
-    const bad = await svc.updateByCustomer(token, raw, v.version);
+    const consent = { privacyConsent: "yes", calendarConsent: "yes", consentPrivacyVersion: sampleForm().consentPrivacyVersion, consentCalendarVersion: sampleForm().consentCalendarVersion };
+    // 화면에서 보내는 모양: 희망 시간대 칸은 없음, 후보일도 없음, 우편번호 빈칸
+    const raw: RawForm = { ...dataToRaw(v.data), ...consent, roomNumber: "202" };
+    delete raw.preferredTimeSlot;
+    const ok = await svc.updateByCustomer(token, raw, v.version);
+    expect(ok.ok).toBe(true);
+    const changed = (await svc.history(id)).filter((h) => h.action === "changed").at(-1)!;
+    expect(Object.keys((changed.detail as { changes: object }).changes)).toEqual(["roomNumber"]);
+    const after = (await svc.getForAdmin(id))!;
+    expect(after.data.postalCode).toBe("");
+    expect(after.data.deliveryCandidates).toEqual([]);
+  });
+
+  it("예전 신청이라도 채운 새 칸은 검사한다 (틀린 우편번호·기간 밖 후보는 거절)", async () => {
+    const { svc, db, id, token } = await legacy();
+    await db.query("update applications set data = data - 'deliveryCandidates' where id = $1", [id]);
+    const v = (await svc.getForAdmin(id))!;
+    const consent = { privacyConsent: "yes", calendarConsent: "yes", consentPrivacyVersion: sampleForm().consentPrivacyVersion, consentCalendarVersion: sampleForm().consentCalendarVersion };
+    const raw = { ...dataToRaw(v.data), ...consent };
+    const bad = await svc.updateByCustomer(token, { ...raw, postalCode: "〒100-0000", deliveryCandidates: ["2026-12-20|am"] }, v.version);
     expect(bad.ok).toBe(false);
-    if (!bad.ok) expect(Object.keys(bad.errors ?? {})).toEqual(expect.arrayContaining(["postalCode", "preferredTimeSlot"]));
-    const good = await svc.updateByCustomer(token, { ...raw, postalCode: "1000000", preferredTimeSlot: "pm" }, v.version);
+    if (!bad.ok) expect(Object.keys(bad.errors ?? {}).sort()).toEqual(["deliveryCandidates", "postalCode"]);
+    const good = await svc.updateByCustomer(token, { ...raw, postalCode: "1000000", realEstateVia: "direct", deliveryCandidates: ["2026-12-08|pm"] }, v.version);
     expect(good.ok).toBe(true);
     const changed = (await svc.history(id)).filter((h) => h.action === "changed").at(-1)!;
-    expect(Object.keys((changed.detail as { changes: object }).changes).sort()).toEqual(["postalCode", "preferredTimeSlot"]);
+    expect(Object.keys((changed.detail as { changes: object }).changes).sort()).toEqual(["deliveryCandidates", "postalCode", "realEstateAgency", "realEstateVia"]);
   });
 });
 

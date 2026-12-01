@@ -244,3 +244,47 @@ table.apps { width: 100%; border-collapse: collapse; background: var(--paper); b
 .warn-list li { margin: 4px 0; }
 .confirm-check { display: flex; gap: 8px; align-items: center; min-height: 44px; font-weight: 600; }
 .confirm-check input { width: 20px; height: 20px; }
+
+/* ───── 배송 후보일 달력 (feat/schedule-sheet) ───── */
+.cand .strip-msg { margin: 0 0 8px; }
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-wd { text-align: center; font-size: 0.75rem; color: var(--muted); padding-bottom: 2px; }
+.cal-wd.weekend { color: var(--bad); }
+.cal-day {
+  position: relative; display: grid; place-items: center; align-content: center; gap: 0;
+  min-height: 52px; padding: 4px 0; border: 1px solid #b9c7c1; border-radius: var(--radius-s);
+  background: var(--paper); color: var(--ink); font: inherit; line-height: 1.1; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.cal-day.weekend .cal-d { color: var(--bad); }
+.cal-day:disabled { background: transparent; border-style: dashed; color: #a5b3ae; cursor: not-allowed; }
+.cal-day:disabled .cal-d { color: inherit; }
+.cal-day.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.cal-day.on .cal-d { color: #fff; }
+.cal-m { position: absolute; top: 2px; left: 4px; font-size: 0.625rem; font-weight: 700; opacity: 0.8; }
+.cal-d { font-size: 1.0625rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cal-s { font-size: 0.6875rem; font-weight: 700; margin-top: 2px; }
+.cand-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.cand-list li {
+  display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center;
+  padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--radius-s); background: var(--paper);
+}
+.cand-date { font-weight: 700; }
+.cand-slots { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.cand-list .cand-remove { grid-row: 1; grid-column: 2; min-height: 36px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 0.875rem; cursor: pointer; }
+.chip-s span { min-height: 40px; padding: 6px 12px; font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+@media (min-width: 560px) {
+  .cand-list li { grid-template-columns: 9.5em 1fr auto; }
+  .cand-slots { grid-column: auto; }
+  .cand-list .cand-remove { grid-column: 3; }
+}
+/* 관리 화면: 고객의 후보 → 눌러서 승인 칸에 넣기 */
+.cand-pick { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.cand-pick button { min-height: 40px; padding: 6px 12px; border: 1px solid #b9c7c1; border-radius: 999px; background: var(--paper); font: inherit; font-size: 0.9375rem; cursor: pointer; }
+.cand-pick button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.cand-pick button:disabled { opacity: 0.5; cursor: not-allowed; }
+.strip li.cand { box-shadow: inset 0 -3px 0 var(--accent); font-weight: 700; }
+.cand-text { margin: 0; padding: 0; list-style: none; }
+.sheet-status { font-size: 0.875rem; color: var(--muted); margin: 0 0 12px; }
+.sheet-status.bad { color: var(--bad); }
+.pre { white-space: pre-wrap; }

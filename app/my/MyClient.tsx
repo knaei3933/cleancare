@@ -83,6 +83,16 @@ export function MyClient({ options, consent, earliest }: { options: IntakeOption
         <p className="muted">
           희망 기간 {view.rangeStart} ~ {view.rangeEnd}
         </p>
+        {view.candidates.length > 0 && !view.approved && (
+          <div className="muted">
+            고른 후보일
+            <ul className="cand-text">
+              {view.candidates.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
 
       {notice && (
@@ -163,6 +173,7 @@ export function MyClient({ options, consent, earliest }: { options: IntakeOption
           action={updateMine}
           initial={view.values}
           hidden={{ $token: token, $version: String(view.version) }}
+          legacy={view.legacy}
           submitLabel="바꾼 내용 저장"
           onSaved={async (st) => {
             setEditing(false);

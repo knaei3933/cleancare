@@ -172,6 +172,16 @@ create table if not exists retention_purges (
 --     금액은 정하지 않는다 (대표가 따로 연락). 이 규칙 전에 들어온 요청은 false 그대로 둔다.
 alter table applications add column if not exists cancel_fee boolean not null default false;
 
+-- v5: 스프레드시트 동기화. 신청마다 "앱이 시트에 마지막으로 쓴 것" (고칠 수 있는 칸의 값·그때의 version·동기화 알림).
+--     시트의 칸이 이것과 다르면 대표가 시트에서 고친 것으로 본다. 신청이 지워지면 함께 지운다.
+create table if not exists sheet_sync_rows (
+  application_id uuid primary key references applications (id) on delete cascade,
+  version integer not null,
+  cells jsonb not null,
+  note text not null default '',
+  updated_at timestamptz not null
+);
+
 -- 개발용 가짜 캘린더 (실제 Google 에 연결하기 전 화면 확인용)
 create table if not exists dev_calendar_events (
   key text primary key,

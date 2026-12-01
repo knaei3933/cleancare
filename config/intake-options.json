@@ -5,7 +5,8 @@
     "minStartOffsetDays": 1,
     "maxRangeDays": 60,
     "timeZone": "Asia/Tokyo",
-    "maxFutureDays": 730
+    "maxFutureDays": 730,
+    "maxCandidates": 10
   },
   "moveIn": {
     "maxPastDays": 365,

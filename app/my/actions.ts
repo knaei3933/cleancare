@@ -3,6 +3,8 @@
 import { ctx } from "@/src/lib/server";
 import { dataToRaw, formToRaw, type FormState } from "@/src/lib/form";
 import { labelOf, loadOptions } from "@/src/lib/config";
+import { candidateText } from "@/src/lib/display";
+import { legacyOptional, type LegacyOptional } from "@/src/lib/validation";
 
 export type MyView = {
   status: "pending" | "approved" | "cancelled" | "rejected";
@@ -17,6 +19,10 @@ export type MyView = {
   values: ReturnType<typeof dataToRaw>;
   rangeStart: string;
   rangeEnd: string;
+  /** 고른 후보일 (한 줄에 하나, 예: "2026-12-05(토) 오전·오후"). 예전 신청은 [] */
+  candidates: string[];
+  /** 예전 신청을 고칠 때 비워 둬도 되는 칸 */
+  legacy: LegacyOptional;
   approved: null | { deliveryDate: string; timeSlot: string };
 };
 
@@ -37,6 +43,8 @@ export async function loadMine(token: string): Promise<MyView | null> {
     values: dataToRaw(v.data),
     rangeStart: v.data.rangeStart,
     rangeEnd: v.data.rangeEnd,
+    candidates: v.data.deliveryCandidates.map((c) => candidateText(c, opts.timeSlots)),
+    legacy: legacyOptional(v.data),
     // 고객에게는 날짜·시간대만 보여 준다 (대표 메모·할인 판단은 보이지 않음)
     approved: v.approved && v.status === "approved"
       ? { deliveryDate: v.approved.deliveryDate, timeSlot: labelOf(opts.timeSlots, v.approved.timeSlotId) }
