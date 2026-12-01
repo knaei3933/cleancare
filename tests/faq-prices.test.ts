@@ -25,7 +25,7 @@ const FAQ_TEXT: Record<string, string | null> = {
   kettle: "전기포트(0.7~1.2L) {p}",
   dryer: "드라이기 {p}",
   power_strip: "멀티탭 {p}",
-  light: "6조 {p}", // 전등(실링라이트): 대표의 표는 4,000엔 하나, FAQ 는 방 크기별 (6조 = 4,000엔). REPORT 의 '확인' 목록
+  light: "전등(실링라이트) 렌탈의 안내 기준 금액은 1개 {p}입니다", // fix/faq-decide: 방 크기별 금액 없음
   air_fryer: "에어프라이어 {p}",
   circulator: "서큘레이터(6조) {p}",
   steam_humidifier: "스팀가습기(6조) {p}",
@@ -49,7 +49,7 @@ const FAQ_TEXT: Record<string, string | null> = {
   desk_100: "100사이즈 책상+의자 {p}",
   desk_120: "120사이즈 책상+의자 {p}",
   chair_cushion: "방석은 {p} 추가",
-  underbed_storage: "1개 {p}", // FAQ 는 개수별(2개 4,000엔·4개 7,000엔 …). REPORT 의 '확인' 목록
+  underbed_storage: "1개 {p}이며, 여러 개는 1개 {p} × 개수", // fix/faq-decide: 개수 할인 없음
   floor_desk_chair: "좌식 책상·의자는 {p}",
   tv_stand: "TV다이 {p}",
   shelf_3: "3단 수납장 {p}",
@@ -72,7 +72,7 @@ describe("FAQ 의 금액 = 신청서·견적의 값 (대표의 새 표)", () => 
       return;
     }
     expect(p, id).not.toBeNull();
-    const want = tmpl.replace("{p}", yen(p as number));
+    const want = tmpl.replaceAll("{p}", yen(p as number));
     expect(ENTRIES.filter((e) => e.includes(want)), want).toHaveLength(1);
   });
 
@@ -136,5 +136,33 @@ describe("기본렌탈 1~4개·원도어 40L (대표의 답, fix/faq-prices 2번
   });
   it("40L 는 신청서의 기본 가전에도 있다 (FAQ 와 신청서가 같다)", () => {
     expect(opts.basicAppliances.options.some((x) => x.id === "fridge_onedoor_40" && x.label.includes("40L"))).toBe(true);
+  });
+});
+
+describe("대표의 답 (fix/faq-decide): 개수 할인·방 크기별 금액 없음, 최저 용량은 한 가지 설명, 희망렌탈은 0개도 됨", () => {
+  it("침대 밑 수납함: 개수 할인(2개 4,000엔·4개 7,000엔 …)이 없다", () => {
+    expect(FAQ).not.toMatch(/[2468]개 (4,000|7,000|10,000|12,000)엔/);
+    expect(ENTRIES.filter((e) => e.includes("침대 밑 수납함"))[0]).toContain("1개 2,000엔 × 개수");
+  });
+  it("전등: 방 크기별 금액(8조 6,000엔 …)이 없다", () => {
+    const l = ENTRIES.filter((e) => e.startsWith("전등(실링라이트)"));
+    expect(l).toHaveLength(1);
+    expect(l[0]).not.toMatch(/조 \d/);
+  });
+  it("최저 용량: 4.2kg·4.5kg 을 말하는 줄은 하나, 기본렌탈만 4.5kg·110L / 그 외 4.2kg·80L", () => {
+    const l = ENTRIES.filter((e) => /4\.2kg|4\.5kg|80L|110L/.test(e));
+    expect(l).toHaveLength(1);
+    expect(l[0]).toContain("기본렌탈만 신청하시면 밸런스를 맞추기 위해 세탁기 4.5kg 이상·냉장고 110L 이상이고, 그 외에는 세탁기 4.2kg 이상·냉장고 80L 이상");
+    expect(opts.basicAppliances.notes?.join(" ")).toContain("그 외에는 세탁기 4.2kg 이상, 냉장고 80L 이상");
+  });
+  it("희망렌탈은 고르지 않아도 된다 (꼭 1개 이상으로 읽히지 않는다)", () => {
+    const l = ENTRIES.filter((e) => e.includes("희망렌탈(청소기·선풍기·히터 중 1택"))[0];
+    expect(l).toContain("멀티탭에서 최대 4개, 고르지 않아도 됨");
+    expect(l).not.toContain("멀티탭 중 1~4개");
+    expect(opts.desiredAppliances.min).toBe(0);
+  });
+  it("신청서: 침대 밑 수납함은 8개까지 (1개 값 × 개수)", () => {
+    const it = opts.addonGroups.flatMap((g) => g.items).find((x) => x.id === "underbed_storage");
+    expect(it?.qtyMax).toBe(8);
   });
 });
