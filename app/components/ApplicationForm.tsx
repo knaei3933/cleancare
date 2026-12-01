@@ -201,7 +201,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
           <Select name="serviceType" options={o.serviceTypes} value={s(values.serviceType)} />
         </Field>
         <RentalTerm terms={o.rentalTerms} value={s(values.rentalTerm)} error={err.rentalTerm} optional={legacy?.rentalTerm} />
-        <FixedChecks label="기본 가전" name="basicAppliances" spec={o.basicAppliances} />
+        <Checks label="기본 가전" name="basicAppliances" spec={o.basicAppliances} values={values.basicAppliances === undefined ? (o.basicAppliances.defaults ?? []) : arr(values.basicAppliances)} error={err.basicAppliances} />
         <Checks label="희망 가전" name="desiredAppliances" spec={o.desiredAppliances} values={arr(values.desiredAppliances)} error={err.desiredAppliances} />
         <div data-field="addons" className={err.addons ? "has-error" : undefined}>
           <p className="note">{o.addonsNote}</p>
@@ -668,13 +668,23 @@ function Notes({ id, notes }: { id: string; notes?: string[] }) {
 function Checks({ label, name, spec, values, error }: { label: string; name: string; spec: IntakeOptions["basicAppliances"]; values: string[]; error?: string }) {
   const range = spec.min === spec.max ? `${spec.max}개` : spec.min === 0 ? `최대 ${spec.max}개` : `${spec.min}~${spec.max}개`;
   const one = spec.oneOf;
-  const rest = spec.options.filter((x) => !one?.ids.includes(x.id));
+  // 하나 고르기(oneOf)는 그 첫 품목의 자리에 (기본 가전: 세탁기 → 냉장고/40L → 전자레인지 …)
+  const at = one ? spec.options.findIndex((x) => one.ids.includes(x.id)) : -1;
+  const before = at < 0 ? [] : spec.options.slice(0, at).filter((x) => !one?.ids.includes(x.id));
+  const rest = spec.options.filter((x) => !one?.ids.includes(x.id) && !before.includes(x));
+  const chip = (x: Option) => (
+    <label key={x.id} className="chip">
+      <input type="checkbox" name={name} value={x.id} defaultChecked={values.includes(x.id)} />
+      <span>{x.label}</span>
+    </label>
+  );
   const onePicked = one ? (values.find((v) => one.ids.includes(v)) ?? "") : "";
   return (
     <div className={`field${error ? " has-error" : ""}`} role="group" aria-labelledby={`${name}-label`} aria-describedby={spec.notes?.length ? `${name}-notes` : undefined} data-field={name}>
       <span className="label" id={`${name}-label`}>
-        {label} <span className="muted">({range}, 무료)</span>
+        {label} <span className="muted">({range}, 기본 요금에 포함)</span>
       </span>
+      {before.length > 0 && <div className="chips one-of-before">{before.map(chip)}</div>}
       {one && (
         <div className="one-of" role="radiogroup" aria-label={one.label}>
           <span className="one-of-label">{one.label}</span>
@@ -692,14 +702,7 @@ function Checks({ label, name, spec, values, error }: { label: string; name: str
           </div>
         </div>
       )}
-      <div className="chips">
-        {rest.map((x) => (
-          <label key={x.id} className="chip">
-            <input type="checkbox" name={name} value={x.id} defaultChecked={values.includes(x.id)} />
-            <span>{x.label}</span>
-          </label>
-        ))}
-      </div>
+      <div className="chips">{rest.map(chip)}</div>
       <Notes id={`${name}-notes`} notes={spec.notes} />
       {error && <p className="error">{error}</p>}
     </div>
@@ -764,26 +767,3 @@ function AddonChecks({ group, picked, values }: { group: AddonGroup; picked: str
   );
 }
 
-/** 기본 가전: 서비스에 모두 들어 있어 늘 골라진 채로 둔다 (뺄 수 없다). 서버도 보낸 값과 상관없이 전부로 저장한다 */
-function FixedChecks({ label, name, spec }: { label: string; name: string; spec: IntakeOptions["basicAppliances"] }) {
-  return (
-    <div className="field" role="group" aria-labelledby={`${name}-label`} aria-describedby={`${name}-hint`} data-field={name}>
-      <span className="label" id={`${name}-label`}>
-        {label} <span className="muted">({spec.options.length}가지 모두 포함)</span>
-      </span>
-      <div className="chips">
-        {spec.options.map((x) => (
-          <label key={x.id} className="chip fixed">
-            <input type="checkbox" checked disabled readOnly aria-label={`${x.label} (포함, 뺄 수 없음)`} />
-            <span>{x.label}</span>
-            <input type="hidden" name={name} value={x.id} />
-          </label>
-        ))}
-      </div>
-      <p className="hint" id={`${name}-hint`}>
-        기본 가전은 렌탈 서비스에 기본으로 들어 있어 뺄 수 없습니다.
-      </p>
-      <Notes id={`${name}-notes`} notes={spec.notes} />
-    </div>
-  );
-}

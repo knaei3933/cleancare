@@ -95,13 +95,23 @@ describe("항목 검사", () => {
     }
   });
 
-  it("기본 가전은 늘 4가지 모두 (form-v3: 뺄 수 없다). 비우거나 다른 값을 보내도 설정의 전부로 저장", () => {
-    const all = opts.basicAppliances.options.map((x) => x.id);
-    for (const sent of [[], ["washer"], ["washer", "tv"]]) {
+  it("기본 가전은 1~4개 고른다 (fix/faq-prices, 대표의 답). 1개·4개는 그대로, 0개·목록에 없는 값은 오류", () => {
+    for (const sent of [["washer"], ["washer", "fridge", "microwave", "rice_cooker"], ["fridge_onedoor_40", "rice_cooker"]]) {
       const r = validateApplication(sampleForm({ basicAppliances: sent }), opts, FIXED_NOW);
-      expect(r.ok).toBe(true);
-      if (r.ok) expect(r.value.basicAppliances).toEqual(all);
+      expect(r.ok, String(sent)).toBe(true);
+      if (r.ok) expect(r.value.basicAppliances).toEqual(sent);
     }
+    for (const [sent, msg] of [[[], "1~4개"], [["washer", "tv"], "목록에 없는"], [["", ""], "1~4개"]] as const) {
+      const r = validateApplication(sampleForm({ basicAppliances: [...sent] }), opts, FIXED_NOW);
+      expect(r.ok, String(sent)).toBe(false);
+      if (!r.ok) expect(r.errors.basicAppliances).toContain(msg);
+    }
+  });
+
+  it("냉장고와 원도어 소형 냉장고(40L)는 둘 중 하나 (둘 다는 오류)", () => {
+    const r = validateApplication(sampleForm({ basicAppliances: ["washer", "fridge", "fridge_onedoor_40"] }), opts, FIXED_NOW);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors.basicAppliances).toContain("하나만");
   });
 
   it("서비스 이용 종류는 파이팅렌탈·기타 두 가지 (오너 답변 4)", () => {

@@ -49,14 +49,14 @@ describe("렌탈 기간의 선택지와 서버 검사", () => {
 describe("견적 초안은 고른 기간의 요금", () => {
   it("1년: 비제휴 45,000 / 제휴＋후기 38,000 — 확인 필요 없음", () => {
     const a = draftEstimate(savedData({ rentalTerm: "1y", wantsDiscount: "no" }), opts, DEFAULT_PRICES);
-    expect(a.lines[0]).toEqual({ label: "기본 가전렌탈 1년 (비제휴) — 기본 가전 4종·희망 가전·배송·설치·회수 포함", amount: 45000 });
+    expect(a.lines[0]).toEqual({ label: "기본 가전렌탈 1년 (비제휴) — 기본 가전·희망 가전·배송·설치·회수 포함", amount: 45000 });
     expect(draftEstimate(savedData({ rentalTerm: "1y", wantsDiscount: "yes" }), opts, DEFAULT_PRICES).lines[0]).toMatchObject({ amount: 38000 });
   });
 
   it("2년: 비제휴 67,500 (라벨도 2년)", () => {
     const a = draftEstimate(savedData({ rentalTerm: "2y", wantsDiscount: "no" }), opts, DEFAULT_PRICES);
     expect(a.tier).toBe("non_affiliate");
-    expect(a.lines[0]).toEqual({ label: "기본 가전렌탈 2년 (비제휴) — 기본 가전 4종·희망 가전·배송·설치·회수 포함", amount: 67500 });
+    expect(a.lines[0]).toEqual({ label: "기본 가전렌탈 2년 (비제휴) — 기본 가전·희망 가전·배송·설치·회수 포함", amount: 67500 });
   });
 
   it("2년 + 할인 희망: 제휴＋후기 2년은 가격표에 없다 → 0엔 + 확인 필요 (1년 값으로 계산하지 않는다)", () => {
@@ -80,9 +80,11 @@ describe("견적 초안은 고른 기간의 요금", () => {
     const a = draftEstimate(savedData({ rentalTerm: "2y", wantsDiscount: "yes", wantsUpgrade: "yes" }), opts, p);
     expect(a.lines[0]).toMatchObject({ amount: 57000 });
     expect(a.lines[0].check).toBeUndefined();
-    expect(a.lines[1]).toEqual({ label: "용량 업 (유료): 세탁기 6~7kg (2년)", amount: 12000 });
+    // lines[1] 은 고른 기본 가전의 0엔 줄 (fix/faq-prices)
+    expect(a.lines[1]).toEqual({ label: "기본 가전 (기본 요금에 포함): 세탁기, 냉장고", amount: 0 });
+    expect(a.lines[2]).toEqual({ label: "용량 업 (유료): 세탁기 6~7kg (2년)", amount: 12000 });
     // 비운 칸은 그대로 가격표에 없음
-    expect(a.lines[2]).toEqual({ label: "용량 업 (유료): 냉장고 140~170L (2년)", amount: 0, check: true });
+    expect(a.lines[3]).toEqual({ label: "용량 업 (유료): 냉장고 140~170L (2년)", amount: 0, check: true });
   });
 });
 

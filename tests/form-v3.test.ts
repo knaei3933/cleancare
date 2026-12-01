@@ -151,13 +151,15 @@ describe("이용 부동산 드롭다운 (목록 / 기타 / 직접 신청)", () =
   });
 });
 
-describe("기본 가전은 늘 모두 (뺄 수 없다)", () => {
-  it("서비스로 저장할 때도 설정의 4가지 모두", async () => {
+describe("기본 가전은 1~4개 고른다 (fix/faq-prices: 4개 고정에서 바뀜)", () => {
+  it("서비스로 저장할 때 고른 것만 (40L 포함). 0개는 저장하지 않는다", async () => {
     const { svc } = await setup();
-    const res = await svc.submit(sampleForm({ basicAppliances: [] }));
+    const res = await svc.submit(sampleForm({ basicAppliances: ["washer", "fridge_onedoor_40"] }));
     if (!res.ok) throw new Error(res.message);
     const v = (await svc.getForAdmin(res.id))!;
-    expect(v.data.basicAppliances).toEqual(["washer", "fridge", "microwave", "rice_cooker"]);
+    expect(v.data.basicAppliances).toEqual(["washer", "fridge_onedoor_40"]);
+    const none = await svc.submit(sampleForm({ basicAppliances: [] }));
+    expect(none.ok).toBe(false);
   });
 });
 
@@ -207,8 +209,8 @@ describe("예전 신청 (form-v3 전: 연락처 한 칸·오토록 없음·부�
     expect(after.data.kakaoId).toBe("");
     expect(after.data.realEstateAgency).toBe("가상옛부동산");
     expect(after.data.roomNumber).toBe("202");
-    // 기본 가전은 서비스에 모두 들어 있으므로 고칠 때 4가지로 맞춘다 (변경 내역에 보인다)
-    expect(after.data.basicAppliances).toHaveLength(4);
+    // 기본 가전은 저장된 것(1개) 그대로 (fix/faq-prices: 이제 1~4개를 고르므로 4가지로 맞추지 않는다)
+    expect(after.data.basicAppliances).toEqual(["washer"]);
   });
 
   it("예전 신청이라도 적은 카카오톡 ID 는 검사하고, 적으면 연락처에 함께 보인다", async () => {

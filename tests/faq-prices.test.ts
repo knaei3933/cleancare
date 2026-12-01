@@ -126,3 +126,15 @@ describe("AI 가 지어낸 답의 검사 (FAQ_GEN): 새 값의 줄은 지나고,
     expect(checkFaqGenAnswer("서큘레이터는 4,000엔입니다.", FAQ, [line]).ok).toBe(false);
   });
 });
+
+describe("기본렌탈 1~4개·원도어 40L (대표의 답, fix/faq-prices 2번째)", () => {
+  it("기본렌탈은 1~4개, 몇 개를 골라도 기본 요금은 같고, 냉장고 대신 40L 를 추가 요금 없이", () => {
+    const l = ENTRIES.filter((e) => e.includes("희망렌탈(청소기·선풍기·히터 중 1택"));
+    expect(l).toHaveLength(1);
+    expect(l[0]).toContain("중 1~4개, 몇 개를 골라도 기본 요금은 같고");
+    expect(l[0]).toContain("냉장고 대신 원도어 소형 냉장고(40L)를 추가 요금 없이");
+  });
+  it("40L 는 신청서의 기본 가전에도 있다 (FAQ 와 신청서가 같다)", () => {
+    expect(opts.basicAppliances.options.some((x) => x.id === "fridge_onedoor_40" && x.label.includes("40L"))).toBe(true);
+  });
+});

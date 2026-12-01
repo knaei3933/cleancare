@@ -1,4 +1,4 @@
-"""feat/form-v3 의 e2e: 우편번호 → 주소, 오류 목록과 이동, 기본 가전 고정, 카카오톡 ID 필수, 부동산 드롭다운, 오토록, 예전 신청.
+"""feat/form-v3 의 e2e: 우편번호 → 주소, 오류 목록과 이동, 기본 가전 (fix/faq-prices 부터 1~4개 고르기), 카카오톡 ID 필수, 부동산 드롭다운, 오토록, 예전 신청.
 가상 값만 쓴다. 서버는 POSTAL_PROVIDER=fake 로 띄운다 (밖의 zipcloud 에 묻지 않는다).
 
 사용:
@@ -185,12 +185,12 @@ with sync_playwright() as p:
     c.goto(f"{BASE}/apply")
     opts = c.eval_on_selector_all("#realEstatePick option", "els => els.map(e => e.value)")
     check("드롭다운: 목록 + 기타 + 직접 신청", opts == ["", "가상부동산 우메다점", "샘플하우징 신주쿠", "__other__", "__direct__"], str(opts))
-    n_basic = c.locator("[data-field=basicAppliances] input[type=checkbox]").count()
-    all_checked = all(c.locator("[data-field=basicAppliances] input[type=checkbox]").nth(i).is_checked() for i in range(n_basic))
-    all_disabled = all(c.locator("[data-field=basicAppliances] input[type=checkbox]").nth(i).is_disabled() for i in range(n_basic))
-    check("기본 가전: 4개 모두 골라진 채, 끌 수 없음", n_basic == 4 and all_checked and all_disabled, f"{n_basic} {all_checked} {all_disabled}")
-    c.click("[data-field=basicAppliances] .chip span >> nth=0", force=True)
-    check("기본 가전: 눌러도 빠지지 않음", c.locator("[data-field=basicAppliances] input[type=checkbox]").nth(0).is_checked())
+    # fix/faq-prices: 기본 가전은 1~4개 고른다 (4개 고정에서 바뀜). 처음에는 4개 고정이던 때의 4가지가 골라져 있다
+    picked = c.eval_on_selector_all("[data-field=basicAppliances] input:checked", "els => els.map(e => e.value)")
+    check("기본 가전: 처음에는 세탁기·냉장고·전자레인지·밥솥이 골라져 있다", sorted(picked) == sorted(["washer", "fridge", "microwave", "rice_cooker"]), str(picked))
+    c.click("[data-field=basicAppliances] .chip:has(input[value=washer]) span", force=True)
+    check("기본 가전: 눌러서 뺄 수 있다", not c.locator("[data-field=basicAppliances] input[value=washer]").is_checked())
+    c.click("[data-field=basicAppliances] .chip:has(input[value=washer]) span", force=True)
     check("오토록: 설명과 세 가지 (있어요·없어요·잘 모르겠어요)", c.locator("input[name=autoLock]").count() == 3 and "인터폰" in (c.locator("#autoLock-hint").text_content() or ""))
     c.locator("[data-field=autoLock]").scroll_into_view_if_needed()
     shot(c, "fv3_01_phone_autolock_agency.png", full=False)

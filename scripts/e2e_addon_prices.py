@@ -133,6 +133,30 @@ with sync_playwright() as p:
         c2.locator(f"input[type=checkbox][name=desiredAppliances][value={i}]").check(force=True)
     submit(c2)
 
+    # 기본 가전 1~4개 · 원도어 40L (fix/faq-prices 2번째)
+    c3 = phone("192.0.2.156").new_page()
+    fill_base(c3, "가상 사십리터손님")
+    basic = c3.locator("[data-field=basicAppliances]")
+    check("기본 가전: 냉장고·40L 는 하나 고르기(라디오), 처음엔 냉장고", c3.locator("input[type=radio][name=basicAppliances][value=fridge_onedoor_40]").count() == 1 and c3.locator("input[type=radio][name=basicAppliances][value=fridge]").is_checked())
+    check("기본 가전: 안내 (몇 개를 골라도 같은 요금·40L 추가 요금 없음)", "기본 요금은 같습니다" in (basic.text_content() or "") and "추가 요금 없음" in (basic.text_content() or ""))
+    for v in ["washer", "microwave", "rice_cooker"]:
+        c3.locator(f"input[type=checkbox][name=basicAppliances][value={v}]").uncheck(force=True)
+    c3.locator("[data-field=basicAppliances] input[type=radio][value='']").check(force=True)
+    c3.check("input[name=privacyConsent]", force=True)
+    c3.check("input[name=calendarConsent]", force=True)
+    c3.click("form button.primary")
+    c3.wait_for_selector("#basicAppliances-label")
+    c3.wait_for_timeout(800)
+    check("기본 가전 0개: 보낼 수 없고 그 칸에 오류", c3.locator(".done").count() == 0 and "1~4개" in (basic.text_content() or ""))
+    c3.locator("input[type=checkbox][name=basicAppliances][value=washer]").check(force=True)
+    c3.locator("input[type=radio][name=basicAppliances][value=fridge_onedoor_40]").check(force=True)
+    check("기본 가전(390px): 옆으로 밀리지 않는다", no_overflow(c3))
+    basic.scroll_into_view_if_needed()
+    shot(c3, "ap_06_apply_basic_40l_phone.png", full=False)
+    c3.click("form button.primary")
+    c3.wait_for_selector(".done")
+    check("기본 가전 세탁기 + 원도어 40L 로 보낼 수 있다", c3.locator(".done").count() == 1)
+
     # ── 2. 대표 (375px)
     a = phone("192.0.2.153", w=375).new_page()
     a.goto(f"{BASE}/admin/login")
@@ -206,12 +230,22 @@ with sync_playwright() as p:
 
     open_admin("가상 기본만손님")
     r = rows()
-    check("기본·희망 가전만: 줄은 기본 요금 하나 (추가 요금 없음)", len(r) == 1 and r[0][0].startswith("기본 가전렌탈 1년"), str(r))
+    check("기본·희망 가전만: 줄은 기본 요금 + 고른 기본 가전의 0엔 줄 (추가 요금 없음)", len(r) == 2 and r[0][0].startswith("기본 가전렌탈 1년") and r[1][0].startswith("기본 가전 (기본 요금에 포함):") and r[1][1] == "0", str(r))
+
+    open_admin("가상 사십리터손님")
+    dd = a.locator("dt:text('기본 가전') + dd").text_content() or ""
+    check("관리 상세: 기본 가전 '세탁기, 원도어 소형 냉장고 (40L)'", dd.strip() == "세탁기, 원도어 소형 냉장고 (40L)", dd)
+    r = rows()
+    check("초안: 기본 요금 그대로 45,000 + 40L 의 0엔 줄", r[0][1] == "45000" and r[1] == ("기본 가전 (기본 요금에 포함): 세탁기, 원도어 소형 냉장고 (40L)", "0", False), str(r[:2]))
+    a.locator(".estimate-panel").scroll_into_view_if_needed()
+    shot(a, "ap_07_admin_estimate_40l_phone.png", full=False)
 
     if os.path.exists(LEGACY_FILE):
         open_admin(LEGACY_NAME)
+        dd = a.locator("dt:text('기본 가전') + dd").text_content() or ""
+        check("예전 신청: 기본 가전 4가지 (4개 고른 것으로 읽음)", dd.strip() == "세탁기, 냉장고, 전자레인지 or 오븐, 밥솥 or 토스터", dd)
         r = rows()
-        check("예전 신청: 품목 줄 없음, 글 칸은 전처럼 0엔 + 확인 필요", [x for x in r[1:]] == [("추가 가전: 서큘레이터 1대", "0", True), ("렌탈 가구: 책상", "0", True)], str(r))
+        check("예전 신청: 품목 줄 없음, 글 칸은 전처럼 0엔 + 확인 필요", [x for x in r[2:]] == [("추가 가전: 서큘레이터 1대", "0", True), ("렌탈 가구: 책상", "0", True)], str(r))
         shot(a, "ap_05_admin_estimate_legacy_phone.png", full=False)
         lp = phone("192.0.2.154").new_page()
         lp.goto(open(LEGACY_FILE).read().strip())

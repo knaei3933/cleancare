@@ -84,8 +84,10 @@ describe("견적 초안: 고른 품목의 금액 줄", () => {
 
   it("기본·희망 가전의 칸에서 고른 품목에는 줄이 없다 (추가 요금 없음)", () => {
     const lines = linesOf({ desiredAppliances: ["heater", "kettle", "dryer", "power_strip"], otherExtras: "" });
-    expect(lines).toHaveLength(1);
-    expect(lines.some((l) => /히터|전기포트|드라이기|멀티탭|세탁기|냉장고|전자레인지|밥솥/.test(l.label) && !l.label.startsWith("기본 가전렌탈"))).toBe(false);
+    // 기본 요금 + 고른 기본 가전의 0엔 줄 (fix/faq-prices). 희망 가전의 줄은 없다
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toEqual({ label: "기본 가전 (기본 요금에 포함): 세탁기, 냉장고", amount: 0 });
+    expect(lines.filter((l) => !l.label.startsWith("기본 가전 (")).some((l) => /히터|전기포트|드라이기|멀티탭|세탁기|냉장고|전자레인지|밥솥/.test(l.label) && !l.label.startsWith("기본 가전렌탈"))).toBe(false);
     expect(lines.reduce((s, l) => s + l.amount, 0)).toBe(lines[0].amount);
   });
 

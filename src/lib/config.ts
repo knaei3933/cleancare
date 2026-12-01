@@ -8,7 +8,7 @@ export type TimeSlot = Option & { short: string; start: string; end: string };
  * oneOf: 이 안에서는 하나만 (예: 희망 가전의 "청소기·선풍기·히터 중 1택"). 신청서는 이 칸을 하나 고르기로 보여 준다.
  * notes: 칸 아래의 안내 (대표의 문구)
  */
-export type MultiSelect = { min: number; max: number; options: Option[]; oneOf?: { label: string; ids: string[] }; notes?: string[] };
+export type MultiSelect = { min: number; max: number; options: Option[]; oneOf?: { label: string; ids: string[] }; notes?: string[]; /** 새 신청서에서 처음부터 골라 둔 것 */ defaults?: string[] };
 
 export type IntakeOptions = {
   delivery: {
@@ -68,6 +68,9 @@ function assertOptions(o: IntakeOptions): IntakeOptions {
   for (const m of [o.basicAppliances, o.desiredAppliances]) {
     if (m.oneOf && (m.oneOf.ids.length < 2 || m.oneOf.ids.some((id) => !m.options.some((x) => x.id === id)))) {
       throw new Error("intake-options.json: oneOf 의 id 는 그 선택지 안에 2개 이상 있어야 합니다");
+    }
+    if (m.defaults && m.defaults.some((id) => !m.options.some((x) => x.id === id))) {
+      throw new Error("intake-options.json: defaults 의 id 가 선택지에 없습니다");
     }
   }
   assertAddonGroups(o.addonGroups);

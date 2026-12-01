@@ -101,9 +101,13 @@ with sync_playwright() as p:
     check("승인: 견적 전에는 승인 버튼이 꺼져 있고 이유가 보임", a.locator(".approve button.primary").is_disabled() and "견적을 먼저" in (a.locator(".estimate-block").text_content() or ""))
     labels = a.eval_on_selector_all(".estimate-rows li > input:first-child", "els => els.map(e => e.value)")
     amounts = a.eval_on_selector_all(".estimate-rows li > input.amount", "els => els.map(e => e.value)")
+    # fix/faq-prices: 기본 요금 아래에 고른 기본 가전의 0엔 줄. 그 줄을 보고 나머지는 전과 같이 본다
+    check("초안: 고른 기본 가전의 0엔 줄 (기본 요금에 포함)", labels[1].startswith("기본 가전 (기본 요금에 포함):") and amounts[1] == "0", f"{labels[:2]} {amounts[:2]}")
+    labels = labels[:1] + labels[2:]
+    amounts = amounts[:1] + amounts[2:]
     check("초안: 기본 요금(비제휴 45,000)·용량 업 2줄·자전거", labels[0].startswith("기본 가전렌탈 1년 (비제휴)") and amounts[:4] == ["45000", "7000", "7000", "10000"], f"{labels} {amounts}")
     # 용량 업은 유료 (1년 7,000엔, 확인 필요 없음). 확인 필요는 크기마다 다른 자전거 1줄
-    check("초안: 용량 업 줄은 유료 금액, 확인 필요 아님", all("유료" in l for l in labels[1:3]) and a.locator(".estimate-rows li").nth(1).locator(".check-flag").count() == 0, f"{labels}")
+    check("초안: 용량 업 줄은 유료 금액, 확인 필요 아님", all("유료" in l for l in labels[1:3]) and a.locator(".estimate-rows li").nth(2).locator(".check-flag").count() == 0, f"{labels}")
     check("초안: 확인 필요가 남으면 보낼 수 없음", a.locator(".estimate-rows .check-flag").count() == 1 and a.locator(".estimate-form button.primary").is_disabled())
     shot(a, "est_01_admin_draft.png")
     clear_checks(a)

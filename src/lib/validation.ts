@@ -70,6 +70,9 @@ export type ApplicationData = {
 
 export type DeliveryCandidate = { date: string; slots: string[] };
 
+/** 기본 가전이 4개 고정이던 때의 4개 (예전 신청을 읽을 때) */
+export const LEGACY_BASIC = ["washer", "fridge", "microwave", "rice_cooker"] as const;
+
 /** 폼에서 후보 하나를 보내는 모양: "YYYY-MM-DD|am" (날짜와 시간대 id). 여러 개를 같은 이름으로 보낸다. */
 export const CANDIDATE_FIELD = "deliveryCandidates";
 export function encodeCandidates(list: DeliveryCandidate[]): string[] {
@@ -144,6 +147,8 @@ export function withDataDefaults(d: ApplicationData): ApplicationData {
     rentalTerm: typeof old.rentalTerm === "string" ? old.rentalTerm : "",
     deliveryCandidates: Array.isArray(old.deliveryCandidates) ? old.deliveryCandidates : [],
     addons: Array.isArray(old.addons) ? old.addons : [],
+    // 기본 가전이 없는 아주 예전 모양은 4개 고정이던 때의 4개로 읽는다 (저장된 값이 있으면 그대로)
+    basicAppliances: Array.isArray(old.basicAppliances) ? old.basicAppliances : [...LEGACY_BASIC],
   };
 }
 
@@ -312,8 +317,9 @@ export function validateApplication(
     entryType: choice("entryType", opts.entryTypes),
     serviceType: choice("serviceType", opts.serviceTypes),
     rentalTerm: "",
-    // 기본 가전은 서비스에 모두 들어 있다 (뺄 수 없다). 보낸 값과 상관없이 설정의 전부
-    basicAppliances: opts.basicAppliances.options.map((x) => x.id),
+    // 기본 가전: 1~4개 고른다 (fix/faq-prices, 대표의 답 2026-12-01). 냉장고 대신 원도어 소형 냉장고(40L) — 둘 다는 안 된다 (oneOf).
+    // 몇 개를 골라도 기본 요금은 같다. 예전 신청(4개 고정)은 저장된 4개 그대로 읽는다
+    basicAppliances: multi("basicAppliances", opts.basicAppliances),
     desiredAppliances: multi("desiredAppliances", opts.desiredAppliances),
     extraAppliances: optional("extraAppliances"),
     rentalFurniture: optional("rentalFurniture"),

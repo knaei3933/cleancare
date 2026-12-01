@@ -131,7 +131,8 @@ export const yen = (n: number) => `${n.toLocaleString("ja-JP")}엔`;
  * 고객이 고른 항목 → 견적 초안 (대표가 고칠 수 있다).
  * - 기본 요금: 고객이 고른 렌탈 기간의 요금. 할인을 희망하면 제휴＋후기, 아니면 비제휴 (대표가 바꾼다). 서비스 종류가 '기타'면 0 + 확인
  *   예전 신청(기간 없음)은 1년 요금 + 확인 (기간을 고객에게 확인한다). 가격표에 없는 값(null)은 0 + 확인
- * - 기본 가전 4종·희망 가전(최대 4개)은 기본 요금에 포함 (이중 청구 금지)
+ * - 기본 가전(1~4개, 냉장고 대신 원도어 40L 가능)·희망 가전(최대 4개)은 기본 요금에 포함 (이중 청구 금지).
+ *   고른 기본 가전은 기본 요금 바로 아래에 0엔 줄로 적는다 (무엇이 들어가는지 고객·대표가 견적에서 본다)
  * - 용량 업 희망: 유료. 세탁기·냉장고 각 줄에 그 기간의 금액 (가격표에 없는 기간이면 0 + 확인)
  * - 바닥 보호 시트·자전거: 크기에 따라 다르므로 처음 값 + 확인
  * - 추가 렌탈·렌탈 가구(체크박스로 고른 품목): 1개 값 × 수량. 금액이 없는 품목(상담·미정)은 0 + 확인.
@@ -157,6 +158,8 @@ export function draftEstimate(d: ApplicationData, opts: IntakeOptions, p: PriceS
     const svc = opts.serviceTypes.find((s) => s.id === d.serviceType)?.label ?? d.serviceType;
     lines.push({ label: label(`서비스: ${svc} (렌탈 ${term})`), amount: 0, check: true });
   }
+  const basic = basicItemsLine(d, opts);
+  if (basic) lines.push(basic);
   if (d.wantsUpgrade) {
     for (const [what, amount] of [
       [UPGRADE_WHAT.upgradeWasher, tp.upgradeWasher],
@@ -218,12 +221,26 @@ export function termLabelOf(opts: Pick<IntakeOptions, "rentalTerms">, termId: st
 }
 
 export function baseLabel(tier: Tier, term: string): string {
+  return `기본 가전렌탈 ${term} (${TIER_LABEL[tier]}) — 기본 가전·희망 가전·배송·설치·회수 포함`;
+}
+
+/** 기본 가전이 4개 고정이던 때의 기본 요금 줄 (이미 보낸 견적을 고칠 때 알아본다) */
+export function baseLabelV1(tier: Tier, term: string): string {
   return `기본 가전렌탈 ${term} (${TIER_LABEL[tier]}) — 기본 가전 4종·희망 가전·배송·설치·회수 포함`;
 }
 
+/** 고른 기본 가전의 줄 (0엔, 기본 요금에 포함) */
+export const BASIC_ITEMS_PREFIX = "기본 가전 (기본 요금에 포함):";
+export function basicItemsLine(d: Pick<ApplicationData, "basicAppliances">, opts: Pick<IntakeOptions, "basicAppliances">): EstimateLine | null {
+  const ids = Array.isArray(d.basicAppliances) ? d.basicAppliances : [];
+  if (ids.length === 0) return null;
+  const names = ids.map((id) => opts.basicAppliances.options.find((x) => x.id === id)?.label ?? id).join(", ");
+  return { label: clip(`${BASIC_ITEMS_PREFIX} ${names}`), amount: 0 };
+}
+
 /** 예전 신청(기간 기록 없음)의 초안의 기본 요금 줄 */
-export function legacyBaseLabel(tier: Tier, term: string): string {
-  return clip(`${baseLabel(tier, term)} · 예전 신청이라 기간 기록 없음 (확인)`);
+export function legacyBaseLabel(tier: Tier, term: string, label = baseLabel(tier, term)): string {
+  return clip(`${label} · 예전 신청이라 기간 기록 없음 (확인)`);
 }
 
 export const UPGRADE_WHAT = { upgradeWasher: "세탁기 6~7kg", upgradeFridge: "냉장고 140~170L" } as const;
@@ -280,8 +297,9 @@ export function retargetRows(rows: EditRow[], from: { term: TermChoice; tier: Ti
   return rows.map((r) => {
     const amount = amountNum(r.amount);
     const fromBase = from.term.prices.base[from.tier];
-    const legacy = r.label === legacyBaseLabel(from.tier, from.term.label);
-    if (legacy || r.label === baseLabel(from.tier, from.term.label)) {
+    // 기본 가전 4개 고정이던 때의 이름(baseLabelV1)으로 보낸 견적도 알아본다
+    const legacy = r.label === legacyBaseLabel(from.tier, from.term.label) || r.label === legacyBaseLabel(from.tier, from.term.label, baseLabelV1(from.tier, from.term.label));
+    if (legacy || r.label === baseLabel(from.tier, from.term.label) || r.label === baseLabelV1(from.tier, from.term.label)) {
       const toBase = to.term.prices.base[to.tier];
       // 예전 신청의 줄: 기간을 고르지 않고 종류만 바꾸면 '기간 확인'은 그대로 남긴다
       const keepLegacy = legacy && !termChanged;
