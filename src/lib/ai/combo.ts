@@ -83,6 +83,8 @@ export type Combo = {
   totals: string[];
   /** unit_only 일 때 AI 의 답에 붙이는 한마디 (개수가 애매: UNIT_ONLY_NOTE / 에어컨: CONSULT_TOTAL_NOTE) */
   note: string;
+  /** 2년 등 1년이 아닌 기간: 「… 1년 금액의 2배입니다.」 (AI 의 답에 없으면 붙인다, fix/ai-items2) */
+  termNote?: string;
 };
 
 /** FAQ 의 세금·상담의 한마디 (FAQ 에 이 문장이 있을 때만 쓴다) */
@@ -366,7 +368,7 @@ export function readCombo(customerText: string, faq: string, prices: PriceSettin
   if (mult !== 1) sentences.push(termNoteSentence(termName, mult));
   if (items.some((x) => x.overlap)) sentences.push(OVERLAP_NOTE);
   sentences.push(TAX_NOTE);
-  return { mode: vague ? "unit_only" : "exact", items, base, text: sentences.join(" "), totals, note };
+  return { mode: vague ? "unit_only" : "exact", items, base, text: sentences.join(" "), totals, note, ...(mult !== 1 ? { termNote: termNoteSentence(termName, mult) } : {}) };
 }
 
 /** 2년 렌탈의 값의 한마디 (대표 12/02) */

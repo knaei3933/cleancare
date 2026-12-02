@@ -18,7 +18,7 @@ import { DEFAULT_PRICES, type PriceSettings } from "../estimate";
  * 손님 글은 저장하지도, 로그에 찍지도 않는다.
  */
 
-export type ItemsAsk = { kind: "list" | "one" | "not_listed" | "together"; text: string };
+export type ItemsAsk = { kind: "list" | "one" | "not_listed" | "together" | "term"; text: string };
 
 /** 한 목록에 보여 주는 품목의 수 */
 export const LIST_MAX = 10;
@@ -138,6 +138,46 @@ export function togetherText(faq: string, g: CatalogGroup, applyUrl: string | nu
   return [line.slice(0, -ITEM_TAX_NOTE.length).trim(), "", listText(g, applyUrl, { withOnlyNote: false })].join("\n");
 }
 
+/**
+ * fix/ai-items2 (대표 12/02, 2년 = 1년 × 2): 품목을 말하지 않은 2년의 값의 물음 ("2년이면 가구 더 비싸요?"·"2년은 얼마예요?").
+ * AI 에게 맡기지 않고 정해진 글: 가전렌탈 2년 기본 요금 + 「추가렌탈·가구렌탈은 1년 금액의 2배」 + 예 (가구·추가렌탈 1품목씩, 1년 → 2년) + 에어컨 상담 + 신청서 + 세금.
+ * 값은 모두 가격 설정(loadPrices)에서. 기본 요금이 없는 종류(제휴+후기 2년 등)는 확인 후 안내.
+ */
+export const TERM_PRICE_ASK_RE = /얼마|가격|요금|비용|금액|렌탈비|렌탈료|비싸|싸요|싼가|차이|배야|몇배|두배|2배|더들|더나와|더내/;
+/** 2년의 값이 아닌 이야기 (연장·구매·보증·취소 등은 지금의 길) */
+const TERM_NOT_RE = /연장|구매|보증|취소|환불|할인|위약|해약|중도|용량|배송|회수|설치|청소/;
+const TERM_EXAMPLE_IDS = ["bed_single", "tv32"];
+export function termText(prices: PriceSettings, applyUrl: string | null | undefined, termId = "2y"): string | null {
+  const mult = addonTermMultiplier(termId);
+  if (mult <= 1) return null;
+  const name = termId === "2y" ? "2년" : termId;
+  const b = prices.terms[termId]?.base;
+  const basePart =
+    b && b.non_affiliate != null && b.affiliate != null
+      ? `가전렌탈 ${name} 기본 요금의 안내 기준 금액은 비제휴 ${priceText(b.non_affiliate)}, 제휴 ${priceText(b.affiliate)}${b.affiliate_review != null ? `, 제휴+후기 ${priceText(b.affiliate_review)}입니다.` : `입니다 (제휴+후기의 ${name} 요금은 확인 후 안내드립니다).`}`
+      : `가전렌탈 ${name} 기본 요금은 확인 후 안내드립니다.`;
+  const examples = TERM_EXAMPLE_IDS.map((id) => catalogItem(id, prices.addons))
+    .filter((it): it is CatalogItem & { price: number } => !!it && it.price !== null)
+    .map((it) => `${it.label} 1년 ${priceText(it.price)} → ${name} ${priceText(it.price * mult)}`);
+  return [
+    `${basePart} 추가렌탈·가구렌탈의 ${name} 금액은 1년 금액의 ${mult}배입니다.`,
+    ...(examples.length ? [`예: ${examples.join(", ")}.`] : []),
+    `에어컨처럼 금액이 상담인 품목은 ${name}도 상담으로 안내드립니다.`,
+    `품목마다의 ${name} 금액은 신청서에서 렌탈 기간을 ${name}으로 고르시면 보실 수 있습니다. ${applySentence(applyUrl)}`,
+    ITEM_TAX_NOTE,
+  ].join("\n");
+}
+/** 2년의 값을 묻는 물음인가 (품목의 이름은 상관없이. kakao-reply.ts 의 AI 답 검사에도 쓴다) */
+export function isTermPriceAsk(customerText: string): boolean {
+  const key = compactKey(customerText);
+  // 2년을 말한 값의 물음 (1년과 견주는 물음 "2년이랑 1년 차이가 얼마예요?" 도)
+  return /2년|이년|두해|24개월/.test(key) && TERM_PRICE_ASK_RE.test(key) && !TERM_NOT_RE.test(key);
+}
+/** AI 의 답에 2배의 한마디와 엔 금액이 있는가 (없으면 정해진 글로) */
+export function hasTermRule(answer: string): boolean {
+  return /2배|두 배|1년 금액의 2|×\s*2/.test(answer) && /\d[\d,]*\s*엔/.test(answer);
+}
+
 /** 품목 하나의 글 */
 export function oneText(it: CatalogItem, term: { name: string; mult: number; base?: number | null } = { name: "1년", mult: 1 }): string {
   if (it.price === null) return `${it.id === "aircon" ? AIRCON_TEXT : `${it.label} 렌탈의 금액은 상담으로 안내드립니다.`} ${ITEM_TAX_NOTE}`;
@@ -168,7 +208,12 @@ export function readItemsAsk(customerText: string, faq: string, applyUrl: string
   const groups = itemCatalog(prices.addons);
   // fix/ai-items2 (대표 12/02): 2년 렌탈은 추가렌탈·가구의 1년 값 × 2. 1년·2년을 둘 다 말하면 이 길이 아님
   const term = askedTerm(key);
-  if (!term) return null;
+  if (!term) {
+    // 1년과 2년을 둘 다 말한 값의 물음 ("2년이랑 1년 차이가 얼마예요?"): 품목이 없으면 정해진 2년의 글, 아니면 계산하지 않는다
+    if (!isTermPriceAsk(customerText) || findItems(body).ids.length > 0) return null;
+    const text = termText(prices, applyUrl);
+    return text && checkAnswer(text, `${faq}\n- ${text.replace(/\n/g, " ")}`).ok ? { kind: "term", text } : null;
+  }
   const mult = addonTermMultiplier(term.id);
   const termGroups: CatalogGroup[] = groups.map((g) => ({ ...g, items: g.items.map((x) => ({ ...x, price: x.price === null ? null : x.price * mult })) }));
   // 기간의 말을 뺀 글 (목록·품목 하나의 물음의 모양을 볼 때)
@@ -209,6 +254,12 @@ export function readItemsAsk(customerText: string, faq: string, applyUrl: string
     return null;
   }
   if (ids.length > 0) return null;
+
+  // 2-2. 품목을 말하지 않은 2년의 값의 물음 (정해진 글. 가구 2년 목록·품목 하나는 위에서)
+  if (mult > 1 && isTermPriceAsk(customerText) && findItems(plain).ids.length === 0 && !NOT_LISTED.some((x) => key.includes(x.word))) {
+    const text = termText(prices, applyUrl, term.id);
+    if (text) return out("term", text);
+  }
 
   // 3. 목록에 없는 것 (값을 말하지 않는다)
   if (OTHER_TOPIC_RE.test(key)) return null;

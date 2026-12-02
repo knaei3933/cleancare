@@ -6,7 +6,8 @@ import { answerIssues, checkAnswer, HANDOFF_TEXT, JUDGE_MARKER, judgeSaysNo, own
 import { REPLY_DEADLINE_MS, type ReplyDeps, type ReplyResult } from "./reply";
 import { judgeExampleLines } from "./judge-examples";
 import { hasTotals, isItemName, readCombo, TAX_NOTE, UNIT_ONLY_NOTE, type Combo } from "./combo";
-import { readItemsAsk } from "./items";
+import { hasTermRule, isTermPriceAsk, readItemsAsk, termText } from "./items";
+import { DEFAULT_PRICES } from "../estimate";
 
 /**
  * 카카오 자동 답 (오너의 결정 11/30 「3번」, 11/30 밤 「FAQ 에 맞아도 생성으로」):
@@ -866,6 +867,29 @@ export async function kakaoReply(
   deps: ReplyDeps,
   opts: { signal?: AbortSignal; budgetMs?: number; onPick?: (pick: FaqPick) => void; onStep?: (step: KakaoStep) => void; onCause?: (code: string) => void } = {},
 ): Promise<ReplyResult> {
+  // fix/ai-items2 (대표 12/02): 2년의 값을 묻는 물음에 AI 가 답했는데 「2배」 의 한마디와 금액이 없으면 정해진 2년의 글로 (cause TERM_RULE).
+  // 서버가 만든 글(목록·품목 하나·조합·2년의 글)은 그대로 (조합은 comboReply 가 2배의 한마디를 붙인다)
+  let shape: FaqPick["shape"] | undefined;
+  const r = await kakaoReplyCore(customerText, deps, { ...opts, onPick: (p) => ((shape = p.shape), opts.onPick?.(p)) });
+  if (r.kind !== "answer" || shape === "items" || shape === "combo" || !isTermPriceAsk(customerText) || hasTermRule(r.text)) return r;
+  let faq: string | null = null;
+  try {
+    faq = deps.faq();
+  } catch {
+    faq = null;
+  }
+  const fixed = faq ? termText(deps.prices ?? DEFAULT_PRICES, deps.applyUrl) : null;
+  if (!fixed || !faq || !checkAnswer(fixed, `${faq}\n- ${fixed.replace(/\n/g, " ")}`).ok) return r;
+  opts.onStep?.("faq_fallback");
+  opts.onCause?.("TERM_RULE");
+  return { kind: "answer", text: fixed };
+}
+
+async function kakaoReplyCore(
+  customerText: string,
+  deps: ReplyDeps,
+  opts: { signal?: AbortSignal; budgetMs?: number; onPick?: (pick: FaqPick) => void; onStep?: (step: KakaoStep) => void; onCause?: (code: string) => void } = {},
+): Promise<ReplyResult> {
   const t0 = Date.now();
   const budget = opts.budgetMs ?? KAKAO_REPLY_BUDGET_MS;
   const within = (): ReplyDeps => ({ ...deps, deadlineMs: Math.max(0, Math.min(deps.deadlineMs ?? REPLY_DEADLINE_MS, budget - (Date.now() - t0))) });
@@ -1013,6 +1037,8 @@ async function comboReply(
     if (!draft) return fallback("COMBO_UNITS");
   }
   // "세금 별도"·"세금이 별도"·"세금은 별도" 모두 (12/01 의 3090: "세금이 별도이며 …" 에 같은 문장을 또 붙였다)
+  // fix/ai-items2: 2년의 조합은 「1년 금액의 2배」 의 한마디를 (없으면) 세금의 문장 앞에
+  if (combo.termNote && !hasTermRule(draft)) draft = `${draft} ${combo.termNote}`;
   if (!/세금(이|은|는)?별도/.test(compactKey(draft))) draft = `${draft} ${TAX_NOTE}`;
   const checked = checkFaqGen(draft, m);
   if (!checked.ok) return fallback(checked.reason);
