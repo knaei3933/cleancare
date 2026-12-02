@@ -49,8 +49,8 @@ def submit(page):
     return page.locator(".done").count() > 0
 
 
-def fill(page, name, old_form=False):
-    """신청서를 채운다 (부동산은 비워 둔다). old_form: 이 기능 전의 빌드도 같은 칸이다 (form-v3 뒤)"""
+def fill(page, name, discount="no"):
+    """신청서를 채운다 (부동산은 비워 둔다). 이 기능 전의 빌드(form-v3 뒤)도 같은 칸이다. discount: 후기 할인 희망 yes/no"""
     page.goto(f"{BASE}/apply")
     page.fill("#moveInDate", start.isoformat())
     page.fill("#name", name)
@@ -64,7 +64,7 @@ def fill(page, name, old_form=False):
     page.select_option("#entryType", "student")
     page.select_option("#serviceType", "fighting_rental")
     page.check("input[name=bicycle][value=no]", force=True)
-    page.check("input[name=wantsDiscount][value=no]", force=True)
+    page.check(f"input[name=wantsDiscount][value={discount}]", force=True)
     page.check("input[name=wantsUpgrade][value=no]", force=True)
     page.check("input[name=rentalTerm][value='1y']", force=True)
     page.fill("#rangeStart", start.isoformat())
@@ -82,7 +82,12 @@ def here(link):
 
 def agency_names(a):
     a.goto(f"{BASE}/admin/agencies")
-    return [t.strip() for t in a.locator(".agency-list li > span").all_text_contents()]
+    return [t.strip() for t in a.locator(".agency-list li .agency-name").all_text_contents()]
+
+
+def agency_partners(a):
+    """관리 목록에서 제휴 표시가 있는 이름 (지금 화면에서 읽는다)"""
+    return [t.strip() for t in a.locator(".agency-list li[data-partner=yes] .agency-name").all_text_contents()]
 
 
 def admin_detail(a, name):
@@ -90,6 +95,17 @@ def admin_detail(a, name):
     a.click(f"table.apps a:text('{name}')")
     a.wait_for_selector(".sheet")
     return a.locator(".sheet").first.text_content() or ""
+
+
+def draft_base(a, name):
+    """관리 상세의 견적 초안: (기본 요금 종류, 첫 줄의 금액)"""
+    admin_detail(a, name)
+    a.wait_for_selector("#estimate-tier")
+    return a.input_value("#estimate-tier"), a.locator(".estimate-rows li > input.amount").first.input_value()
+
+
+def hint(page):
+    return (page.locator(".base-price").text_content() or "") if page.locator(".base-price").count() else ""
 
 
 with sync_playwright() as p:
@@ -145,7 +161,25 @@ with sync_playwright() as p:
         labels = c.eval_on_selector_all("#realEstatePick option", "els => els.map(e => e.textContent)")
         check("드롭다운: 7곳 → 기타 → 직접 신청 순서", vals == ["", *names, "__other__", "__direct__"], str(vals))
         check("드롭다운: '기타 (직접 입력)' 이름", labels[-2] == "기타 (직접 입력)", str(labels))
-        check("드롭다운: '제휴 부동산' 묶음", c.locator("#realEstatePick optgroup[label='제휴 부동산']").count() == 1)
+        grp = lambda label: c.eval_on_selector_all(f"#realEstatePick optgroup[label='{label}'] option", "els => els.map(e => e.value)")
+        check("드롭다운: '제휴 부동산' 묶음은 7곳", grp("제휴 부동산") == SEVEN, str(grp("제휴 부동산")))
+        check("드롭다운: 제휴 표시가 없는 예전 이름은 '그 밖의 부동산'", grp("그 밖의 부동산") == ([OLD_OWNER] if state else []), str(grp("그 밖의 부동산")))
+        # 기본 요금 안내 (견적 초안과 같은 값: 가격 설정 1년 비제휴 45,000·제휴 40,000·제휴+후기 38,000)
+        check("요금 안내: 고르기 전에는 세 종류", "비제휴 45,000엔, 제휴 부동산 40,000엔, 제휴 부동산＋후기 38,000엔" in hint(c), hint(c))
+        c.select_option("#realEstatePick", SEVEN[0])
+        c.check("input[name=wantsDiscount][value=no]", force=True)
+        check("요금 안내: 제휴 부동산 → 40,000엔", "제휴 부동산 40,000엔" in hint(c), hint(c))
+        c.check("input[name=wantsDiscount][value=yes]", force=True)
+        check("요금 안내: 제휴 + 후기 → 38,000엔", "제휴 부동산＋후기 38,000엔" in hint(c), hint(c))
+        c.locator(".base-price").scroll_into_view_if_needed()
+        shot(c, "pa_05_phone_price_partner.png", full=False)
+        c.select_option("#realEstatePick", "__direct__")
+        check("요금 안내: 직접 + 후기 희망 → 비제휴 45,000엔과 후기 할인 없음", "비제휴 45,000엔" in hint(c) and "후기 할인이 적용되지 않습니다" in hint(c), hint(c))
+        c.check("input[name=rentalTerm][value='2y']", force=True)
+        c.select_option("#realEstatePick", SEVEN[1])
+        c.check("input[name=wantsDiscount][value=no]", force=True)
+        check("요금 안내: 2년은 2년 값 (제휴)", "(2년, 세금 별도)" in hint(c) and "제휴 부동산 " in hint(c), hint(c))
+        c.goto(f"{BASE}/apply")
         check("기타가 아니면 이름 칸이 없다", c.locator("#realEstateAgency").count() == 0)
         c.select_option("#realEstatePick", "__other__")
         check("기타를 고르면 이름 칸이 나오고 필수", c.locator("#realEstateAgency[required]").count() == 1)
@@ -157,8 +191,9 @@ with sync_playwright() as p:
         # ── 3. 7곳을 하나씩 골라 신청 → 관리 상세에 그 이름
         links = {}
         for i, nm in enumerate(SEVEN):
+            disc = "yes" if i % 2 else "no"
             d = ctx(f"192.0.2.{30 + i}").new_page()
-            fill(d, f"가상 제휴고객{i + 1}")
+            fill(d, f"가상 제휴고객{i + 1}", discount=disc)
             d.select_option("#realEstatePick", nm)
             ok = submit(d)
             check(f"신청: {nm}", ok, " ".join(d.locator(".error").all_text_contents()))
@@ -166,6 +201,9 @@ with sync_playwright() as p:
                 links[nm] = d.input_value(".secret input")
                 sheet = admin_detail(a, f"가상 제휴고객{i + 1}")
                 check(f"관리 상세: {nm}", nm in sheet, sheet[:200])
+                want = ("affiliate_review", "38000") if disc == "yes" else ("affiliate", "40000")
+                got = draft_base(a, f"가상 제휴고객{i + 1}")
+                check(f"견적 초안: {nm} · 후기 {disc} → {want[0]} {want[1]}", got == want, str(got))
             d.close()
 
         # ── 4. 기타: 비면 거절 (브라우저 검사를 끄고 서버의 검사를 본다) → 이름을 적으면 저장
@@ -190,9 +228,18 @@ with sync_playwright() as p:
 
         # ── 5. 직접 신청은 그대로 된다
         f = ctx("192.0.2.51", phone=True).new_page()
-        fill(f, "가상 직접고객")
+        fill(f, "가상 직접고객", discount="yes")
         f.select_option("#realEstatePick", "__direct__")
         check("부동산 없이 직접 신청: 저장", submit(f))
+        check("견적 초안: 직접 + 후기 희망 → 비제휴 45,000", draft_base(a, "가상 직접고객") == ("non_affiliate", "45000"), str(draft_base(a, "가상 직접고객")))
+        g = ctx("192.0.2.52", phone=True).new_page()
+        fill(g, "가상 기타후기고객", discount="yes")
+        g.select_option("#realEstatePick", "__other__")
+        g.fill("#realEstateAgency", "가상 기타부동산2")
+        check("기타 + 후기 희망: 저장", submit(g))
+        check("견적 초안: 기타 + 후기 희망 → 비제휴 45,000", draft_base(a, "가상 기타후기고객") == ("non_affiliate", "45000"), str(draft_base(a, "가상 기타후기고객")))
+        check("견적 초안: 기타 + 후기 없음 → 비제휴 45,000", draft_base(a, "가상 기타고객") == ("non_affiliate", "45000"), str(draft_base(a, "가상 기타고객")))
+        shot(a, "pa_06_admin_draft_other.png", full=False)
 
         # ── 6. /my: 고른 제휴 부동산이 드롭다운에 그대로
         if SEVEN[2] in links:
@@ -222,6 +269,27 @@ with sync_playwright() as p:
             m.wait_for_selector("#realEstatePick")
             check("예전 신청 /my: 대표 목록의 이름이 그대로 골라져 있다", m.input_value("#realEstatePick") == OLD_OWNER)
 
+        # ── 7b. 관리: 제휴 표시 (7곳 = 제휴, 예전에 넣은 다른 이름 = 비제휴) → 대표가 바꾸면 아직 보내지 않은 초안이 바뀐다
+        agency_names(a)
+        check("관리: 제휴 표시는 7곳 (같은 이름의 예전 행 포함)", agency_partners(a) == SEVEN, str(agency_partners(a)))
+        if state:
+            check("관리: 예전에 넣은 다른 이름은 비제휴", a.locator(f".agency-list li[data-partner=no]:has-text('{OLD_OWNER}')").count() == 1)
+            check("예전 신청(비제휴 부동산)의 초안: 비제휴 45,000", draft_base(a, "가상 예전고객") == ("non_affiliate", "45000"), str(draft_base(a, "가상 예전고객")))
+            agency_names(a)
+            a.click(f".agency-list li:has-text('{OLD_OWNER}') .agency-partner-form button")
+            a.wait_for_selector(f".agency-list li[data-partner=yes]:has-text('{OLD_OWNER}')")
+            check("관리: 대표가 제휴로 바꿀 수 있다", OLD_OWNER in agency_partners(a))
+            shot(a, "pa_07_admin_partner_toggle.png")
+            check("예전 신청의 초안: 제휴로 바꾼 뒤 제휴 40,000", draft_base(a, "가상 예전고객") == ("affiliate", "40000"), str(draft_base(a, "가상 예전고객")))
+            c = ctx("192.0.2.2", phone=True).new_page()
+            c.goto(f"{BASE}/apply")
+            grp2 = c.eval_on_selector_all("#realEstatePick optgroup[label='제휴 부동산'] option", "els => els.map(e => e.value)")
+            check("드롭다운: 제휴로 바꾼 이름은 '제휴 부동산' 묶음에", grp2 == [*SEVEN, OLD_OWNER], str(grp2))
+            agency_names(a)
+            a.click(f".agency-list li:has-text('{OLD_OWNER}') .agency-partner-form button")
+            a.wait_for_selector(f".agency-list li[data-partner=no]:has-text('{OLD_OWNER}')")
+            check("관리: 다시 비제휴로", OLD_OWNER not in agency_partners(a))
+
         # ── 8. 대표가 지우기·넣기 (다음 단계에서 다시 시작한 뒤 본다)
         a.goto(f"{BASE}/admin/agencies")
         a.click(f".agency-list li:has-text('{SEVEN[-1]}') button")
@@ -236,6 +304,7 @@ with sync_playwright() as p:
         names = agency_names(a)
         want = [*SEVEN[:-1], *([OLD_OWNER] if state else []), ADDED_LATER]
         check("다시 시작한 뒤: 행이 늘지 않고, 지운 이름은 돌아오지 않는다", names == want, str(names))
+        check("다시 시작한 뒤: 제휴 표시도 그대로 (지운 곳 빼고 6곳)", agency_partners(a) == SEVEN[:-1], str(agency_partners(a)))
 
     browser.close()
 

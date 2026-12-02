@@ -2,6 +2,7 @@ import type { IntakeOptions, MultiSelect, Option } from "./config";
 import { addDays, inclusiveDays, isIsoDate, todayIn } from "./dates";
 import { stripControl } from "./text";
 import { ADDON_FIELD, ADDON_PRICING_TERM, addonQtyField, allAddonItems, qtyMaxOf, type AddonPick } from "./addons";
+import { AGENCY_NAME_MAX, cleanAgencyName } from "./agencies";
 
 /** 폼에서 온 그대로의 값 (FormData → 객체) */
 export type RawForm = Record<string, string | string[] | undefined>;
@@ -305,9 +306,10 @@ export function validateApplication(
   }
   if (!realEstateVia && !e.realEstateVia && !legacy.realEstate) e.realEstateVia = "이용하신 부동산을 골라 주세요.";
   if (needName) {
-    realEstateAgency = str(raw.realEstateAgency);
+    // 목록의 이름과 같게 정리한다 (보이지 않는 글자만이면 빈 이름). 길이도 목록과 같이 AGENCY_NAME_MAX (예전 신청의 그대로인 이름은 그대로 둔다)
+    realEstateAgency = cleanAgencyName(str(raw.realEstateAgency));
     if (!realEstateAgency) e.realEstateAgency = "이용하신 부동산의 이름을 적어 주세요.";
-    else if (realEstateAgency.length > MAX_SHORT) e.realEstateAgency = `${MAX_SHORT}자 이내로 적어 주세요.`;
+    else if (realEstateAgency.length > AGENCY_NAME_MAX && realEstateAgency !== previous?.realEstateAgency) e.realEstateAgency = `${AGENCY_NAME_MAX}자 이내로 적어 주세요.`;
   }
 
   // 오토록 (있음 / 없음 / 잘 모름)

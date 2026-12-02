@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { IntakeOptions } from "@/src/lib/config";
 import type { ConsentDocs } from "@/src/lib/consent";
+import type { FormPricing } from "@/src/lib/form-pricing";
 import { ApplicationForm, ConsentDocDetails } from "../components/ApplicationForm";
 import { CANCEL_FEE_NOTICE, confirmedCancelFeeNotice } from "@/src/lib/cancel-fee";
 import type { ConsentDoc } from "@/src/lib/consent";
@@ -35,7 +36,7 @@ function keyFromHash(): { kind: "t" | "v"; value: string } {
   return v ? { kind: "v", value: v[1] } : { kind: "t", value: "" };
 }
 
-export function MyClient({ options, consent, earliest, agencies }: { options: IntakeOptions; consent: ConsentDocs; earliest: string; agencies: string[] }) {
+export function MyClient({ options, consent, earliest, agencies, pricing }: { options: IntakeOptions; consent: ConsentDocs; earliest: string; agencies: string[]; pricing: FormPricing }) {
   const [token, setToken] = useState("");
   const [viewLink, setViewLink] = useState("");
   const [expired, setExpired] = useState(false);
@@ -322,6 +323,7 @@ export function MyClient({ options, consent, earliest, agencies }: { options: In
           consent={consent}
           earliest={earliest}
           agencies={agencies}
+          pricing={pricing}
           action={updateMine}
           initial={view.values}
           hidden={{ $token: token, $version: String(view.version) }}

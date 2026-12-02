@@ -3,11 +3,12 @@
 import { useEffect, useState } from "react";
 import type { IntakeOptions } from "@/src/lib/config";
 import type { ConsentDocs } from "@/src/lib/consent";
+import type { FormPricing } from "@/src/lib/form-pricing";
 import { ApplicationForm } from "../components/ApplicationForm";
 import { SecretLink } from "../components/SecretLink";
 import { submitApplication } from "./actions";
 
-export function ApplyClient({ options, consent, earliest, agencies }: { options: IntakeOptions; consent: ConsentDocs; earliest: string; agencies: string[] }) {
+export function ApplyClient({ options, consent, earliest, agencies, pricing }: { options: IntakeOptions; consent: ConsentDocs; earliest: string; agencies: string[]; pricing: FormPricing }) {
   // 카카오의 '신청하기' 링크 (/apply#k=…): 이 신청을 그 카카오톡과 잇는 한 번용 코드. # 뒤라 서버 로그·Referer 에 가지 않는다
   const [kakao, setKakao] = useState("");
   useEffect(() => {
@@ -21,6 +22,7 @@ export function ApplyClient({ options, consent, earliest, agencies }: { options:
       consent={consent}
       earliest={earliest}
       agencies={agencies}
+      pricing={pricing}
       action={submitApplication}
       submitLabel="신청 보내기"
       onDone={(st) =>

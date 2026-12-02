@@ -1,3 +1,4 @@
+import { baseTierOf } from "./partner-agencies";
 import type { Db } from "./db";
 import type { IntakeOptions } from "./config";
 import type { ApplicationData } from "./validation";
@@ -129,7 +130,8 @@ export const yen = (n: number) => `${n.toLocaleString("ja-JP")}엔`;
 
 /**
  * 고객이 고른 항목 → 견적 초안 (대표가 고칠 수 있다).
- * - 기본 요금: 고객이 고른 렌탈 기간의 요금. 할인을 희망하면 제휴＋후기, 아니면 비제휴 (대표가 바꾼다). 서비스 종류가 '기타'면 0 + 확인
+ * - 기본 요금: 고객이 고른 렌탈 기간의 요금. 종류는 고른 부동산으로 (partner-agencies.ts baseTierOf: 제휴 표시가 있는 부동산 → 제휴, 후기 할인 희망이면 제휴＋후기,
+ *   기타·직접·표시 없음 → 비제휴. 대표가 바꿀 수 있다). 서비스 종류가 '기타'면 0 + 확인
  *   예전 신청(기간 없음)은 1년 요금 + 확인 (기간을 고객에게 확인한다). 가격표에 없는 값(null)은 0 + 확인
  * - 기본 가전(1~4개, 냉장고 대신 원도어 40L 가능)·희망 가전(최대 4개)은 기본 요금에 포함 (이중 청구 금지).
  *   고른 기본 가전은 기본 요금 바로 아래에 0엔 줄로 적는다 (무엇이 들어가는지 고객·대표가 견적에서 본다)
@@ -139,8 +141,8 @@ export const yen = (n: number) => `${n.toLocaleString("ja-JP")}엔`;
  *   희망 가전에서도 고른 품목(2개째)·기본 가전과 겹치는 오븐·토스터는 1개 값 + 확인 (무료 칸 대신인지 1대 더인지 대표가 확인. 자세히는 addonLines)
  * - 추가 가전·렌탈 가구·기타 추가(고객이 글로 적은 것): 0 + 확인 (대표가 금액을 넣는다)
  */
-export function draftEstimate(d: ApplicationData, opts: IntakeOptions, p: PriceSettings): { tier: Tier; lines: EstimateLine[] } {
-  const tier: Tier = d.wantsDiscount ? "affiliate_review" : "non_affiliate";
+export function draftEstimate(d: ApplicationData, opts: IntakeOptions, p: PriceSettings, partners: readonly string[] = []): { tier: Tier; lines: EstimateLine[] } {
+  const tier: Tier = baseTierOf(d, partners);
   const lines: EstimateLine[] = [];
   const label = (s: string) => clip(s.replace(/\s+/g, " ").trim());
   const known = !!d.rentalTerm && opts.rentalTerms.some((t) => t.id === d.rentalTerm);

@@ -290,6 +290,9 @@ create table if not exists app_seeds (
   key text primary key,
   applied_at timestamptz not null
 );
+-- v10: 제휴 부동산의 표시. true 인 부동산을 고른 신청은 견적 초안의 기본 요금이 제휴 (대표의 결정 2026-12-02).
+--      대표가 /admin/agencies 에서 바꾼다. 처음 값: 7곳의 이름만 true (seedPartnerAgencies, 한 번), 다른 행은 false
+alter table real_estate_agencies add column if not exists is_partner boolean not null default false;
 
 -- 개발용 가짜 캘린더 (실제 Google 에 연결하기 전 화면 확인용)
 create table if not exists dev_calendar_events (

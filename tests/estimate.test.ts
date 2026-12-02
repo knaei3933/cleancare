@@ -36,9 +36,10 @@ async function world(requireEstimate = true) {
 }
 
 describe("가격표 → 견적 초안", () => {
-  it("할인 희망이면 제휴＋후기(38,000), 아니면 비제휴(45,000). 기본·희망 가전은 기본 요금에 포함 (고른 기본 가전은 0엔 줄로 적는다, 희망 가전은 줄 없음)", () => {
+  it("제휴 부동산 + 할인 희망이면 제휴＋후기(38,000), 아니면 비제휴(45,000). 기본·희망 가전은 기본 요금에 포함 (고른 기본 가전은 0엔 줄로 적는다, 희망 가전은 줄 없음)", () => {
     const d = savedData({ wantsDiscount: "yes", wantsUpgrade: "no", bicycle: "no", floorSheet: "none", otherExtras: "", desiredAppliances: ["kettle", "dryer"] });
-    const a = draftEstimate(d, opts, DEFAULT_PRICES);
+    // fix/partner-agents: 종류는 고른 부동산의 제휴 표시로 (샘플의 "가상부동산" 을 제휴로 둔다)
+    const a = draftEstimate(d, opts, DEFAULT_PRICES, [d.realEstateAgency]);
     expect(a.tier).toBe("affiliate_review");
     expect(a.lines).toEqual([
       { label: expect.stringContaining("제휴 부동산＋후기"), amount: 38000 },
