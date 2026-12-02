@@ -132,10 +132,10 @@ describe("견적 초안: 고른 품목의 금액 줄", () => {
 });
 
 describe("/admin/prices 의 품목 칸", () => {
-  it("품목마다 한 칸 (1년 값, 2년은 × 2 — fix/ai-items2). 처음 값은 대표의 표, 에어컨은 비어 있음", () => {
+  it("품목마다 한 칸 (1년 값, 2년은 × 1.5 — 대표 12/02). 처음 값은 대표의 표, 에어컨은 비어 있음", () => {
     const fs = priceFields(opts).filter((f) => f.key.startsWith("addon."));
     expect(fs).toHaveLength(opts.addonGroups.reduce((n, g) => n + g.items.length, 0));
-    expect(fs.every((f) => f.optional && f.group.includes("1년 값. 2년은 × 2"))).toBe(true);
+    expect(fs.every((f) => f.optional && f.group.includes("1년 값. 2년은 × 1.5"))).toBe(true);
     expect(readPriceField(DEFAULT_PRICES, "addon.tv32")).toBe(17000);
     expect(readPriceField(DEFAULT_PRICES, "addon.aircon")).toBeNull();
   });

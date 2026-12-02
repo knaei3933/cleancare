@@ -1,4 +1,4 @@
-import type { AddonGroup, AddonItem } from "../addons";
+import { addonPriceForTerm, extensionPrice, type AddonGroup, type AddonItem } from "../addons";
 import { loadOptions } from "../config";
 import { DEFAULT_PRICES, readPriceField, type PriceSettings } from "../estimate";
 
@@ -92,9 +92,10 @@ export function fillItemPrices(faq: string, addons: Addons = DEFAULT_PRICES.addo
  * 키는 /admin/prices 의 칸 이름 (estimate.ts readPriceField: addon.<id> · term.<기간>.base.<종류> · term.<기간>.upgradeWasher … · floorSheet · bicycle · taxRatePercent)
  * 와 가구의 폭 furniture.min · furniture.max (함께 고를 품목(방석·전기담요)과 상담은 빼고).
  * 뒤에 :tax 를 붙이면 세금 포함 금액 (1엔 미만 버림, 견적과 같은 계산), :pct 는 "10%" 의 모양.
+ * 대표 12/02: :ext1y·:ext6m·:ext1m 은 그 값(1년 값)의 연장 요금 (80%·50%·1개월 10%), :y2 는 처음부터 2년의 값 (150%) — addons.ts 에서 계산 (1엔 미만 버림).
  * 모르는 키는 바꾸지 않는다 → 중괄호가 남은 줄은 손님에게 보내지 않는다 (LEFTOVER_MARK_RE).
  */
-const PRICE_SLOT_RE = /\{\{\s*PRICE:([A-Za-z0-9_.]+)(?::(tax|pct))?\s*\}\}/g;
+const PRICE_SLOT_RE = /\{\{\s*PRICE:([A-Za-z0-9_.]+)(?::(tax|pct|ext1y|ext6m|ext1m|y2))?\s*\}\}/g;
 
 function slotValue(p: PriceSettings, key: string): number | null | undefined {
   if (key === "furniture.min" || key === "furniture.max") {
@@ -116,6 +117,8 @@ export function fillPriceSlots(faq: string, p: PriceSettings = DEFAULT_PRICES): 
     if (v === undefined) return whole;
     if (mod === "pct") return v === null ? whole : `${v}%`;
     if (v === null) return "상담";
+    if (mod === "ext1y" || mod === "ext6m" || mod === "ext1m") return priceText(extensionPrice(v, mod.slice(3) as "1y" | "6m" | "1m") ?? 0);
+    if (mod === "y2") return priceText(addonPriceForTerm(v, "2y") ?? 0);
     return priceText(mod === "tax" ? v + Math.floor((v * p.taxRatePercent) / 100) : v);
   });
 }

@@ -136,16 +136,16 @@ with sync_playwright() as p:
     opts = tier_options()
     check("2년 신청: 기본 요금 목록이 모두 2년", len(opts) == 3 and all("2년" in o for o in opts) and not any("1년" in o for o in opts), str(opts))
     check("2년 신청: 제휴 2년 60,000엔이 보인다", any("제휴 부동산 2년 · 60,000엔" in o for o in opts), str(opts))
-    check("2년 신청: 제휴＋후기 2년은 '가격표에 없음 (금액 직접 입력)'", any("＋후기 2년 · 가격표에 없음" in o for o in opts), str(opts))
+    check("2년 신청: 제휴＋후기 2년 57,000엔 (1년 38,000 × 1.5, 대표 12/02)", any("＋후기 2년 · 57,000엔" in o for o in opts), str(opts))
     check("2년 신청: 기간은 고를 수 없고 '2년'으로 보인다", a.locator("#estimate-term").count() == 0 and "2년" in (a.locator(".estimate-term-fixed").text_content() or ""))
     r = rows()
-    check("2년 신청 초안: 첫 줄은 2년 제휴＋후기 0엔 + 확인 필요", "2년 (제휴 부동산＋후기)" in r[0][0] and r[0][1] == "0" and r[0][2], str(r[:1]))
+    check("2년 신청 초안: 첫 줄은 2년 제휴＋후기 57,000 (확인 필요 없음)", "2년 (제휴 부동산＋후기)" in r[0][0] and r[0][1] == "57000" and not r[0][2], str(r[:1]))
     a.select_option("#estimate-tier", "affiliate")
     r = rows()
     check("2년 신청: 제휴를 고르면 첫 줄이 2년 제휴 60,000 (확인 필요 없음)", "2년 (제휴 부동산)" in r[0][0] and r[0][1] == "60000" and not r[0][2], str(r[:1]))
     a.select_option("#estimate-tier", "affiliate_review")
-    a.locator(".estimate-rows li").first.locator("input").nth(1).fill("57000")
-    a.locator(".estimate-rows li").first.locator(".check-flag input").click()
+    # 대표가 금액을 손으로 고친 줄 (계산한 57,000 과 다른 값)
+    a.locator(".estimate-rows li").first.locator("input").nth(1).fill("56000")
     check("관리 견적(375px): 옆으로 밀리지 않는다", no_overflow(a))
     a.locator("#estimate-tier").scroll_into_view_if_needed()
     shot(a, "tr_01_admin_estimate_2y_phone.png", full=False)
@@ -155,7 +155,7 @@ with sync_playwright() as p:
         a.locator(".estimate-rows .check-flag input").first.click()
     a.click(".estimate-form button.primary")
     a.wait_for_selector(".estimate-panel .banner-ok")
-    check("2년 신청: 2년 제휴＋후기를 직접 넣어 견적을 보낼 수 있다", "보냈습니다" in (a.locator(".estimate-panel .banner-ok").text_content() or ""))
+    check("2년 신청: 2년 제휴＋후기의 금액을 고쳐 견적을 보낼 수 있다", "보냈습니다" in (a.locator(".estimate-panel .banner-ok").text_content() or ""))
     # 수정: 보낸 뒤 고치기 → 목록은 여전히 2년
     a.reload()
     a.wait_for_selector(".estimate-panel")
@@ -166,7 +166,7 @@ with sync_playwright() as p:
     check("2년 신청 수정: 보낸 종류(제휴＋후기)가 골라져 있다", a.input_value("#estimate-tier") == "affiliate_review")
     a.select_option("#estimate-tier", "affiliate")
     r = rows()
-    check("2년 신청 수정: 손댄 금액의 줄은 종류만 바꿔도 그대로 (덮어쓰지 않음)", r[0][1] == "57000", str(r[:1]))
+    check("2년 신청 수정: 손댄 금액의 줄은 종류만 바꿔도 그대로 (덮어쓰지 않음)", r[0][1] == "56000", str(r[:1]))
     a.click(".estimate-panel button:has-text('그만두기')")
 
     # 1년 신청: 2년 줄이 섞이지 않는다 · 용량 업 줄 더하기
@@ -193,7 +193,7 @@ with sync_playwright() as p:
         check("예전 신청: 2년을 고르면 기본 요금 목록이 2년", all("2년" in o for o in opts), str(opts))
         check("예전 신청: 2년을 고르면 첫 줄이 2년 비제휴 67,500 (확인 끝)", "2년 (비제휴)" in r[0][0] and r[0][1] == "67500" and not r[0][2], str(r[:1]))
         ups = [x for x in r if x[0].startswith("용량 업")]
-        check("예전 신청: 용량 업 줄도 2년 (가격표에 없음 → 0 + 확인 필요)", len(ups) == 2 and all(x[0].endswith("(2년)") and x[1] == "0" and x[2] for x in ups), str(ups))
+        check("예전 신청: 용량 업 줄도 2년 (1년 7,000 × 1.5 = 10,500, 대표 12/02)", len(ups) == 2 and all(x[0].endswith("(2년)") and x[1] == "10500" and not x[2] for x in ups), str(ups))
         a.locator("#estimate-term").scroll_into_view_if_needed()
         shot(a, "tr_03_admin_estimate_legacy_phone.png", full=False)
         while a.locator(".estimate-rows .check-flag input").count():
@@ -213,7 +213,7 @@ with sync_playwright() as p:
 
     # ── 3. 가격 화면: 2년 칸의 안내
     a.goto(f"{BASE}/admin/prices")
-    check("가격 화면: 2년 제휴＋후기 칸은 비어 있고 넣는 법이 보인다", a.input_value("[id='price-term.2y.base.affiliate_review']") == "" and a.locator("[id='price-term.2y.base.affiliate_review-empty']").count() == 1)
+    check("가격 화면: 2년의 칸은 없고 「1년 값 × 1.5」 로 계산한다는 안내가 보인다 (대표 12/02)", a.locator("[id^='price-term.2y.']").count() == 0 and "1년 값 × 1.5" in (a.locator("main").text_content() or ""))
 
     # ── 4. 2년 신청을 입금 대기까지 (고객 동의 → 승인)
     m = phone("192.0.2.140").new_page()
