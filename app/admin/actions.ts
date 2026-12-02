@@ -215,3 +215,27 @@ export async function savePickupAction(prev: StepState, fd: FormData): Promise<S
   if (!res.ok) return { seq: prev.seq + 1, ok: false, message: res.message };
   return { seq: prev.seq + 1, ok: true, message: res.changed ? "회수일을 저장했습니다. 캘린더·고객 화면·시트에 나갑니다." : "바뀐 것이 없습니다." };
 }
+
+/** 렌탈 종료 선택 확정 (대표 승인) / 되돌려 고객이 다시 고르게 하기 */
+export async function decideRentalEndAction(prev: StepState, fd: FormData): Promise<StepState> {
+  await requireAdminOrRedirect();
+  const { svc } = await ctx();
+  const id = String(fd.get("id") ?? "");
+  const decision = String(fd.get("decision") ?? "");
+  const res = await svc.decideRentalEnd(id, Number(fd.get("version")), decision === "approve" ? "approve" : "decline", String(fd.get("note") ?? ""));
+  revalidatePath("/admin/rental-end");
+  revalidatePath(`/admin/${id}`);
+  return res.ok
+    ? { seq: prev.seq + 1, ok: true, message: decision === "approve" ? "종료 선택을 확정했습니다." : "되돌렸습니다. 고객이 다시 고를 수 있습니다." }
+    : { seq: prev.seq + 1, ok: false, message: res.message };
+}
+
+/** 11개월 알림을 보냈다는 표시 */
+export async function toggleRentalEndContact(id: string, version: number, contacted: boolean): Promise<{ ok: boolean; message: string }> {
+  await requireAdminOrRedirect();
+  const { svc } = await ctx();
+  const res = await svc.markRentalEndContacted(id, version, contacted);
+  revalidatePath("/admin/rental-end");
+  revalidatePath(`/admin/${id}`);
+  return res.ok ? { ok: true, message: contacted ? "알림 문구를 보냈다고 기록했습니다." : "알림 기록을 지웠습니다." } : { ok: false, message: res.message };
+}

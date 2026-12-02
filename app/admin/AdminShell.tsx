@@ -1,13 +1,16 @@
 import Link from "next/link";
 import { logout } from "./actions";
 
-export function AdminShell({ children, current }: { children: React.ReactNode; current: "list" | "calendar" | "detail" | "reply" | "agencies" | "prices" | "settings" }) {
+export function AdminShell({ children, current }: { children: React.ReactNode; current: "list" | "calendar" | "detail" | "reply" | "agencies" | "prices" | "settings" | "rental-end" }) {
   return (
     <div className="admin">
       <nav className="admin-nav">
         <span className="brand">클린케어 관리</span>
         <Link href="/admin" aria-current={current === "list" ? "page" : undefined}>
           신청 목록
+        </Link>
+        <Link href="/admin/rental-end" aria-current={current === "rental-end" ? "page" : undefined}>
+          끝이 가까움
         </Link>
         <Link href="/admin/reply-draft" aria-current={current === "reply" ? "page" : undefined}>
           AI 답변 초안
