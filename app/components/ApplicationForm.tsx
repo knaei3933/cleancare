@@ -770,7 +770,7 @@ function AddonChecks({ group, picked, values, term, terms }: { group: AddonGroup
       <p className="hint addon-term" data-addon-term={term || "none"}>
         {term && termLabel
           ? pct !== 100
-            ? `${termLabel} 렌탈의 1개 값입니다 (1년 값의 ${percentRateText(pct)}).`
+            ? `${termLabel} 렌탈의 1개 값입니다 (1년 값의 ${pct / 100}배, ${pct}%).`
             : `${termLabel} 렌탈의 1개 값입니다.`
           : ["1년 렌탈의 1개 값입니다.", ...terms.filter((t) => addonTermPercent(t.id) !== 100).map((t) => `${t.label} 렌탈은 1년 값의 ${percentRateText(addonTermPercent(t.id))}입니다.`)].join(" ")}
       </p>
