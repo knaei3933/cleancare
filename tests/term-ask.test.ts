@@ -3,7 +3,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readCombo, TAX_NOTE } from "../src/lib/ai/combo";
 import { faqEntries, SELECT_MARKER, type FaqPick } from "../src/lib/ai/faq-select";
-import { extensionConsultText, hasTermRule, isTermPriceAsk, readItemsAsk, termText } from "../src/lib/ai/items";
+import { extensionText, hasTermRule, isTermPriceAsk, readItemsAsk, termText } from "../src/lib/ai/items";
 import { FAQ_GEN_MARKER, kakaoReply, type KakaoStep } from "../src/lib/ai/kakao-reply";
 import { fillFaq } from "../src/lib/ai/knowledge";
 import { HANDOFF_TEXT } from "../src/lib/ai/policy";
@@ -23,7 +23,7 @@ const FAQ = fillFaq(RAW, APPLY);
 
 /** 정해진 2년의 글 (처음 값. 기대값은 대표의 표에서 손으로) */
 const FIXED = [
-  "가전렌탈 2년 기본 요금의 안내 기준 금액은 비제휴 67,500엔, 제휴 60,000엔입니다 (제휴+후기의 2년 요금은 확인 후 안내드립니다). 추가렌탈·가구렌탈의 2년 금액은 1년 금액의 1.5배입니다.",
+  "가전렌탈 2년 기본 요금의 안내 기준 금액은 비제휴 67,500엔, 제휴 60,000엔, 제휴+후기 57,000엔입니다. 기본 가전렌탈·용량 업·바닥 보호 시트·자전거·추가렌탈·가구렌탈의 2년 금액은 1년 금액의 1.5배입니다.",
   "예: 침대 프레임+매트리스+커버 (싱글) 1년 16,000엔 → 2년 24,000엔, TV (32인치) 1년 17,000엔 → 2년 25,500엔.",
   "에어컨처럼 금액이 상담인 품목은 2년도 상담으로 안내드립니다.",
   `품목마다의 2년 금액은 신청서에서 렌탈 기간을 2년으로 고르시면 보실 수 있습니다. 신청서는 ${APPLY} 에서 적어 주세요.`,
@@ -55,13 +55,13 @@ describe("정해진 2년의 글 (readItemsAsk kind=term)", () => {
     expect(readItemsAsk(q, FAQ, APPLY)?.kind ?? null).toBe(kind);
   });
 
-  it("값은 가격 설정에서 (가짜 값: 싱글 17,000·2년 비제휴 70,000 → 예 25,500·기본 70,000)", () => {
+  it("값은 가격 설정의 1년 값 × 1.5 (가짜 값: 싱글 17,000·1년 비제휴 50,000·제휴+후기 40,000 → 25,500·75,000·60,000)", () => {
     const p = structuredClone(DEFAULT_PRICES);
     p.addons.bed_single = 17000;
-    p.terms["2y"].base.non_affiliate = 70000;
-    p.terms["2y"].base.affiliate_review = 55000;
+    p.terms["1y"].base.non_affiliate = 50000;
+    p.terms["1y"].base.affiliate_review = 40000;
     const t = readItemsAsk("2년은 얼마예요?", fillFaq(RAW, APPLY, p), APPLY, p)!.text;
-    expect(t).toContain("비제휴 70,000엔, 제휴 60,000엔, 제휴+후기 55,000엔입니다.");
+    expect(t).toContain("비제휴 75,000엔, 제휴 60,000엔, 제휴+후기 60,000엔입니다.");
     expect(t).toContain("(싱글) 1년 17,000엔 → 2년 25,500엔");
   });
 
@@ -117,9 +117,9 @@ describe("kakaoReply: 2년의 값의 물음", () => {
     expect(causes).not.toContain("TERM_RULE");
   });
 
-  it("2년의 값이 아닌 물음 (「2년 연장하면 얼마예요?」) → 연장의 상담의 글 (AI 없음, TERM_RULE 아님. REVIEW-term-pricing M2)", async () => {
+  it("2년의 값이 아닌 물음 (「2년 연장하면 얼마예요?」) → 2년 뒤 연장의 정해진 글 (AI 없음, TERM_RULE 아님. 대표 12/02)", async () => {
     const { r, causes, f } = await run("2년 연장하면 얼마예요?", "1", "x");
-    expect(r).toEqual({ kind: "answer", text: extensionConsultText(["2년 렌탈"]) });
+    expect(r).toEqual({ kind: "answer", text: extensionText(DEFAULT_PRICES, null, { after: "2y" }) });
     expect(causes).not.toContain("TERM_RULE");
     expect(f.requests).toHaveLength(0);
   });

@@ -4,7 +4,7 @@ import { catalogItem, itemCatalog, itemPhrase, ITEM_TAX_NOTE, priceText, type Ca
 import { applyUrlSentence, APPLY_URL_FALLBACK, faqForPrompt } from "./knowledge";
 import { compactKey } from "./normalize";
 import { checkAnswer } from "./policy";
-import { DEFAULT_PRICES, type PriceSettings } from "../estimate";
+import { DEFAULT_PRICES, termPrices, type PriceSettings } from "../estimate";
 
 /**
  * fix/ai-items (대표 12/02): 추가렌탈·가구렌탈의 값을 물으면 폭("2,000엔~26,000엔")이 아니라 품목마다의 값을 안내한다.
@@ -141,7 +141,7 @@ export function togetherText(faq: string, g: CatalogGroup, applyUrl: string | nu
 /**
  * 대표 12/02 (2년 = 1년 × 1.5, 150%): 품목을 말하지 않은 2년의 값의 물음 ("2년이면 가구 더 비싸요?"·"2년은 얼마예요?").
  * AI 에게 맡기지 않고 정해진 글: 가전렌탈 2년 기본 요금 + 「추가렌탈·가구렌탈은 1년 금액의 1.5배(150%)」 + 예 (가구·추가렌탈 1품목씩, 1년 → 2년) + 에어컨 상담 + 신청서 + 세금.
- * 값은 모두 가격 설정(loadPrices)에서. 기본 요금이 없는 종류(제휴+후기 2년 등)는 확인 후 안내.
+ * 값은 모두 가격 설정(loadPrices)에서 (기본 요금도 1년 × 1.5, estimate.ts termPrices). 1년의 기본 요금이 비어 있는 종류는 확인 후 안내.
  */
 export const TERM_PRICE_ASK_RE = /얼마|가격|요금|비용|금액|렌탈비|렌탈료|비싸|싸요|싼가|차이|배야|몇배|두배|2배|더들|더나와|더내/;
 /** 2년의 값이 아닌 이야기 (연장·구매·보증·취소 등은 지금의 길) */
@@ -151,7 +151,7 @@ export function termText(prices: PriceSettings, applyUrl: string | null | undefi
   const pct = addonTermPercent(termId);
   if (pct === 100) return null;
   const name = termId === "2y" ? "2년" : termId;
-  const b = prices.terms[termId]?.base;
+  const b = termPrices(prices, termId).base;
   const basePart =
     b && b.non_affiliate != null && b.affiliate != null
       ? `가전렌탈 ${name} 기본 요금의 안내 기준 금액은 비제휴 ${priceText(b.non_affiliate)}, 제휴 ${priceText(b.affiliate)}${b.affiliate_review != null ? `, 제휴+후기 ${priceText(b.affiliate_review)}입니다.` : `입니다 (제휴+후기의 ${name} 요금은 확인 후 안내드립니다).`}`
@@ -160,7 +160,7 @@ export function termText(prices: PriceSettings, applyUrl: string | null | undefi
     .filter((it): it is CatalogItem & { price: number } => !!it && it.price !== null)
     .map((it) => `${it.label} 1년 ${priceText(it.price)} → ${name} ${priceText(addonPriceForTerm(it.price, termId) ?? 0)}`);
   return [
-    `${basePart} 추가렌탈·가구렌탈의 ${name} 금액은 1년 금액의 ${pct / 100}배입니다.`,
+    `${basePart} 기본 가전렌탈·용량 업·바닥 보호 시트·자전거·추가렌탈·가구렌탈의 ${name} 금액은 1년 금액의 ${pct / 100}배입니다.`,
     ...(examples.length ? [`예: ${examples.join(", ")}.`] : []),
     `에어컨처럼 금액이 상담인 품목은 ${name}도 상담으로 안내드립니다.`,
     `품목마다의 ${name} 금액은 신청서에서 렌탈 기간을 ${name}으로 고르시면 보실 수 있습니다. ${applySentence(applyUrl)}`,
@@ -185,20 +185,17 @@ export function hasTermRule(answer: string): boolean {
  * 연장의 신청 화면·견적 기능은 없다 (안내만).
  */
 export const EXTENSION_LINE_HEAD = "가전렌탈·가구렌탈(1년)의 연장은";
-/** FAQ 의 연장의 줄과 같은 끝 문장 (가이드가 연장의 세금을 정하지 않았다) */
-export const EXTENSION_TAX_NOTE = "세금 포함 여부는 확인 후 안내드리며, 시기·지역·층수·옵션 등 조건에 따라 달라질 수 있어, 최종 금액은 상담으로 확정됩니다.";
+/** 대표의 결정 (2026-12-02): 연장 요금도 세금 별도 (FAQ 의 연장의 줄과 같은 끝 문장) */
+export const EXTENSION_TAX_NOTE = ITEM_TAX_NOTE;
 /** 연장이 아닌 이야기 (에어컨 배관 연장·구매·운반 등) 또는 시기·방법의 물음 (FAQ 의 「11개월 후 연락」 줄) */
 // REVIEW-term-pricing M1: 날짜·일정의 연장 (배송일·입주일·입금·비자 등)·연장선·할인은 렌탈 기간의 연장이 아니다 → 지금의 길 (master 와 같은 답)
 const EXTENSION_NOT_RE = /배관|호스|전선|코드|멀티탭|연장선|구매|운반|이사|보증|취소|환불|해약|위약|연체|언제|기한|마감|방법|절차|어디서|어떻게신청|신청방법|배송|배달|입주|입금|결제|납부|송금|비자|체류|재류|날짜|일정|날을|날짜를|회수일|수거일|예약|며칠|하루|이틀|\d+일|할인/;
 /**
- * REVIEW-term-pricing M2·L2: 대표가 정하지 않은 연장 (2년 렌탈 뒤·자전거·에어컨) → 율을 말하지 않고 상담.
- * 1년 렌탈 뒤의 연장만 80%(합계 180%)·6개월 50%·1개월 10% 를 말한다
+ * 대표의 결정 (2026-12-02): 2년 렌탈 뒤·자전거 렌탈의 연장도 같은 % (1년 값의 80%·50%·10%).
+ * 2년 뒤 1년 연장의 합계는 150% + 80% = 230% (1년 뒤는 180%). 에어컨은 렌탈 값이 상담이라 연장도 상담 (REVIEW L2)
  */
-const EXTENSION_CONSULT: { re: RegExp; name: string }[] = [
-  { re: /2년|이년|두해|24개월/, name: "2년 렌탈" },
-  { re: /자전거/, name: "자전거 렌탈" },
-  { re: /에어컨/, name: "에어컨 렌탈" },
-];
+const AFTER_TWO_RE = /2년|이년|두해|24개월/;
+const EXTENSION_CONSULT: { re: RegExp; name: string }[] = [{ re: /에어컨/, name: "에어컨 렌탈" }];
 const EXTENSION_ASK_RE = /얼마|가격|요금|비용|금액|렌탈비|렌탈료|되나|돼|되요|될까|가능|할수|하면|하려면|은요?$|는요?$|몇|퍼센트|%|싸|비싸|어떻게돼|있어요|있나요|알려|궁금/;
 const EXT_EXAMPLE_IDS = ["bed_single"];
 export function isExtensionAsk(customerText: string): boolean {
@@ -216,12 +213,18 @@ export function askedExtension(customerText: string): ExtensionRule["id"] | null
   if (/(?<!\d)1년|일년|한해|(?<!\d)12개월/.test(key)) return "1y";
   return null;
 }
-const EXT_LEAD: Record<ExtensionRule["id"], string> = {
-  "1y": `1년 사용하신 뒤 1년 연장하시면 연장 요금은 1년 렌탈 요금의 ${extensionPercent("1y")}%이며, 처음 1년과 합치면 ${100 + extensionPercent("1y")}%입니다.`,
-  "6m": `6개월 연장 요금은 1년 렌탈 요금의 ${extensionPercent("6m")}%입니다.`,
-  "1m": `연장은 1개월씩도 하실 수 있으며, 1개월 연장 요금은 1개월에 1년 렌탈 요금의 ${extensionPercent("1m")}%입니다.`,
-};
-export function extensionText(prices: PriceSettings, asked: ExtensionRule["id"] | null = null): string {
+const TWO_PCT = addonTermPercent("2y");
+/** 앞의 한마디. after = 처음 렌탈의 기간 (1년 100% / 2년 150%) */
+function extLead(asked: ExtensionRule["id"] | null, after: "1y" | "2y"): string[] {
+  const used = after === "2y" ? "2년" : "1년";
+  const start = after === "2y" ? TWO_PCT : 100;
+  const out = after === "2y" ? [`2년 렌탈 뒤의 연장도 1년 렌탈 요금을 100%로 하여 같은 비율로 계산합니다.`] : [];
+  if (asked === "1y") out.push(`${used} 사용하신 뒤 1년 연장하시면 연장 요금은 1년 렌탈 요금의 ${extensionPercent("1y")}%이며, 처음 ${used}(${start}%)과 합치면 ${start + extensionPercent("1y")}%입니다.`);
+  if (asked === "6m") out.push(`6개월 연장 요금은 1년 렌탈 요금의 ${extensionPercent("6m")}%입니다.`);
+  if (asked === "1m") out.push(`연장은 1개월씩도 하실 수 있으며, 1개월 연장 요금은 1개월에 1년 렌탈 요금의 ${extensionPercent("1m")}%입니다.`);
+  return out;
+}
+export function extensionText(prices: PriceSettings, asked: ExtensionRule["id"] | null = null, opts: { after?: "1y" | "2y"; bicycle?: boolean } = {}): string {
   const rule = `연장 요금(1년 렌탈 요금 = 100%): ${EXTENSION_RULES.map((r) => `${r.id === "1m" ? "1개월씩 연장 1개월에" : r.label} ${r.percent}%`).join(", ")}.`;
   const exampleOf = (label: string, unit: number) => `${label} 1년 ${priceText(unit)} → ${EXTENSION_RULES.map((r) => `${r.label} ${priceText(extensionPrice(unit, r.id) ?? 0)}`).join(", ")}`;
   const base = prices.terms["1y"]?.base.non_affiliate;
@@ -230,18 +233,20 @@ export function extensionText(prices: PriceSettings, asked: ExtensionRule["id"] 
     ...EXT_EXAMPLE_IDS.map((id) => catalogItem(id, prices.addons))
       .filter((it): it is CatalogItem & { price: number } => !!it && it.price !== null)
       .map((it) => exampleOf(it.label, it.price)),
+    ...(opts.bicycle ? [exampleOf("자전거(20인치)", prices.bicycle)] : []),
   ];
   return [
-    ...(asked ? [EXT_LEAD[asked]] : []),
+    ...extLead(asked, opts.after ?? "1y"),
+    ...(opts.bicycle ? ["자전거 렌탈의 연장도 같은 비율입니다."] : []),
     rule,
     ...examples.map((e) => `예: ${e}.`),
-    `처음부터 2년으로 신청하시면 1년 요금의 ${termRate("2y")}이며, 1년 뒤 1년 연장하시면 합계 ${100 + extensionPercent("1y")}%입니다.`,
+    `처음부터 2년으로 신청하시면 1년 요금의 ${termRate("2y")}(${TWO_PCT}%)이며, 1년 연장의 합계는 1년 렌탈 뒤 ${100 + extensionPercent("1y")}%, 2년 렌탈 뒤 ${TWO_PCT + extensionPercent("1y")}%입니다.`,
     "시외 배송료·계단 요금은 처음에 한 번만 내시는 것이라 연장 요금에는 들어가지 않습니다.",
-    "2년 렌탈과 자전거 렌탈의 연장 조건은 상담으로 안내드리며, 연장은 렌탈 종료 1개월 전까지 연락 주세요.",
+    "연장은 렌탈 종료 1개월 전까지 연락 주세요.",
     EXTENSION_TAX_NOTE,
   ].join("\n");
 }
-/** 정하지 않은 연장 (2년 렌탈 뒤·자전거·에어컨) 의 글: 율·금액을 말하지 않는다 */
+/** 금액이 상담인 렌탈(에어컨)의 연장의 글: 율·금액을 말하지 않는다 */
 export function extensionConsultText(names: string[]): string {
   return [`${names.join("·")}의 연장 조건은 담당자가 확인 후 상담으로 안내드립니다.`, "연장은 렌탈 종료 1개월 전까지 연락 주세요.", EXTENSION_TAX_NOTE].join("\n");
 }
@@ -252,7 +257,9 @@ export function readExtensionAsk(customerText: string, faq: string, prices: Pric
   if (!faqForPrompt(faq).split("\n").some((l) => l.startsWith(`- ${EXTENSION_LINE_HEAD}`))) return null;
   const key = compactKey(customerText);
   const consult = EXTENSION_CONSULT.filter((c) => c.re.test(key)).map((c) => c.name);
-  const text = consult.length ? extensionConsultText(consult) : extensionText(prices, askedExtension(customerText));
+  const text = consult.length
+    ? extensionConsultText(consult)
+    : extensionText(prices, askedExtension(customerText), { after: AFTER_TWO_RE.test(key) ? "2y" : "1y", bicycle: /자전거/.test(key) });
   return checkAnswer(text, `${faq}\n- ${text.replace(/\n/g, " ")}`).ok ? { kind: "extension", text } : null;
 }
 

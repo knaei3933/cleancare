@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadOptions } from "../src/lib/config";
-import { DEFAULT_PRICES, draftEstimate, loadPrices, mergePrices, parsePriceForm, priceFields, readPriceField, savePrices } from "../src/lib/estimate";
+import { DEFAULT_PRICES, draftEstimate, loadPrices, mergePrices, parsePriceForm, priceFields, readPriceField, savePrices, termPrices } from "../src/lib/estimate";
 import { dataToRaw } from "../src/lib/form";
 import { HEADER, rowFor } from "../src/lib/sheets/sync";
 import { validateApplication, withDataDefaults, type ApplicationData, type RawForm } from "../src/lib/validation";
@@ -59,18 +59,21 @@ describe("견적 초안은 고른 기간의 요금", () => {
     expect(a.lines[0]).toEqual({ label: "기본 가전렌탈 2년 (비제휴) — 기본 가전·희망 가전·배송·설치·회수 포함", amount: 67500 });
   });
 
-  it("2년 + 할인 희망: 제휴＋후기 2년은 가격표에 없다 → 0엔 + 확인 필요 (1년 값으로 계산하지 않는다)", () => {
+  it("2년 + 할인 희망: 제휴＋후기 2년 = 1년 38,000 × 1.5 = 57,000 (대표 12/02, 확인 필요 없음)", () => {
     const a = draftEstimate(savedData({ rentalTerm: "2y", wantsDiscount: "yes" }), opts, DEFAULT_PRICES);
     expect(a.tier).toBe("affiliate_review");
-    expect(a.lines[0]).toMatchObject({ label: expect.stringContaining("2년"), amount: 0, check: true });
+    expect(a.lines[0]).toMatchObject({ label: expect.stringContaining("2년"), amount: 57000 });
+    expect(a.lines[0].check).toBeUndefined();
   });
 
-  it("대표가 /admin/prices 에서 2년 값을 넣으면 그 값 (확인 필요 없음)", async () => {
+  it("2년 값은 /admin/prices 의 1년 값 × 1.5 (2년의 칸은 없다. 1년을 바꾸면 2년도 바뀐다)", async () => {
     const { db } = await setup();
+    expect(priceFields(opts).some((f) => f.key.startsWith("term.2y."))).toBe(false);
     const f = parsePriceForm((k) => {
       const v = readPriceField(DEFAULT_PRICES, k);
-      if (k === "term.2y.base.affiliate_review") return "57,000";
-      if (k === "term.2y.upgradeWasher") return "12000";
+      if (k === "term.1y.base.affiliate_review") return "40,000";
+      if (k === "term.1y.upgradeWasher") return "8000";
+      if (k === "term.1y.upgradeFridge") return "";
       return v === null ? "" : String(v);
     }, opts);
     expect(f.ok).toBe(true);
@@ -78,13 +81,20 @@ describe("견적 초안은 고른 기간의 요금", () => {
     await savePrices(db, f.value);
     const p = await loadPrices(db);
     const a = draftEstimate(savedData({ rentalTerm: "2y", wantsDiscount: "yes", wantsUpgrade: "yes" }), opts, p);
-    expect(a.lines[0]).toMatchObject({ amount: 57000 });
+    expect(a.lines[0]).toMatchObject({ amount: 60000 });
     expect(a.lines[0].check).toBeUndefined();
     // lines[1] 은 고른 기본 가전의 0엔 줄 (fix/faq-prices)
     expect(a.lines[1]).toEqual({ label: "기본 가전 (기본 요금에 포함): 세탁기, 냉장고", amount: 0 });
     expect(a.lines[2]).toEqual({ label: "용량 업 (유료): 세탁기 6~7kg (2년)", amount: 12000 });
-    // 비운 칸은 그대로 가격표에 없음
+    // 1년을 비운 칸은 2년도 가격표에 없음
     expect(a.lines[3]).toEqual({ label: "용량 업 (유료): 냉장고 140~170L (2년)", amount: 0, check: true });
+  });
+
+  it("저장된 설정에 예전의 2년 값이 있어도 쓰지 않는다 (1년 × 1.5)", () => {
+    const p = mergePrices({ terms: { "2y": { base: { non_affiliate: 70000, affiliate: 61000, affiliate_review: 55000 }, upgradeWasher: 9000, upgradeFridge: 9000 } } });
+    const a = draftEstimate(savedData({ rentalTerm: "2y", wantsDiscount: "no", wantsUpgrade: "yes" }), opts, p);
+    expect(a.lines[0].amount).toBe(67500);
+    expect(a.lines.filter((l) => l.label.startsWith("용량 업")).map((l) => l.amount)).toEqual([10500, 10500]);
   });
 });
 
@@ -98,11 +108,13 @@ describe("용량 업은 유료 — 견적에 금액 줄", () => {
     ]);
   });
 
-  it("2년: 가격표에 용량 업 2년 금액이 없다 → 줄은 있고 0엔 + 확인 필요 (대표가 금액을 넣어야 보낼 수 있다)", () => {
+  it("2년: 용량 업 2년 = 1년 7,000 × 1.5 = 10,500 (대표 12/02, 확인 필요 없음)", () => {
     const { lines } = draftEstimate(savedData({ rentalTerm: "2y", wantsUpgrade: "yes" }), opts, DEFAULT_PRICES);
     const up = lines.filter((l) => l.label.startsWith("용량 업"));
-    expect(up).toHaveLength(2);
-    for (const l of up) expect(l).toMatchObject({ amount: 0, check: true });
+    expect(up).toEqual([
+      { label: "용량 업 (유료): 세탁기 6~7kg (2년)", amount: 10500 },
+      { label: "용량 업 (유료): 냉장고 140~170L (2년)", amount: 10500 },
+    ]);
   });
 
   it("희망하지 않으면 줄이 없다", () => {
@@ -119,7 +131,9 @@ describe("용량 업은 유료 — 견적에 금액 줄", () => {
 describe("가격 설정 (DB)", () => {
   it("처음 값은 가격표(fixture)와 같다: 1년·2년 기본 요금, 용량 업 1년", () => {
     expect(DEFAULT_PRICES.terms["1y"].base).toEqual({ non_affiliate: A.base["비제휴 1년"][0], affiliate: A.base["제휴 1년"][0], affiliate_review: A.base["제휴+후기 1년"][0] });
-    expect(DEFAULT_PRICES.terms["2y"].base).toEqual({ non_affiliate: A.base["비제휴 2년"][0], affiliate: A.base["제휴 2년"][0], affiliate_review: null });
+    // 2년은 1년 × 1.5 로 계산 (대표 12/02). 가격표 1장의 2년 (비제휴·제휴) 과 같다. 제휴+후기 2년은 가격표에 없고 대표가 57,000 으로 정했다
+    expect(termPrices(DEFAULT_PRICES, "2y").base).toEqual({ non_affiliate: A.base["비제휴 2년"][0], affiliate: A.base["제휴 2년"][0], affiliate_review: 57000 });
+    expect(termPrices(DEFAULT_PRICES, "2y")).toMatchObject({ upgradeWasher: 10500, upgradeFridge: 10500 });
     expect(A.base["제휴+후기 2년"]).toBeUndefined();
     expect(DEFAULT_PRICES.terms["1y"].upgradeWasher).toBe(A.rows["세탁기6~7kg 업그레이드"][0]);
     expect(DEFAULT_PRICES.terms["1y"].upgradeFridge).toBe(A.rows["냉장고140~170L 업그레이드"][0]);
@@ -139,11 +153,13 @@ describe("가격 설정 (DB)", () => {
 
   it("폼: 기간의 칸은 비우면 '가격표에 없음'(null), 시트·자전거·소비세는 비울 수 없다", () => {
     const all = (over: Record<string, string>) => (k: string) => over[k] ?? "1000";
-    const f = parsePriceForm(all({ "term.2y.base.affiliate_review": "", taxRatePercent: "10" }), opts);
-    expect(f.ok && f.value.terms["2y"].base.affiliate_review).toBeNull();
+    const f = parsePriceForm(all({ "term.1y.base.affiliate_review": "", taxRatePercent: "10" }), opts);
+    expect(f.ok && f.value.terms["1y"].base.affiliate_review).toBeNull();
+    expect(f.ok && termPrices(f.value, "2y").base.affiliate_review).toBeNull();
     expect(parsePriceForm(all({ bicycle: "" }), opts).ok).toBe(false);
     expect(parsePriceForm(all({ "term.1y.upgradeWasher": "-1" }), opts).ok).toBe(false);
-    expect(priceFields(opts).map((x) => x.key)).toContain("term.2y.upgradeFridge");
+    expect(priceFields(opts).map((x) => x.key)).toContain("term.1y.upgradeFridge");
+    expect(priceFields(opts).map((x) => x.key)).not.toContain("term.2y.upgradeFridge");
   });
 });
 

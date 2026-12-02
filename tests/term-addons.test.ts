@@ -96,12 +96,12 @@ describe("견적 초안 (draftEstimate·addonLines)", () => {
     for (const l of lines) expect(l.label.length).toBeLessThanOrEqual(100);
   });
 
-  it("2년이어도 기본 가전렌탈·용량 업·자전거의 값은 그대로 (2년 기본 요금 67,500)", () => {
+  it("2년: 기본 가전렌탈·용량 업·자전거도 1년 × 1.5 (67,500·10,500·15,000, 대표 12/02)", () => {
     const d = savedData({ ...form, rentalTerm: "2y", wantsDiscount: "no", wantsUpgrade: "yes", bicycle: "yes" });
     const lines = draftEstimate(d, opts, DEFAULT_PRICES).lines;
     expect(lines[0]).toMatchObject({ amount: 67500 });
-    expect(lines.filter((l) => l.label.startsWith("용량 업")).map((l) => l.amount)).toEqual([0, 0]); // 2년 용량 업은 가격표에 없음 (그대로)
-    expect(lines.find((l) => l.label === "자전거 렌탈")!.amount).toBe(DEFAULT_PRICES.bicycle);
+    expect(lines.filter((l) => l.label.startsWith("용량 업")).map((l) => l.amount)).toEqual([10500, 10500]);
+    expect(lines.find((l) => l.label.startsWith("자전거 렌탈"))).toEqual({ label: "자전거 렌탈 [2년: 1년 10,000엔 × 1.5]", amount: 15000, check: true });
   });
 
   it("관리 화면에서 바꾼 1년 값(가짜 값)에서 계산한다 (2년 = 바꾼 값 × 1.5)", () => {
