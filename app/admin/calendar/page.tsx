@@ -34,7 +34,7 @@ export default async function DevCalendarPage() {
               </div>
               <div>
                 <p className="cal-title">
-                  <Link href={`/admin/${e.key}`}>{e.title}</Link>
+                  <Link href={`/admin/${e.key.split(":")[0]}`}>{e.title}</Link>
                 </p>
                 <pre className="cal-desc">{e.description}</pre>
               </div>
