@@ -8,7 +8,7 @@ import { CANDIDATE_FIELD, PARKING, PARKING_LABEL, PICK_DIRECT, PICK_OTHER, norma
 import { orderedErrors } from "@/src/lib/field-labels";
 import { lookupPostalCode } from "../apply/actions";
 import { CandidatePicker } from "./CandidatePicker";
-import { ADDON_FIELD, addonQtyField, qtyMaxOf, type AddonGroup } from "@/src/lib/addons";
+import { ADDON_FIELD, addonQtyField, addonTermMultiplier, qtyMaxOf, type AddonGroup } from "@/src/lib/addons";
 
 type Props = {
   options: IntakeOptions;
@@ -60,6 +60,8 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
   const formRef = useRef<HTMLFormElement>(null);
   const [range, setRange] = useState({ start: s(values.rangeStart), end: s(values.rangeEnd) });
   const [moveIn, setMoveIn] = useState(s(values.moveInDate));
+  // fix/ai-items2: 고른 렌탈 기간 (추가 렌탈·렌탈 가구의 값을 그 기간의 값으로 보여 준다. 2년 = 1년 × 2)
+  const [termPick, setTermPick] = useState(s(values.rentalTerm));
   const [pick, setPick] = useState(() => initialPick(values, agencies));
   // 후보일: 기간을 바꿔도 고른 것을 기억해 둔다 (기간 밖이 된 날은 보내지 않는다)
   const [candidates, setCandidates] = useState(() => parseCandidates(arr(values[CANDIDATE_FIELD]), o).list);
@@ -231,7 +233,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
         <Field label="서비스 이용 종류" name="serviceType" error={err.serviceType}>
           <Select name="serviceType" options={o.serviceTypes} value={s(values.serviceType)} />
         </Field>
-        <RentalTerm terms={o.rentalTerms} value={s(values.rentalTerm)} error={err.rentalTerm} optional={legacy?.rentalTerm} />
+        <RentalTerm terms={o.rentalTerms} value={s(values.rentalTerm)} error={err.rentalTerm} optional={legacy?.rentalTerm} onPick={setTermPick} />
         <Checks label="기본 가전" name="basicAppliances" spec={o.basicAppliances} values={values.basicAppliances === undefined ? (o.basicAppliances.defaults ?? []) : arr(values.basicAppliances)} error={err.basicAppliances} />
         <Checks label="희망 가전" name="desiredAppliances" spec={o.desiredAppliances} values={arr(values.desiredAppliances)} error={err.desiredAppliances} />
         <div data-field="addons" className={err.addons ? "has-error" : undefined}>
@@ -239,7 +241,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
           {err.addons && <p className="error">{err.addons}</p>}
         </div>
         {o.addonGroups.map((g) => (
-          <AddonChecks key={g.id} group={g} picked={arr(values[ADDON_FIELD])} values={values} />
+          <AddonChecks key={g.id} group={g} picked={arr(values[ADDON_FIELD])} values={values} term={termPick} terms={o.rentalTerms} />
         ))}
         <Field label="그 밖의 추가 가전 (목록에 없으면 글로)" name="extraAppliances" error={err.extraAppliances} hint="금액은 대표가 확인해 견적에 적습니다.">
           <textarea name="extraAppliances" id="extraAppliances" rows={2} defaultValue={s(values.extraAppliances)} />
@@ -462,7 +464,7 @@ function PostalAndAddress({
 
 /** 오토록 (일본 맨션의 공동현관 자동 잠금). 한국에는 드물어 설명을 함께 */
 /** 렌탈 기간 (필수). 스마트폰에서 한 번에 누를 수 있게 큰 버튼으로 */
-function RentalTerm({ terms, value, error, optional }: { terms: Option[]; value: string; error?: string; optional?: boolean }) {
+function RentalTerm({ terms, value, error, optional, onPick }: { terms: Option[]; value: string; error?: string; optional?: boolean; onPick?: (id: string) => void }) {
   return (
     <div className={`field${error ? " has-error" : ""}`} role="radiogroup" aria-labelledby="rentalTerm-label" aria-describedby="rentalTerm-hint" data-field="rentalTerm">
       <span className="label" id="rentalTerm-label">
@@ -471,7 +473,7 @@ function RentalTerm({ terms, value, error, optional }: { terms: Option[]; value:
       <div className={`segmented term-pick${terms.length === 3 ? " three" : ""}`}>
         {terms.map((t) => (
           <label key={t.id}>
-            <input type="radio" name="rentalTerm" value={t.id} defaultChecked={value === t.id} required={!optional} />
+            <input type="radio" name="rentalTerm" value={t.id} defaultChecked={value === t.id} required={!optional} onChange={(e) => e.target.checked && onPick?.(t.id)} />
             <span>{t.label}</span>
           </label>
         ))}
@@ -746,7 +748,11 @@ const priceText = (p: number | null | undefined) => (p === null ? "상담" : p =
  * 추가 렌탈·렌탈 가구: 품목마다 한 줄 (스마트폰에서 줄 전체를 눌러 고른다). 1개 값(세금 별도)을 오른쪽에.
  * 2개 이상 고를 수 있는 품목은 고른 뒤 수량을 고른다. 기본·희망 가전과 겹치는 품목은 그 안내를 줄 아래에.
  */
-function AddonChecks({ group, picked, values }: { group: AddonGroup; picked: string[]; values: RawForm }) {
+function AddonChecks({ group, picked, values, term, terms }: { group: AddonGroup; picked: string[]; values: RawForm; term: string; terms: Option[] }) {
+  // 고른 기간의 값 (기간을 아직 고르지 않았으면 1년 값). 2년 = 1년 × 2 (addons.ts addonPriceForTerm, 서버가 붙인 priceByTerm)
+  const shown = (it: AddonGroup["items"][number]) => (term && it.priceByTerm && Object.hasOwn(it.priceByTerm, term) ? it.priceByTerm[term] : it.price);
+  const termLabel = terms.find((t) => t.id === term)?.label;
+  const mult = addonTermMultiplier(term);
   const [on, setOn] = useState(() => new Set(picked.filter((id) => group.items.some((it) => it.id === id))));
   const toggle = (id: string, checked: boolean) =>
     setOn((prev) => {
@@ -761,6 +767,13 @@ function AddonChecks({ group, picked, values }: { group: AddonGroup; picked: str
         {group.label} <span className="muted">(필요한 것만)</span>
       </span>
       <Notes id={`addon-${group.id}-notes`} notes={group.notes} />
+      <p className="hint addon-term" data-addon-term={term || "none"}>
+        {term && termLabel
+          ? mult > 1
+            ? `${termLabel} 렌탈의 1개 값입니다 (1년 값의 ${mult}배).`
+            : `${termLabel} 렌탈의 1개 값입니다.`
+          : ["1년 렌탈의 1개 값입니다.", ...terms.filter((t) => addonTermMultiplier(t.id) > 1).map((t) => `${t.label} 렌탈은 1년 값의 ${addonTermMultiplier(t.id)}배입니다.`)].join(" ")}
+      </p>
       <ul className="addon-list">
         {group.items.map((it) => {
           const checked = on.has(it.id);
@@ -771,7 +784,7 @@ function AddonChecks({ group, picked, values }: { group: AddonGroup; picked: str
               <label className="addon-pick">
                 <input type="checkbox" name={ADDON_FIELD} value={it.id} defaultChecked={checked} onChange={(e) => toggle(it.id, e.target.checked)} aria-describedby={it.overlap || it.requires ? `addon-${it.id}-note` : undefined} />
                 <span className="addon-name">{it.label}</span>
-                <span className={`addon-price${it.price === null ? " is-consult" : ""}`}>{priceText(it.price)}</span>
+                <span className={`addon-price${shown(it) === null ? " is-consult" : ""}`}>{priceText(shown(it))}</span>
               </label>
               {(it.overlap || it.requires) && (
                 <p className="addon-note" id={`addon-${it.id}-note`}>

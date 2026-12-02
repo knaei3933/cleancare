@@ -360,7 +360,7 @@ describe("가구 렌탈의 설명 (대표: 값의 폭이 나오지 않음) — �
     expect(line).toContain("침대 세트(프레임 또는 스노코+매트리스+커버)는 싱글 16,000엔, 세미더블 26,000엔");
     expect(line).toContain("책상+의자 세트는 100사이즈 8,000엔, 120사이즈 10,000엔");
     expect(line).toContain("1년 렌탈");
-    expect(line).toContain("가구의 2년 요금은 담당자가 확인 후 안내드립니다.");
+    expect(line).toContain("가구의 2년 렌탈 요금은 1년 금액의 2배입니다."); // fix/ai-items2 (대표 12/02)
     expect(line.endsWith(TAX_NOTE)).toBe(true);
     const a = DEFAULT_PRICES.addons;
     const fmt = (n: number | null | undefined) => `${n!.toLocaleString("en-US")}엔`;

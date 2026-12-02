@@ -2,7 +2,7 @@ import type { Db } from "./db";
 import type { IntakeOptions } from "./config";
 import type { ApplicationData } from "./validation";
 import { stripControl } from "./text";
-import { ADDON_ID, QTY_MAX_LIMIT, allAddonItems, findAddon, overlapHit, requiresMissing } from "./addons";
+import { ADDON_ID, ADDON_PRICING_TERM, QTY_MAX_LIMIT, addonTermMultiplier, allAddonItems, findAddon, overlapHit, requiresMissing } from "./addons";
 
 /**
  * 견적 (대표가 관리 화면에서 넣고, 고객이 /my 에서 동의한 뒤 대표가 승인한다).
@@ -44,8 +44,8 @@ export type PriceSettings = {
   /** 자전거 — 가격표는 인치마다 다르다. 처음 값은 20인치 (1년) */
   bicycle: number;
   /**
-   * 추가 렌탈·렌탈 가구의 1개(1세트) 값 (세금 별도). 품목 id(설정 addonGroups) → 금액. null·없음 = 상담 / 미정 → 견적 초안은 0엔 + 확인 필요.
-   * 렌탈 기간(1년/2년)으로 나누지 않는다: 대표의 표에 기간의 구별이 없고, 신청서에서 고객에게 같은 값을 보여 준다.
+   * 추가 렌탈·렌탈 가구의 1년 1개(1세트) 값 (세금 별도). 품목 id(설정 addonGroups) → 금액. null·없음 = 상담 / 미정 → 견적 초안은 0엔 + 확인 필요.
+   * 2년은 1년 값 × 2 (대표의 결정 2026-12-02, addons.ts addonTermMultiplier). 2년 값을 따로 두지 않는다 (1년 값에서 계산).
    */
   addons: Record<string, number | null>;
 };
@@ -173,7 +173,7 @@ export function draftEstimate(d: ApplicationData, opts: IntakeOptions, p: PriceS
     lines.push({ label: label(`바닥 보호 시트 ${fs}`), amount: p.floorSheet, check: true });
   }
   if (d.bicycle) lines.push({ label: "자전거 렌탈", amount: p.bicycle, check: true });
-  lines.push(...addonLines(d, opts, p));
+  lines.push(...addonLines(d, opts, p, termId));
   if (d.extraAppliances) lines.push({ label: label(`추가 가전: ${d.extraAppliances}`), amount: 0, check: true });
   if (d.rentalFurniture) lines.push({ label: label(`렌탈 가구: ${d.rentalFurniture}`), amount: 0, check: true });
   if (d.otherExtras) lines.push({ label: label(`기타 추가: ${d.otherExtras}`), amount: 0, check: true });
@@ -186,8 +186,19 @@ export function draftEstimate(d: ApplicationData, opts: IntakeOptions, p: PriceS
  * - 희망 가전(무료)에서도 고른 품목·기본 가전과 겹치는 품목(오븐·토스터): 2개째로 금액을 넣고 확인 (착각일 수 있으므로)
  * - 함께 고를 품목이 빠짐 (전기담요인데 침대 없음 등): 금액을 넣고 확인
  */
-export function addonLines(d: Pick<ApplicationData, "addons" | "desiredAppliances">, opts: Pick<IntakeOptions, "addonGroups">, p: PriceSettings): EstimateLine[] {
+export function addonLines(
+  d: Pick<ApplicationData, "addons" | "desiredAppliances" | "addonPricing">,
+  opts: Pick<IntakeOptions, "addonGroups">,
+  p: PriceSettings,
+  termId: string = LEGACY_TERM,
+): EstimateLine[] {
   const picks = Array.isArray(d.addons) ? d.addons : [];
+  // 2년 = 1년 값 × 2 (대표 2026-12-02). 이 규칙의 신청서로 보낸 신청만. 그 전의 신청(2년에도 1년 값을 보여 줬다)은 1년 값 그대로 + 확인 필요
+  const termMult = addonTermMultiplier(termId);
+  const newRule = d.addonPricing === ADDON_PRICING_TERM;
+  const mult = newRule ? termMult : 1;
+  const oldRuleNote = !newRule && termMult > 1 ? ` — 예전 신청: 신청 때 1년 값을 보여 줌, ×${termMult} 인지 확인` : "";
+  const termNote = (base: number) => (mult > 1 ? ` [${termId === "2y" ? "2년" : termId}: 1년 ${yen(base)} × ${mult}]` : "");
   const order = allAddonItems(opts).map((x) => x.item.id);
   const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
   return [...picks]
@@ -198,11 +209,13 @@ export function addonLines(d: Pick<ApplicationData, "addons" | "desiredAppliance
       const qtyOk = Number.isInteger(pick.qty) && pick.qty >= 1 && pick.qty <= QTY_MAX_LIMIT;
       const qty = qtyOk ? pick.qty : 1;
       const name = `${hit?.group.label ?? "추가"}: ${hit?.item.label ?? pick.id}${qty > 1 ? ` ×${qty}` : ""}`;
-      const unit = Object.hasOwn(p.addons, pick.id) ? (p.addons[pick.id] ?? null) : null;
-      if (!hit || unit === null) return { label: clip(`${name} (상담·금액 미정)`), amount: 0, check: true };
-      if (!qtyOk) return { label: clip(`${name} — 저장된 수량이 이상함, 수량 확인`), amount: unit, check: true };
-      const each = qty > 1 ? ` (1개 ${yen(unit)})` : "";
+      const base = Object.hasOwn(p.addons, pick.id) ? (p.addons[pick.id] ?? null) : null;
+      if (!hit || base === null) return { label: clip(`${name} (상담·금액 미정)`), amount: 0, check: true };
+      const unit = base * mult;
+      if (!qtyOk) return { label: clip(`${name}${termNote(base)} — 저장된 수량이 이상함, 수량 확인`), amount: unit, check: true };
+      const each = `${qty > 1 ? ` (1개 ${yen(unit)})` : ""}${termNote(base)}`;
       const amount = unit * qty;
+      if (oldRuleNote) return { label: clip(`${name}${each}${oldRuleNote}`), amount, check: true };
       const ov = hit.item.overlap;
       if (ov && overlapHit(ov, d)) {
         const why = ov.list === "basicAppliances" ? "기본 가전(무료)과 별도로 1대 더인지 확인" : "희망 가전(무료)에도 고름 → 2개째인지 확인";
@@ -406,7 +419,7 @@ export function priceFields(opts: Pick<IntakeOptions, "rentalTerms" | "addonGrou
     out.push({ key: `term.${t.id}.upgradeFridge`, label: `용량 업 ${t.label}: 냉장고 140~170L`, max: AMOUNT_MAX, group: g, optional: true });
   }
   for (const g of opts.addonGroups) {
-    for (const it of g.items) out.push({ key: `addon.${it.id}`, label: `${it.label} (1개)`, max: AMOUNT_MAX, group: `${g.label} (기간 공통)`, optional: true });
+    for (const it of g.items) out.push({ key: `addon.${it.id}`, label: `${it.label} (1개)`, max: AMOUNT_MAX, group: `${g.label} (1년 값. 2년은 × 2)`, optional: true });
   }
   out.push({ key: "floorSheet", label: "바닥 보호 시트 (처음 값)", max: AMOUNT_MAX, group: "그 밖", optional: false });
   out.push({ key: "bicycle", label: "자전거 (처음 값)", max: AMOUNT_MAX, group: "그 밖", optional: false });

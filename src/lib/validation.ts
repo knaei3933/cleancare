@@ -1,7 +1,7 @@
 import type { IntakeOptions, MultiSelect, Option } from "./config";
 import { addDays, inclusiveDays, isIsoDate, todayIn } from "./dates";
 import { stripControl } from "./text";
-import { ADDON_FIELD, addonQtyField, allAddonItems, qtyMaxOf, type AddonPick } from "./addons";
+import { ADDON_FIELD, ADDON_PRICING_TERM, addonQtyField, allAddonItems, qtyMaxOf, type AddonPick } from "./addons";
 
 /** 폼에서 온 그대로의 값 (FormData → 객체) */
 export type RawForm = Record<string, string | string[] | undefined>;
@@ -58,6 +58,11 @@ export type ApplicationData = {
    * 이 칸이 생기기 전의 신청은 [] (jsonb 에 키가 없다). 견적 초안은 지금처럼 글 칸만 확인 필요로.
    */
   addons: AddonPick[];
+  /**
+   * fix/ai-items2 (대표 12/02, 2년 = 1년 × 2): 이 규칙을 보여 준 신청서로 보낸·고친 신청은 "term". 그 전의 신청은 없음 (addons.ts ADDON_PRICING_TERM).
+   * 고객이 바꾼 내용으로 치지 않는다 (applications.ts diff 가 보지 않는다)
+   */
+  addonPricing?: typeof ADDON_PRICING_TERM;
   floorSheet: string;
   bicycle: boolean;
   otherExtras: string;
@@ -358,6 +363,7 @@ export function validateApplication(
     extraAppliances: optional("extraAppliances"),
     rentalFurniture: optional("rentalFurniture"),
     addons: addonPicks(raw, opts, e),
+    addonPricing: ADDON_PRICING_TERM,
     floorSheet: choice("floorSheet", opts.floorSheet),
     bicycle: bool("bicycle"),
     otherExtras: optional("otherExtras"),

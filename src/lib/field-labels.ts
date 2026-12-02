@@ -28,6 +28,7 @@ export const FIELD_LABELS: Record<keyof ApplicationData, string> = {
   extraAppliances: "추가 가전",
   rentalFurniture: "렌탈 가구",
   addons: "추가 렌탈·렌탈 가구 (고른 품목)",
+  addonPricing: "추가 렌탈·렌탈 가구의 값 규칙",
   floorSheet: "바닥 보호 시트",
   bicycle: "자전거",
   otherExtras: "기타 추가",

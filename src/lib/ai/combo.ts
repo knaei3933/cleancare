@@ -1,4 +1,4 @@
-import { findAddon, qtyMaxOf } from "../addons";
+import { addonTermMultiplier, findAddon, qtyMaxOf } from "../addons";
 import { loadOptions } from "../config";
 import { DEFAULT_PRICES, type PriceSettings, type Tier } from "../estimate";
 import { faqForPrompt, numberSpans } from "./knowledge";
@@ -58,7 +58,7 @@ const ITEMS: ComboItemDef[] = [
 ];
 
 /** 둘 이상으로 읽히는 말·값이 정해지지 않은 말: 품목을 다 읽은 뒤 남은 글에 있으면 계산하지 않는다 */
-const AMBIGUOUS_WORDS = ["침대", "책상", "의자", "전기담요", "스마트", "커버", "매트리스", "토퍼", "코타츠", "카펫", "자전거", "용량", "2년", "이년"];
+const AMBIGUOUS_WORDS = ["침대", "책상", "의자", "전기담요", "스마트", "커버", "매트리스", "토퍼", "코타츠", "카펫", "자전거", "용량"];
 /** 가전렌탈의 기본 요금 (기본렌탈은 몇 개를 골라도 같다) */
 const BASE_RE = /가전기본렌탈|기본렌탈|기본요금|가전렌탈기본|가전렌탈/;
 /** 값을 묻는 말 */
@@ -177,6 +177,11 @@ const topic = (name: string) => {
 export function readCombo(customerText: string, faq: string, prices: PriceSettings = DEFAULT_PRICES): Combo | null {
   const key = normalizeText(customerText).toLowerCase().replace(/\s+/g, "");
   if (!key || SWAP_RE.test(key) || MONTHLY_RE.test(key) || NOT_RENTAL_RE.test(key)) return null;
+  // fix/ai-items2 (대표 12/02): 2년 렌탈은 추가렌탈·가구의 1년 값 × 2 (addons.ts addonTermMultiplier). 기간을 둘 다 말하면 계산하지 않는다
+  const term = askedTerm(key);
+  if (term === null) return null;
+  const mult = addonTermMultiplier(term.id);
+  const termName = term.label;
   const lines = faqLines(faq);
 
   // 1. 품목·기본 요금의 자리 (긴 이름부터, 겹치지 않게)
@@ -222,7 +227,7 @@ export function readCombo(customerText: string, faq: string, prices: PriceSettin
       const unit = m[3] ?? m[6] ?? "";
       const raw = m[2];
       if (unit === "년" || unit === "달" || unit === "개월") {
-        if (raw === "1" && unit === "년") continue; // 1년 (값은 1년 기준)
+        if ((raw === "1" || raw === "2") && unit === "년") continue; // 1년·2년 (askedTerm 이 읽었다)
         return null;
       }
       sawNumber = true;
@@ -273,7 +278,12 @@ export function readCombo(customerText: string, faq: string, prices: PriceSettin
     else vague = true;
   }
 
+  // FAQ 와 견주는 것은 1년 값, 답의 값은 그 기간의 값 (1년 값 × 배수)
   const unitOf = (id: string): number | null => (Object.hasOwn(prices.addons, id) ? (prices.addons[id] ?? null) : null);
+  const termUnitOf = (id: string): number | null => {
+    const u = unitOf(id);
+    return u === null ? null : u * mult;
+  };
   for (const id of ids) {
     const def = ITEMS.find((d) => d.id === id)!;
     const unit = unitOf(id);
@@ -284,6 +294,8 @@ export function readCombo(customerText: string, faq: string, prices: PriceSettin
   }
   if (!lines.some((l) => l.includes(TAX_NOTE))) return null;
   const hasBase = spans.some((x) => x.id === "base");
+  // 기본 가전렌탈의 2년 요금은 따로 (가전렌탈 2년의 줄). 추가 품목과 합치는 계산은 1년만
+  if (hasBase && mult !== 1) return null;
   let base: Record<Tier, number> | null = null;
   if (hasBase) {
     const b = base1y(prices);
@@ -298,7 +310,7 @@ export function readCombo(customerText: string, faq: string, prices: PriceSettin
     const idx = spans.findIndex((x) => x.id === id && qty.has(spans.indexOf(x)));
     if (idx >= 0) counted.add(id);
     const q = idx >= 0 ? qty.get(idx)! : 1;
-    return { id, name: def.name, unit: unitOf(id), qty: q, overlap: !!def.overlap };
+    return { id, name: def.name, unit: termUnitOf(id), qty: q, overlap: !!def.overlap };
   });
   const consults = items.filter((x) => x.unit === null);
   const priced = items.filter((x): x is ComboLine & { unit: number } => x.unit !== null);
@@ -313,7 +325,7 @@ export function readCombo(customerText: string, faq: string, prices: PriceSettin
   const overs = priced.filter((x) => x.qty < 1 || x.qty > comboQtyMax(x.id));
   if (priced.length > 0 && (invalid || (!vague && overs.length > 0))) {
     const targets = overs.length > 0 ? overs : priced;
-    const sentences = targets.map((x) => `${x.name}${topic(x.name)} 신청서에서 1개부터 최대 ${comboQtyMax(x.id)}개까지 고르실 수 있으며, 안내 기준 금액(1년)은 1개 ${yenText(x.unit)}입니다.`);
+    const sentences = targets.map((x) => `${x.name}${topic(x.name)} 신청서에서 1개부터 최대 ${comboQtyMax(x.id)}개까지 고르실 수 있으며, 안내 기준 금액(${termName})은 1개 ${yenText(x.unit)}입니다.`);
     if (consults.length > 0) sentences.push(CONSULT_SENTENCE);
     sentences.push("그보다 많이 필요하시면 담당자가 확인 후 안내드리겠습니다.", TAX_NOTE);
     return { mode: "limit", items, base: null, text: sentences.join(" "), totals: [], note: UNIT_ONLY_NOTE };
@@ -335,7 +347,7 @@ export function readCombo(customerText: string, faq: string, prices: PriceSettin
   if (vague) {
     // 4. 애매함 → 1개 값만, 합계는 상담
     if (baseSentence) sentences.push(baseSentence);
-    if (priced.length > 0) sentences.push(`${base ? "추가 품목의 " : ""}1개의 안내 기준 금액(1년)은 ${priced.map((x) => `${x.name} ${yenText(x.unit)}`).join(", ")}입니다.`);
+    if (priced.length > 0) sentences.push(`${base ? "추가 품목의 " : ""}1개의 안내 기준 금액(${termName})은 ${priced.map((x) => `${x.name} ${yenText(x.unit)}`).join(", ")}입니다.`);
     if (consults.length > 0) sentences.push(CONSULT_SENTENCE);
     sentences.push(note);
   } else {
@@ -347,13 +359,30 @@ export function readCombo(customerText: string, faq: string, prices: PriceSettin
       sentences.push(`여기에 ${parts.join(", ")}을 더하면 합계는 비제휴 ${yenText(t.non_affiliate)}, 제휴 ${yenText(t.affiliate)}, 제휴+후기 ${yenText(t.affiliate_review)}입니다.`);
       totals = [t.non_affiliate, t.affiliate, t.affiliate_review].map((v) => `${v}엔`);
     } else {
-      sentences.push(`안내 기준 금액(1년)은 ${parts.join(", ")}, 합계 ${yenText(sum)}입니다.`);
+      sentences.push(`안내 기준 금액(${termName})은 ${parts.join(", ")}, 합계 ${yenText(sum)}입니다.`);
       totals = [`${sum}엔`];
     }
   }
+  if (mult !== 1) sentences.push(termNoteSentence(termName, mult));
   if (items.some((x) => x.overlap)) sentences.push(OVERLAP_NOTE);
   sentences.push(TAX_NOTE);
   return { mode: vague ? "unit_only" : "exact", items, base, text: sentences.join(" "), totals, note };
+}
+
+/** 2년 렌탈의 값의 한마디 (대표 12/02) */
+export const termNoteSentence = (termName: string, mult: number) => `${termName} 렌탈의 추가렌탈·가구렌탈 금액은 1년 금액의 ${mult}배입니다.`;
+
+/**
+ * 물음의 렌탈 기간 (fix/ai-items2). 말이 없으면 1년. 1년과 2년을 둘 다 말하면 null (계산하지 않는다)
+ * 기간의 이름은 설정의 rentalTerms 의 label ("1년"·"2년")
+ */
+export function askedTerm(key: string): { id: string; label: string } | null {
+  const two = /2년|이년|두해|24개월/.test(key);
+  const one = /1년|일년|한해|12개월/.test(key);
+  if (two && one) return null;
+  const id = two ? "2y" : "1y";
+  const label = loadOptions().rentalTerms.find((t) => t.id === id)?.label ?? (two ? "2년" : "1년");
+  return { id, label };
 }
 
 /** 개수가 애매할 때의 한마디 (AI 의 답에서 합계의 문장을 뺀 뒤에도 붙인다) */

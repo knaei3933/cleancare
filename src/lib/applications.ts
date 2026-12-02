@@ -442,6 +442,8 @@ function consentVersionErrors(raw: RawForm, docs: ConsentDocs): FieldErrors {
 function diff(a: ApplicationData, b: ApplicationData) {
   const changes: Record<string, { from: unknown; to: unknown }> = {};
   for (const k of Object.keys(b) as (keyof ApplicationData)[]) {
+    // 값 규칙의 표시(addonPricing)는 고객이 바꾼 내용이 아니다 (이것만 다르면 저장하지 않는다 → 승인된 신청이 그대로)
+    if (k === "addonPricing") continue;
     if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) changes[k] = { from: a[k], to: b[k] };
   }
   // 현관 비밀번호는 비밀 값: 기록에는 바뀐 것만 (값은 남기지 않는다)

@@ -23,6 +23,8 @@ export type AddonItem = {
   requires?: AddonRequires;
   /** 화면용: 서버가 DB 설정의 1개 값을 붙인다 (null = 상담·미정). 설정 파일에는 적지 않는다 */
   price?: number | null;
+  /** 화면용: 렌탈 기간 id → 그 기간의 1개 값 (addonPriceForTerm. 2년 = 1년 × 2) */
+  priceByTerm?: Record<string, number | null>;
 };
 /** textField: 같은 무리의 글 칸 (그 밖의 것은 고객이 글로 적는다 → 견적 초안은 지금처럼 확인 필요) */
 export type AddonGroup = { id: string; label: string; textField: "extraAppliances" | "rentalFurniture"; notes?: string[]; items: AddonItem[] };
@@ -73,9 +75,38 @@ export function requiresMissing(rq: AddonRequires | undefined, picks: AddonPick[
   return !!rq && !picks.some((p) => rq.ids.includes(p.id));
 }
 
-/** 신청서에 보여 줄 1개 값을 품목에 붙인다 */
-export function withAddonPrices<T extends { addonGroups: AddonGroup[] }>(opts: T, prices: Record<string, number | null>): T {
-  return { ...opts, addonGroups: opts.addonGroups.map((g) => ({ ...g, items: g.items.map((it) => ({ ...it, price: prices[it.id] ?? null })) })) };
+/**
+ * 대표의 결정 (2026-12-02): 추가 렌탈·렌탈 가구의 2년 렌탈 값 = 1년 값 × 2 (신청서·견적·챗봇·FAQ 모두). 에어컨 등 상담(null)은 2년도 상담.
+ * 1년 값은 가격 설정 (/admin/prices, loadPrices). 기간마다의 배수는 여기 한 곳에만 둔다. 설정에 없는 기간·기간이 없는 예전 신청은 1.
+ * 기본 가전렌탈의 2년 요금(가격 설정 terms["2y"])·용량 업 등 다른 요금은 이것과 상관없다.
+ */
+export const ADDON_TERM_MULTIPLIER: Readonly<Record<string, number>> = { "1y": 1, "2y": 2 };
+export function addonTermMultiplier(termId: string | null | undefined): number {
+  return termId && Object.hasOwn(ADDON_TERM_MULTIPLIER, termId) ? ADDON_TERM_MULTIPLIER[termId] : 1;
+}
+/** 1년의 1개 값 → 그 기간의 1개 값 (상담 null 은 null) */
+export function addonPriceForTerm(unit1y: number | null, termId: string | null | undefined): number | null {
+  return unit1y === null ? null : unit1y * addonTermMultiplier(termId);
+}
+/**
+ * 신청의 값 규칙 (data.addonPricing). "term" = 이 규칙(2년 = × 2)을 보여 준 신청서로 고객이 보낸·고친 신청.
+ * 없음 = 그 전의 신청 (신청서가 2년에도 1년 값을 보여 주던 때) → 견적 초안은 1년 값 그대로 + 확인 필요 (나중에 값이 바뀌지 않게)
+ */
+export const ADDON_PRICING_TERM = "term" as const;
+
+/** 신청서에 보여 줄 1개 값을 품목에 붙인다 (price = 1년, priceByTerm = 설정의 기간마다) */
+export function withAddonPrices<T extends { addonGroups: AddonGroup[]; rentalTerms?: { id: string }[] }>(opts: T, prices: Record<string, number | null>): T {
+  const terms = (opts.rentalTerms ?? []).map((t) => t.id);
+  return {
+    ...opts,
+    addonGroups: opts.addonGroups.map((g) => ({
+      ...g,
+      items: g.items.map((it) => {
+        const price = prices[it.id] ?? null;
+        return { ...it, price, priceByTerm: Object.fromEntries(terms.map((t) => [t, addonPriceForTerm(price, t)])) };
+      }),
+    })),
+  };
 }
 
 export function assertAddonGroups(groups: unknown): AddonGroup[] {

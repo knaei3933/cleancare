@@ -1,4 +1,5 @@
-import { findItems } from "./combo";
+import { askedTerm, findItems } from "./combo";
+import { addonTermMultiplier } from "../addons";
 import { catalogItem, itemCatalog, itemPhrase, ITEM_TAX_NOTE, priceText, type CatalogGroup, type CatalogItem } from "./item-prices";
 import { applyUrlSentence, APPLY_URL_FALLBACK, faqForPrompt } from "./knowledge";
 import { compactKey } from "./normalize";
@@ -44,6 +45,11 @@ const ONE_REST_RE = new RegExp(
 );
 const ONE_ASK_RE = /얼마|가격|요금|비용|금액|렌탈비|렌탈료|있어요|있나요|빌려|빌리|빌릴|렌탈|대여|알려|가르쳐/;
 const FOLLOW_UP_RE = /^(은|는|도)요?$/;
+/** 기간의 말 (askedTerm 이 읽은 것). 목록·품목 하나의 물음의 모양을 볼 때 뺀다 ("가구 2년은 얼마예요?" → "가구 얼마예요?") */
+// 뒤의 말은 "짜리·으로·로·이면·면·은·는·도" 만 ("가격" 의 "가" 같은 낱말의 머리를 먹지 않게)
+const TERM_WORD_RE = /(1년|2년|일년|이년|한해|두해)(짜리|으로|로|이면|면|은|는|도)?/g;
+/** 기간의 말을 뺀 뒤 머리에 남은 "렌탈하면·대여로" 등 ("2년 렌탈하면 추가렌탈 뭐 있어요?") */
+const LEFT_HEAD_RE = /^(렌탈|대여)(하면|으로|로|이면|면|은|는)?/;
 
 /** 목록에 없는 것. basic = 기본렌탈의 품목 (하나 더 빌리는 물음일 때만) */
 const NOT_LISTED: { word: string; name: string; basic?: boolean }[] = [
@@ -94,14 +100,17 @@ function hasListLine(faq: string, g: CatalogGroup): boolean {
 }
 
 /** 목록의 글 (한 줄에 품목 하나). 길면 자주 찾는 품목 + 신청서 링크 */
-export function listText(g: CatalogGroup, applyUrl: string | null | undefined, opts: { withOnlyNote?: boolean } = {}): string {
+export function listText(g: CatalogGroup, applyUrl: string | null | undefined, opts: { withOnlyNote?: boolean; termName?: string; mult?: number } = {}): string {
+  const termName = opts.termName ?? "1년";
+  const mult = opts.mult ?? 1;
+  const times = mult > 1 ? `, 1년 금액의 ${mult}배` : "";
   const short = g.items.length > LIST_MAX;
   const shown = short ? g.items.filter((x) => POPULAR[g.id].includes(x.id)).slice(0, LIST_MAX) : g.items;
   const name = g.head.replace(/ 목록$/, "");
   const head =
     g.id === "furniture"
-      ? `${name}(1년, 1개·1세트)의 안내 기준 금액${short ? "(자주 찾으시는 품목)" : ""}입니다.${opts.withOnlyNote === false ? "" : " 가구렌탈은 가전렌탈과 함께 신청하실 때만 고를 수 있습니다."}`
-      : `${name}(1년, 1개)의 안내 기준 금액${short ? "(자주 찾으시는 품목)" : ""}입니다.`;
+      ? `${name}(${termName}, 1개·1세트${times})의 안내 기준 금액${short ? "(자주 찾으시는 품목)" : ""}입니다.${opts.withOnlyNote === false ? "" : " 가구렌탈은 가전렌탈과 함께 신청하실 때만 고를 수 있습니다."}`
+      : `${name}(${termName}, 1개${times})의 안내 기준 금액${short ? "(자주 찾으시는 품목)" : ""}입니다.`;
   return [
     head,
     ...shown.map((x) => `· ${itemPhrase(x)}`),
@@ -130,9 +139,10 @@ export function togetherText(faq: string, g: CatalogGroup, applyUrl: string | nu
 }
 
 /** 품목 하나의 글 */
-export function oneText(it: CatalogItem): string {
+export function oneText(it: CatalogItem, term: { name: string; mult: number; base?: number | null } = { name: "1년", mult: 1 }): string {
   if (it.price === null) return `${it.id === "aircon" ? AIRCON_TEXT : `${it.label} 렌탈의 금액은 상담으로 안내드립니다.`} ${ITEM_TAX_NOTE}`;
-  const parts = [`${it.label} 렌탈의 안내 기준 금액(1년)은 1개 ${priceText(it.price)}입니다.`];
+  const times = term.mult > 1 && term.base != null ? `(1년 ${priceText(term.base)}의 ${term.mult}배)` : "";
+  const parts = [`${it.label} 렌탈의 안내 기준 금액(${term.name})은 1개 ${priceText(it.price)}${times}입니다.`];
   if (it.with) parts.push(`${it.label}${topic(it.label)} ${it.with} 고르실 수 있습니다.`);
   if (it.overlap) parts.push(OVERLAP_NOTE);
   parts.push(ITEM_TAX_NOTE);
@@ -156,13 +166,21 @@ export function readItemsAsk(customerText: string, faq: string, applyUrl: string
   const lead = new RegExp(`^${LEAD}`).exec(key)?.[0] ?? "";
   const body = key.slice(lead.length);
   const groups = itemCatalog(prices.addons);
+  // fix/ai-items2 (대표 12/02): 2년 렌탈은 추가렌탈·가구의 1년 값 × 2. 1년·2년을 둘 다 말하면 이 길이 아님
+  const term = askedTerm(key);
+  if (!term) return null;
+  const mult = addonTermMultiplier(term.id);
+  const termGroups: CatalogGroup[] = groups.map((g) => ({ ...g, items: g.items.map((x) => ({ ...x, price: x.price === null ? null : x.price * mult })) }));
+  // 기간의 말을 뺀 글 (목록·품목 하나의 물음의 모양을 볼 때)
+  const stripped = body.replace(TERM_WORD_RE, "");
+  const plain = stripped !== body ? stripped.replace(LEFT_HEAD_RE, "") : body;
   const out = (kind: ItemsAsk["kind"], text: string): ItemsAsk | null => {
-    // 검사는 정규화한 글로, 보내는 글은 줄바꿈을 지닌 그대로
-    return checkAnswer(text, faq).ok ? { kind, text } : null;
+    // 검사는 정규화한 글로, 보내는 글은 줄바꿈을 지닌 그대로. 2년의 값(1년 × 2)은 FAQ 에 없으므로 그 글과 함께 본다 (값은 서버가 1년 값에서 계산한 것)
+    return checkAnswer(text, mult === 1 ? faq : `${faq}\n- ${text.replace(/\n/g, " ")}`).ok ? { kind, text } : null;
   };
 
   // 0. 가구와 가전을 함께 (fix/ai-items2). 품목의 이름(침대 밑 수납함 등)이 있으면 아님 → 아래의 길
-  if (TOGETHER_RE.test(body) && TOGETHER_ASK_RE.test(body) && !TOGETHER_NOT_RE.test(body) && findItems(body).ids.length === 0) {
+  if (mult === 1 && TOGETHER_RE.test(body) && TOGETHER_ASK_RE.test(body) && !TOGETHER_NOT_RE.test(body) && findItems(body).ids.length === 0) {
     const g = groups.find((x) => x.id === "furniture");
     const text = g && hasListLine(faq, g) ? togetherText(faq, g, applyUrl) : null;
     if (text) return out("together", text);
@@ -170,23 +188,24 @@ export function readItemsAsk(customerText: string, faq: string, applyUrl: string
 
   // 1. 무리의 목록
   for (const c of CATEGORY) {
-    const m = c.re.exec(body);
+    const m = c.re.exec(plain);
     if (!m) continue;
-    const g = groups.find((x) => x.id === c.id);
+    const g = termGroups.find((x) => x.id === c.id);
     if (!g || !hasListLine(faq, g)) return null;
-    if (!LIST_REST_RE.test(body.slice(m[0].length))) continue;
+    if (!LIST_REST_RE.test(plain.slice(m[0].length))) continue;
     // 무리의 이름만 (값·목록의 물음이 없음) 은 아님: LIST_REST_RE 가 물음을 요구한다
-    return out("list", listText(g, applyUrl));
+    return out("list", listText(g, applyUrl, { termName: term.label, mult }));
   }
 
   // 2. 품목 하나
-  const { ids, rest } = findItems(body);
+  const { ids, rest } = findItems(plain);
   const uniq = [...new Set(ids)];
   if (uniq.length === 1 && ids.length === 1) {
-    const it = catalogItem(uniq[0], prices.addons);
+    const base = catalogItem(uniq[0], prices.addons);
     const g = groups.find((x) => x.items.some((y) => y.id === uniq[0]));
-    if (!it || !g || !hasListLine(faq, g)) return null;
-    if (FOLLOW_UP_RE.test(rest) || (ONE_REST_RE.test(rest) && ONE_ASK_RE.test(rest))) return out("one", oneText(it));
+    if (!base || !g || !hasListLine(faq, g)) return null;
+    const it = { ...base, price: base.price === null ? null : base.price * mult };
+    if (FOLLOW_UP_RE.test(rest) || (ONE_REST_RE.test(rest) && ONE_ASK_RE.test(rest))) return out("one", oneText(it, { name: term.label, mult, base: base.price }));
     return null;
   }
   if (ids.length > 0) return null;
