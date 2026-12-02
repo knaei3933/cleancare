@@ -141,7 +141,7 @@ describe("대표 승인", () => {
     await svc.approve(res.id, approveInput());
     await svc.retryCalendar(res.id);
     await svc.retryCalendar(res.id);
-    expect(calendar.events.size).toBe(1);
+    expect(calendar.events.size).toBe(2);
   });
 
   it("캘린더 실패는 기록하고, 다시 시도로 맞출 수 있다", async () => {
@@ -190,7 +190,7 @@ describe("승인 후 고객의 변경", () => {
     expect(ev.date).toBe("2026-12-09");
     expect(ev.start).toBe("13:00");
     expect(ev.description).toContain("305");
-    expect(calendar.events.size).toBe(1);
+    expect(calendar.events.size).toBe(2);
     expect((await svc.getForAdmin(id))?.changeRequested).toBe(false);
   });
 
@@ -280,7 +280,7 @@ describe("대표의 거절 (오너 답변 3)", () => {
     const res = await svc.submit(sampleForm());
     if (!res.ok) throw new Error();
     await svc.approve(res.id, approveInput());
-    expect(calendar.events.size).toBe(1);
+    expect(calendar.events.size).toBe(2);
     const app = (await svc.getForAdmin(res.id))!;
     expect((await svc.reject(res.id, app.version, "해당 기간에는 배송이 어렵습니다.")).ok).toBe(true);
     const after = (await svc.getForAdmin(res.id))!;
@@ -422,8 +422,8 @@ describe("반영의 줄 세우기 (L-r2-2: M1 의 ①)", () => {
     hold.release();
     await Promise.all([approving, requesting]);
     expect(ctx.calendar.maxInFlight).toBe(1);
-    // 줄을 서면 다시 읽기(재시도)가 필요 없다: 승인 1번 + 취소 요청 1번 = upsert 2번
-    expect(ctx.calendar.upsertCalls).toBe(2);
+    // 줄을 서면 다시 읽기(재시도)가 필요 없다: 승인 1번 + 취소 요청 1번이 각각 배송·회수 알림을 맞춘다
+    expect(ctx.calendar.upsertCalls).toBe(4);
     expect(ctx.calendar.events.get(res.id)!.title.startsWith(CANCEL_MARK)).toBe(true);
   });
 });
