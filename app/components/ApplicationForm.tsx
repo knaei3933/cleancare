@@ -8,7 +8,7 @@ import { CANDIDATE_FIELD, PARKING, PARKING_LABEL, PICK_DIRECT, PICK_OTHER, norma
 import { orderedErrors } from "@/src/lib/field-labels";
 import { lookupPostalCode } from "../apply/actions";
 import { CandidatePicker } from "./CandidatePicker";
-import { ADDON_FIELD, addonQtyField, addonTermMultiplier, qtyMaxOf, type AddonGroup } from "@/src/lib/addons";
+import { ADDON_FIELD, addonQtyField, addonTermPercent, percentRateText, qtyMaxOf, type AddonGroup } from "@/src/lib/addons";
 
 type Props = {
   options: IntakeOptions;
@@ -60,7 +60,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
   const formRef = useRef<HTMLFormElement>(null);
   const [range, setRange] = useState({ start: s(values.rangeStart), end: s(values.rangeEnd) });
   const [moveIn, setMoveIn] = useState(s(values.moveInDate));
-  // fix/ai-items2: 고른 렌탈 기간 (추가 렌탈·렌탈 가구의 값을 그 기간의 값으로 보여 준다. 2년 = 1년 × 2)
+  // fix/ai-items2: 고른 렌탈 기간 (추가 렌탈·렌탈 가구의 값을 그 기간의 값으로 보여 준다. 2년 = 1년 × 1.5)
   const [termPick, setTermPick] = useState(s(values.rentalTerm));
   const [pick, setPick] = useState(() => initialPick(values, agencies));
   // 후보일: 기간을 바꿔도 고른 것을 기억해 둔다 (기간 밖이 된 날은 보내지 않는다)
@@ -749,10 +749,10 @@ const priceText = (p: number | null | undefined) => (p === null ? "상담" : p =
  * 2개 이상 고를 수 있는 품목은 고른 뒤 수량을 고른다. 기본·희망 가전과 겹치는 품목은 그 안내를 줄 아래에.
  */
 function AddonChecks({ group, picked, values, term, terms }: { group: AddonGroup; picked: string[]; values: RawForm; term: string; terms: Option[] }) {
-  // 고른 기간의 값 (기간을 아직 고르지 않았으면 1년 값). 2년 = 1년 × 2 (addons.ts addonPriceForTerm, 서버가 붙인 priceByTerm)
+  // 고른 기간의 값 (기간을 아직 고르지 않았으면 1년 값). 2년 = 1년 × 1.5 (addons.ts addonPriceForTerm, 서버가 붙인 priceByTerm)
   const shown = (it: AddonGroup["items"][number]) => (term && it.priceByTerm && Object.hasOwn(it.priceByTerm, term) ? it.priceByTerm[term] : it.price);
   const termLabel = terms.find((t) => t.id === term)?.label;
-  const mult = addonTermMultiplier(term);
+  const pct = addonTermPercent(term);
   const [on, setOn] = useState(() => new Set(picked.filter((id) => group.items.some((it) => it.id === id))));
   const toggle = (id: string, checked: boolean) =>
     setOn((prev) => {
@@ -769,10 +769,10 @@ function AddonChecks({ group, picked, values, term, terms }: { group: AddonGroup
       <Notes id={`addon-${group.id}-notes`} notes={group.notes} />
       <p className="hint addon-term" data-addon-term={term || "none"}>
         {term && termLabel
-          ? mult > 1
-            ? `${termLabel} 렌탈의 1개 값입니다 (1년 값의 ${mult}배).`
+          ? pct !== 100
+            ? `${termLabel} 렌탈의 1개 값입니다 (1년 값의 ${pct / 100}배, ${pct}%).`
             : `${termLabel} 렌탈의 1개 값입니다.`
-          : ["1년 렌탈의 1개 값입니다.", ...terms.filter((t) => addonTermMultiplier(t.id) > 1).map((t) => `${t.label} 렌탈은 1년 값의 ${addonTermMultiplier(t.id)}배입니다.`)].join(" ")}
+          : ["1년 렌탈의 1개 값입니다.", ...terms.filter((t) => addonTermPercent(t.id) !== 100).map((t) => `${t.label} 렌탈은 1년 값의 ${percentRateText(addonTermPercent(t.id))}입니다.`)].join(" ")}
       </p>
       <ul className="addon-list">
         {group.items.map((it) => {

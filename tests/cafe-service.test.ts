@@ -6,7 +6,7 @@ import { FAQ_GEN_MARKER, kakaoReply } from "../src/lib/ai/kakao-reply";
 import { faqForPrompt, fillFaq, numberTokens } from "../src/lib/ai/knowledge";
 import { checkAnswer, HANDOFF_TEXT } from "../src/lib/ai/policy";
 import { readCombo } from "../src/lib/ai/combo";
-import { readItemsAsk } from "../src/lib/ai/items";
+import { isTermPriceAsk, readItemsAsk } from "../src/lib/ai/items";
 import { DEFAULT_PRICES, type PriceSettings } from "../src/lib/estimate";
 import { isJudge, startFakeLlm, type FakeRequest } from "./fake-llm";
 
@@ -15,7 +15,7 @@ import { isJudge, startFakeLlm, type FakeRequest } from "./fake-llm";
  * - 대표의 물음 10개가 FAQ 의 고르기 길(AI 가 번호를 고름)로 가고, 고른 줄이 바른 내용으로 손님에게 간다
  * - 값은 /admin/prices 의 값(loadPrices → deps.prices)에서 채운다 (게시글의 값을 손으로 쓰지 않았다)
  * - 게시글의 연락처(카카오 ID·오픈채팅)·예전 연장의 문장은 넣지 않았다 (연장의 % 는 fix/term-pricing 이 정한다: 여기서는 % 를 정해 두지 않고 게시글의 문장만 본다)
- * - 대표의 답(12/02 두 번째): 상담 시간 09:00~17:00, 계단 2층 2,000엔·3~4층 3,000엔·5층 4,000엔, 구매 중고 시세 80~90%·자전거 처음 렌탈 가격
+ * - 대표의 답(12/02 두 번째): 상담 시간 09:00~17:00, 계단 2층 2,000엔·3~4층 3,000엔·5층 4,000엔, 구매 중고 시세 80~90%·자전거 1년 렌탈 가격
  */
 const RAW = readFileSync(path.resolve(import.meta.dirname, "..", "content/ai/faq-ko.md"), "utf8");
 const NOTE = "세금 별도이며 시기·지역·층수·옵션 등 조건에 따라 달라질 수 있어, 최종 금액은 상담으로 확정됩니다.";
@@ -77,8 +77,18 @@ describe("새 줄 (렌탈 상품 안내)", () => {
     }
   });
 
-  it("새 줄에는 엔·% 금액이 없다 (값은 /admin/prices 의 값이 든 위의 줄들이 말한다)", () => {
-    for (const e of NEW_LINES) expect(numberTokens(e).filter((t) => /(엔|%)$/.test(t)), e.slice(0, 30)).toEqual([]);
+  it("새 줄에는 엔·% 금액이 없다 (값은 /admin/prices 의 값이 든 위의 줄들이 말한다). 자전거 구매만 1년 렌탈 가격 (20인치 = /admin/prices 의 값, 대표 12/02)", () => {
+    for (const e of NEW_LINES.filter((x) => !x.startsWith("자전거 구매:"))) expect(numberTokens(e).filter((t) => /(엔|%)$/.test(t)), e.slice(0, 30)).toEqual([]);
+    const bike = NEW_LINES.find((x) => x.startsWith("자전거 구매:"))!;
+    // 관리 화면의 자전거 값(PRICES.bicycle = 11,000엔)이 들어가고, 26·27인치는 자전거 렌탈 줄과 같은 값
+    expect(numberTokens(bike).filter((t) => /(엔|%)$/.test(t)).sort()).toEqual(["11000엔", "15000엔", "18000엔"]);
+    const rent = ENTRIES.find((x) => x.startsWith("자전거 렌탈(1년)"))!;
+    for (const y of ["20인치 11,000엔", "26인치 15,000엔", "27인치 18,000엔"]) {
+      expect(bike).toContain(y);
+      expect(rent).toContain(y);
+    }
+    expect(bike).toContain("2년으로 렌탈하셨어도 구매 가격은 1년 렌탈 가격과 같습니다");
+    expect(bike).toContain("본사 재고가 부족하면 어려울 수");
   });
 
   it("게시글의 연락처·예전 연장의 문장은 넣지 않았다", () => {
@@ -119,11 +129,11 @@ describe("새 줄 (렌탈 상품 안내)", () => {
     expect(faqForPrompt(RAW)).not.toMatch(/5층 3,000엔/);
   });
 
-  it("구매: 가전·가구·바닥 카펫 중고 시세 80~90%(시세는 클린케어가 조사), 자전거 처음 렌탈 가격, 재고 부족 시 어려움", () => {
+  it("구매: 가전·가구·바닥 카펫 중고 시세 80~90%(시세는 클린케어가 조사), 자전거 1년 렌탈 가격, 재고 부족 시 어려움", () => {
     const l = ENTRIES.filter((e) => e.includes("구매를 원하시면"));
     expect(l).toHaveLength(1);
     expect(numberTokens(l[0]).filter((t) => /엔$/.test(t))).toEqual([]);
-    for (const w of ["바닥 보호 카펫 포함", "현재 중고 시세의 80~90% 가격", "시세는 클린케어가 조사해서 안내", "자전거 렌탈은 처음 렌탈 가격으로 구매", "본사 재고가 부족하면 구매가 어려울 수"]) expect(l[0]).toContain(w);
+    for (const w of ["바닥 보호 카펫 포함", "현재 중고 시세의 80~90% 가격", "시세는 클린케어가 조사해서 안내", "자전거 렌탈은 1년 렌탈 가격으로 구매하실 수 있습니다(2년으로 렌탈하셨어도 1년 렌탈 가격)", "본사 재고가 부족하면 구매가 어려울 수"]) expect(l[0]).toContain(w);
   });
 });
 
@@ -133,8 +143,24 @@ const CASES2: { q: string; line: RegExp; want: string[] }[] = [
   { q: "3층이고 엘리베이터 없어요", line: /^계단\(엘리베이터가/, want: ["3~4층 3,000엔"] },
   { q: "5층 계단 얼마?", line: /^계단\(엘리베이터가/, want: ["5층 4,000엔"] },
   { q: "렌탈 끝나고 사고 싶어요", line: /^가전렌탈·가구렌탈 종료 후 구매/, want: ["현재 중고 시세의 80~90% 가격"] },
-  { q: "자전거 사고 싶어요", line: /^자전거 구매:/, want: ["처음 렌탈 가격으로 사실 수 있으며", "렌탈 없이 자전거만 사시는 것은 담당자가 확인"] }, // 3090 이 자전거 값의 줄을 골라 「구매 안내가 없다」 고 써서 줄을 따로 두었다
+  { q: "자전거 사고 싶어요", line: /^자전거 구매:/, want: ["1년 렌탈 가격으로 사실 수 있으며", "20인치 11,000엔", "2년으로 렌탈하셨어도 구매 가격은 1년 렌탈 가격과 같습니다", "렌탈 없이 자전거만 사시는 것은 담당자가 확인"] }, // 3090 이 자전거 값의 줄을 골라 「구매 안내가 없다」 고 써서 줄을 따로 두었다
 ];
+
+describe("2년과 자전거 구매 (대표 12/02: 자전거 구매 = 1년 렌탈 가격, 2년으로 렌탈해도 같음)", () => {
+  it.each(["2년 쓰고 자전거 사면 얼마?", "2년 렌탈하고 자전거 사고 싶은데 얼마예요?", "2년 뒤에 자전거 살 수 있어요? 가격은요?"])("「%s」 는 2년 값의 물음이 아니다 (정해진 2년의 글로 가지 않는다)", (q) => {
+    expect(isTermPriceAsk(q)).toBe(false);
+    expect(readItemsAsk(q, FAQ, null, PRICES)).toBeNull();
+  });
+  it.each(["2년이면 얼마예요?", "2년 렌탈은 얼마예요?", "자전거 2년 렌탈 얼마?"])("「%s」 는 지금처럼 2년 값의 물음", (q) => {
+    expect(isTermPriceAsk(q)).toBe(true);
+  });
+  it("「2년 쓰고 자전거 사면 얼마?」 → 자전거 구매 줄 (1년 렌탈 가격, AI 의 답이 1.5배를 말하지 않아도 2년의 글로 바꾸지 않는다)", async () => {
+    const f = await fake(/^자전거 구매:/, null);
+    closers.push(f.close);
+    const r = await kakaoReply("2년 쓰고 자전거 사면 얼마?", { llm: { baseUrl: f.baseUrl, model: "m", apiKey: null, timeoutMs: 2000 }, faq: () => FAQ, prices: PRICES });
+    expect(r.kind === "answer" && r.text).toMatch(/^자전거 구매: [^]*20인치 11,000엔[^]*2년으로 렌탈하셨어도 구매 가격은 1년 렌탈 가격과 같습니다/);
+  });
+});
 
 describe("대표의 답의 새 물음 5 개 → 카카오 답 (가짜 AI)", () => {
   it.each(CASES2.map((c) => [c.q, c] as const))("%s", async (_q, c) => {

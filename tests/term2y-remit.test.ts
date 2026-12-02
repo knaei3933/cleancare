@@ -26,7 +26,7 @@ describe("견적의 렌탈 기간 선택지", () => {
     const { choices, appTermId } = termChoicesFor("2y", opts, DEFAULT_PRICES);
     expect(appTermId).toBe("2y");
     expect(choices.map((c) => c.id)).toEqual(["2y"]);
-    expect(choices[0].prices.base).toEqual({ non_affiliate: 67500, affiliate: 60000, affiliate_review: null });
+    expect(choices[0].prices.base).toEqual({ non_affiliate: 67500, affiliate: 60000, affiliate_review: 57000 }); // 1년 × 1.5 (대표 12/02)
   });
 
   it("1년 신청: 1년만 (2년 줄이 섞이지 않는다)", () => {
@@ -42,11 +42,12 @@ describe("견적의 렌탈 기간 선택지", () => {
     expect(choices.map((c) => c.id)).toEqual(["1y", "2y"]);
   });
 
-  it("/admin/prices 에 넣은 2년 제휴＋후기·용량 업이 선택지에 나온다", () => {
-    const p = mergePrices({ terms: { "2y": { base: { affiliate_review: 57000 }, upgradeWasher: 12000, upgradeFridge: 13000 } } });
+  it("/admin/prices 의 1년 제휴＋후기·용량 업 × 1.5 가 2년의 선택지에 나온다 (대표 12/02)", () => {
+    const p = mergePrices({ terms: { "1y": { base: { affiliate_review: 40000 }, upgradeWasher: 8000, upgradeFridge: 9000 } } });
     const c = termChoicesFor("2y", opts, p).choices[0];
-    expect(c.prices.base.affiliate_review).toBe(57000);
+    expect(c.prices.base.affiliate_review).toBe(60000);
     expect(upgradeRow("upgradeWasher", c)).toEqual({ label: "용량 업 (유료): 세탁기 6~7kg (2년)", amount: "12000", check: false });
+    expect(upgradeRow("upgradeFridge", c)).toEqual({ label: "용량 업 (유료): 냉장고 140~170L (2년)", amount: "13500", check: false });
   });
 
   it("견적 줄의 이름에서 기간을 찾는다 (예전 신청을 2년으로 보낸 뒤 고칠 때). 없으면 1년", () => {
@@ -61,10 +62,10 @@ describe("기간·종류를 바꾸면 줄이 바뀐다", () => {
   const all = termChoicesFor("", opts, DEFAULT_PRICES).choices;
   const [y1, y2] = all as [TermChoice, TermChoice];
 
-  it("2년 신청에서 제휴＋후기(가격표에 없음)를 고르면 0엔 + 확인 필요, 제휴는 60,000", () => {
+  it("2년 신청에서 제휴＋후기를 고르면 57,000 (1년 38,000 × 1.5), 제휴는 60,000", () => {
     const rows = rowsOf(draftEstimate(savedData({ rentalTerm: "2y", wantsDiscount: "no" }), opts, DEFAULT_PRICES).lines);
     const ar = retargetRows(rows, { term: y2, tier: "non_affiliate" }, { term: y2, tier: "affiliate_review" });
-    expect(ar[0]).toEqual({ label: baseLabel("affiliate_review", "2년"), amount: "0", check: true });
+    expect(ar[0]).toEqual({ label: baseLabel("affiliate_review", "2년"), amount: "57000", check: false });
     const af = retargetRows(rows, { term: y2, tier: "non_affiliate" }, { term: y2, tier: "affiliate" });
     expect(af[0]).toEqual({ label: baseLabel("affiliate", "2년"), amount: "60000", check: false });
   });
@@ -76,8 +77,8 @@ describe("기간·종류를 바꾸면 줄이 바뀐다", () => {
     const out = retargetRows(rows, { term: y1, tier: "non_affiliate" }, { term: y2, tier: "non_affiliate" });
     expect(out[0]).toEqual({ label: baseLabel("non_affiliate", "2년"), amount: "67500", check: false });
     expect(out.filter((r) => r.label.startsWith("용량 업"))).toEqual([
-      { label: "용량 업 (유료): 세탁기 6~7kg (2년)", amount: "0", check: true },
-      { label: "용량 업 (유료): 냉장고 140~170L (2년)", amount: "0", check: true },
+      { label: "용량 업 (유료): 세탁기 6~7kg (2년)", amount: "10500", check: false },
+      { label: "용량 업 (유료): 냉장고 140~170L (2년)", amount: "10500", check: false },
     ]);
     // 다시 1년으로: 1년 요금, 확인은 끝 (대표가 기간을 골랐다)
     const back = retargetRows(out, { term: y2, tier: "non_affiliate" }, { term: y1, tier: "non_affiliate" });
@@ -119,7 +120,6 @@ describe("견적 보내기: 신청의 기간과 다른 기간은 서버가 거�
     const r = await t.svc.submit(sampleForm());
     if (!r.ok) throw new Error(r.message);
     await t.db.query(`update applications set data = data - 'rentalTerm' where id = $1`, [r.id]);
-    await savePrices(t.db, mergePrices({ terms: { "2y": { base: { affiliate_review: 57000 } } } }));
     expect(await t.svc.saveEstimate(r.id, 0, { tier: "affiliate_review", term: "2y", lines: [{ label: baseLabel("affiliate_review", "2년"), amount: 57000 }] })).toEqual({ ok: true, version: 1 });
     expect((await t.svc.agreeEstimate(r.token, 1)).ok).toBe(true);
     const v = (await t.svc.getForAdmin(r.id))!;

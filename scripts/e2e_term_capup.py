@@ -153,7 +153,8 @@ with sync_playwright() as p:
     r = rows(a)
     check("견적(2년): 기본 요금 67,500 · 라벨 2년", r[0][0].startswith("기본 가전렌탈 2년 (비제휴)") and r[0][1] == "67500" and not r[0][2], str(r[:1]))
     ups = [x for x in r if x[0].startswith("용량 업")]
-    check("견적(2년): 용량 업 2줄 (유료), 2년 금액은 가격표에 없어 0엔 + 확인 필요", len(ups) == 2 and all("유료" in x[0] and x[1] == "0" and x[2] for x in ups), str(ups))
+    # 대표 12/02: 2년 = 1년 × 1.5 → 용량 업 2년 = 7,000 × 1.5 = 10,500 (확인 필요 없음)
+    check("견적(2년): 용량 업 2줄 (유료), 1년 7,000 × 1.5 = 10,500 (확인 필요 없음)", len(ups) == 2 and all("유료" in x[0] and x[1] == "10500" and not x[2] for x in ups), str(ups))
     check("견적(2년): 패널에 렌탈 기간 2년", "2년" in (a.locator(".estimate-term").text_content() or ""))
     shot(a, "tc_05_admin_estimate_2y.png")
 
@@ -185,11 +186,12 @@ with sync_playwright() as p:
     cal = a.locator("main").text_content() or ""
     check("캘린더: 설명에 '렌탈 기간: 1년'", "렌탈 기간: 1년" in cal, cal[:200])
 
-    # ── 3. 가격 설정: 기간마다, 비우면 가격표에 없음
+    # ── 3. 가격 설정: 1년만 넣는다 (대표 12/02: 2년은 1년 × 1.5 로 계산, 2년의 칸은 없다)
     a.goto(f"{BASE}/admin/prices")
-    check("가격: 2년 제휴＋후기는 비어 있음 (가격표에 없음)", a.input_value("#price-term\\.2y\\.base\\.affiliate_review") == "" and a.input_value("#price-term\\.2y\\.base\\.non_affiliate") == "67500")
-    a.fill("#price-term\\.2y\\.upgradeWasher", "9,000")
-    a.fill("#price-term\\.2y\\.upgradeFridge", "9000")
+    check("가격: 2년의 칸이 없고 1년 제휴＋후기는 38,000", a.locator("[id^='price-term.2y.']").count() == 0 and a.input_value("#price-term\\.1y\\.base\\.affiliate_review") == "38000")
+    check("가격: 「1년 값 × 1.5」 의 안내가 보인다", "1년 값 × 1.5" in (a.locator("main").text_content() or ""))
+    a.fill("#price-term\\.1y\\.upgradeWasher", "8,000")
+    a.fill("#price-term\\.1y\\.upgradeFridge", "8000")
     a.click(".price-form button.primary")
     a.wait_for_selector(".price-form .banner-ok")
     shot(a, "tc_08_admin_prices.png")
@@ -202,7 +204,7 @@ with sync_playwright() as p:
     submit(c3)
     open_admin("가상 새가격손님")
     ups = [x for x in rows(a) if x[0].startswith("용량 업")]
-    check("가격: 넣은 2년 용량 업 9,000 이 새 초안에 (확인 필요 없음)", [x[1] for x in ups] == ["9000", "9000"] and not any(x[2] for x in ups), str(ups))
+    check("가격: 1년 용량 업 8,000 → 새 2년 초안에 12,000 (× 1.5, 확인 필요 없음)", [x[1] for x in ups] == ["12000", "12000"] and not any(x[2] for x in ups), str(ups))
 
     # /my: 2년 고객
     m2 = phone("192.0.2.46").new_page()

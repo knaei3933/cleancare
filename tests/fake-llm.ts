@@ -15,9 +15,11 @@ export async function startFakeLlm(reply: (req: FakeRequest) => FakeReply) {
   const requests: FakeRequest[] = [];
   const sockets = new Set<import("node:net").Socket>();
   const server = http.createServer((req, res) => {
-    let raw = "";
-    req.on("data", (c) => (raw += c));
+    // 조각(Buffer)을 모아 한 번에 UTF-8 로 읽는다 (조각마다 글로 바꾸면 경계에 걸린 한글이 깨진다: 「바���보호카펫」)
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
       let body: any = null;
       try {
         body = JSON.parse(raw);

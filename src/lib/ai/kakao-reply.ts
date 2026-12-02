@@ -6,7 +6,7 @@ import { answerIssues, checkAnswer, HANDOFF_TEXT, JUDGE_MARKER, judgeSaysNo, own
 import { REPLY_DEADLINE_MS, type ReplyDeps, type ReplyResult } from "./reply";
 import { judgeExampleLines } from "./judge-examples";
 import { hasTotals, isItemName, readCombo, TAX_NOTE, UNIT_ONLY_NOTE, type Combo } from "./combo";
-import { hasTermRule, isTermPriceAsk, readItemsAsk, termText } from "./items";
+import { hasTermRule, isTermPriceAsk, readExtensionAsk, readItemsAsk, termText } from "./items";
 import { DEFAULT_PRICES } from "../estimate";
 
 /**
@@ -867,8 +867,8 @@ export async function kakaoReply(
   deps: ReplyDeps,
   opts: { signal?: AbortSignal; budgetMs?: number; onPick?: (pick: FaqPick) => void; onStep?: (step: KakaoStep) => void; onCause?: (code: string) => void } = {},
 ): Promise<ReplyResult> {
-  // fix/ai-items2 (대표 12/02): 2년의 값을 묻는 물음에 AI 가 답했는데 「2배」 의 한마디와 금액이 없으면 정해진 2년의 글로 (cause TERM_RULE).
-  // 서버가 만든 글(목록·품목 하나·조합·2년의 글)은 그대로 (조합은 comboReply 가 2배의 한마디를 붙인다)
+  // 대표 12/02: 2년의 값을 묻는 물음에 AI 가 답했는데 「1.5배(150%)」 의 한마디와 금액이 없으면 정해진 2년의 글로 (cause TERM_RULE).
+  // 서버가 만든 글(목록·품목 하나·조합·2년의 글·연장의 글)은 그대로 (조합은 comboReply 가 비율의 한마디를 붙인다)
   let shape: FaqPick["shape"] | undefined;
   const r = await kakaoReplyCore(customerText, deps, { ...opts, onPick: (p) => ((shape = p.shape), opts.onPick?.(p)) });
   if (r.kind !== "answer" || shape === "items" || shape === "combo" || !isTermPriceAsk(customerText) || hasTermRule(r.text)) return r;
@@ -908,6 +908,13 @@ async function kakaoReplyCore(
       faqText = deps.faq();
     } catch {
       faqText = null;
+    }
+    // 대표 12/02: 렌탈 연장의 값 (1년 80%·6개월 50%·1개월 10%) → AI 를 거치지 않고 정해진 글 (조합의 계산보다 먼저: 연장은 1년 값이 아니다)
+    const ext = faqText ? readExtensionAsk(customerText, faqText, deps.prices) : null;
+    if (ext) {
+      step("faq");
+      opts.onPick?.({ shape: "items" });
+      return { kind: "answer", text: ext.text };
     }
     const combo = faqText ? readCombo(customerText, faqText, deps.prices) : null;
     if (combo && faqText) {
@@ -1037,7 +1044,7 @@ async function comboReply(
     if (!draft) return fallback("COMBO_UNITS");
   }
   // "세금 별도"·"세금이 별도"·"세금은 별도" 모두 (12/01 의 3090: "세금이 별도이며 …" 에 같은 문장을 또 붙였다)
-  // fix/ai-items2: 2년의 조합은 「1년 금액의 2배」 의 한마디를 (없으면) 세금의 문장 앞에
+  // 2년의 조합은 「1년 금액의 1.5배(150%)」 의 한마디를 (없으면) 세금의 문장 앞에
   if (combo.termNote && !hasTermRule(draft)) draft = `${draft} ${combo.termNote}`;
   if (!/세금(이|은|는)?별도/.test(compactKey(draft))) draft = `${draft} ${TAX_NOTE}`;
   const checked = checkFaqGen(draft, m);

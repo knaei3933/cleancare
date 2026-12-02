@@ -171,20 +171,28 @@ describe("FAQ 의 금액 = 가이드의 금액 (가이드의 표에서 읽은 �
   });
 
   it("FAQ 의 엔 금액은 모두 가이드에 있는 금액이다 (가이드에 없는 수를 만들지 않았다)", () => {
-    const guideYen = new Set<number>([...Object.values(A.base).flat(), ...Object.values(A.rows).flat(), ...Object.values(A.floorCarpet), A.cushion, ...A.priceInquiry]);
+    // 대표 12/02: 연장의 예는 가이드의 가전렌탈 1년(비제휴)의 80%·50%·10% (1엔 미만 버림)
+    const ext = [80, 50, 10].map((p) => Math.floor((A.base["비제휴 1년"][0] * p) / 100));
+    // 대표 12/02: 2년 = 1년 × 1.5 (제휴+후기 57,000·세금 포함 62,700, 용량 업 10,500)
+    const fr2 = (A.base["제휴+후기 1년"][0] * 3) / 2;
+    ext.push(fr2, fr2 + Math.floor(fr2 / 10), (A.rows["세탁기6~7kg 업그레이드"][0] * 3) / 2, (A.rows["냉장고140~170L 업그레이드"][0] * 3) / 2);
+    const guideYen = new Set<number>([...Object.values(A.base).flat(), ...Object.values(A.rows).flat(), ...Object.values(A.floorCarpet), A.cushion, ...A.priceInquiry, ...ext]);
     const faqYen = numberTokens(faqForPrompt(FAQ)).filter((t) => /엔$/.test(t)).map((t) => Number(t.replace(/엔$/, "")));
     expect(faqYen.length).toBeGreaterThan(50);
     for (const n of faqYen) expect(guideYen.has(n), yen(n)).toBe(true);
   });
 
-  it("FAQ 의 % 는 가이드의 10%(세금)·80%(연장) 뿐, 10% 는 세금 포함의 끝 문장에만 (REVIEW-kakao-faq M1: 구매·연체의 % 는 뺐다)", () => {
+  it("FAQ 의 % 는 가이드의 10%(세금)·80%(연장) + 대표 12/02 의 연장 규칙(100%·180%·50%·1개월 10%) 뿐. 10% 는 세금 포함의 끝 문장과 연장의 줄에만 (REVIEW-kakao-faq M1: 구매·연체의 % 는 뺐다)", () => {
     const pct = new Set(numberTokens(faqForPrompt(FAQ).replace(/(\d+)\s*~\s*(\d+)\s*%/g, "$1%~$2%")).filter((t) => t.endsWith("%")));
-    // fix/cafe-service: 대표의 답(12/02)으로 연체료 10%·렌탈 후 구매 80~90% 가 더해졌다 (90% 는 구매 줄에만)
-    expect([...pct].sort()).toEqual([...A.percent.map((n) => `${n}%`), "90%"].sort());
-    for (const e of ENTRIES.filter((x) => /90%/.test(x))) expect(e, e.slice(0, 20)).toMatch(/^가전렌탈·가구렌탈 종료 후 구매를 원하시면/);
-    // fix/cafe-service: 연체료의 10% (게시글, 대표 12/02 의 1개월 10% 와 같다) 는 연체료 줄에만
-    for (const e of ENTRIES.filter((x) => x.includes("10%"))) expect(e, e.slice(0, 20)).toMatch(/세금 포함 금액은 세금 별도 금액에 세금 10%를 더한 금액이며|^가전렌탈·가구렌탈·자전거 렌탈의 연체료는 기존 안내 기준으로 연체 1개월마다 초기 렌탈 금액의 10%이며/);
-    for (const e of ENTRIES.filter((x) => x.includes("80%"))) expect(e, e.slice(0, 20)).toMatch(/^가전렌탈·가구렌탈\(1년\)의 연장은 기존 안내 기준으로/);
+    // 대표 12/02: 연장 규칙(100%·180%·50%·230%·1개월 10%) + fix/cafe-service 의 연체료 10%·렌탈 후 구매 80~90%
+    expect([...pct].sort()).toEqual([...new Set([...A.percent, 100, 180, 50, 230, 90])].map((n) => `${n}%`).sort());
+    const EXT = /^가전렌탈·가구렌탈\(1년\)의 연장은 처음 1년 렌탈 요금을 100%로 하여 80%로 1년 더/;
+    const LATE = /^가전렌탈·가구렌탈·자전거 렌탈의 연체료는 기존 안내 기준으로 연체 1개월마다 초기 렌탈 금액의 10%이며/;
+    const BUY = /^가전렌탈·가구렌탈 종료 후 구매를 원하시면/;
+    for (const e of ENTRIES.filter((x) => x.includes("10%"))) expect(e, e.slice(0, 20)).toMatch(EXT.test(e) ? /1개월씩 연장은 1개월에 10%/ : LATE.test(e) ? LATE : /세금 포함 금액은 세금 별도 금액에 세금 10%를 더한 금액이며/);
+    // 「80~90%」 는 (?<!\d)80% 에 걸리지 않는다 (구매의 줄)
+    for (const e of ENTRIES.filter((x) => /(?<!\d)(80|50|100|180|230)%/.test(x))) expect(e, e.slice(0, 20)).toMatch(EXT);
+    for (const e of ENTRIES.filter((x) => /90%/.test(x))) expect(e, e.slice(0, 20)).toMatch(BUY);
   });
 });
 
@@ -192,11 +200,12 @@ describe("금액을 말하지 않는 것 (가이드 2·4·5·6장)", () => {
   const noYen = (e: string) => numberTokens(e).filter((t) => /엔$/.test(t));
   it.each([
     // 계단 요금은 대표의 답(2026-12-02, 게시글 1364 의 표)으로 금액이 있다 → 아래의 따로 된 시험. 시외·주차·긴급 회수는 개별 견적 그대로
-    ["제휴 2년+후기 (1장: 임의 계산하지 않음)", "가전렌탈 2년의", /후기 조건을 적용받는 2년 요금은 확인 후 안내/],
-    // 대표의 결정 (2026-12-02)이 가이드 3장(2배로 산정하지 않음)을 바꿨다: 2년 = 1년 × 2, 상담 품목은 2년도 상담
-    ["추가렌탈·가구의 2년 (대표 12/02: 1년 × 2)", "추가렌탈·가구렌탈의 2년 렌탈 요금은", /1년 안내 기준 금액의 2배이며, 에어컨처럼 금액이 상담인 품목은 2년도 상담/],
+    // 대표의 결정 (2026-12-02): 가이드 1장의 「제휴 2년+후기는 임의 계산하지 않음」 을 바꿨다 → 1년 × 1.5 (57,000엔)
+    ["제휴 2년+후기 (대표 12/02: 1년 × 1.5)", "가전렌탈 2년의", /후기 조건을 적용받으면 57,000엔\(세금 포함 62,700엔\)[^.]*2년 요금은 1년 금액의 1\.5배입니다/],
+    // 대표의 결정 (2026-12-02)이 가이드 3장을 바꿨다: 2년 = 1년 × 1.5 (150%), 상담 품목은 2년도 상담
+    ["추가렌탈·가구의 2년 (대표 12/02: 1년 × 1.5)", "추가렌탈·가구렌탈의 2년 렌탈 요금은", /1년 안내 기준 금액의 1\.5배이며, 에어컨처럼 금액이 상담인 품목은 2년도 상담/],
     ["승인 후 취소·수수료·환불·중도 해약 (6장)", "승인 후 취소", /승인 후 취소, 취소 수수료, 환불, 중도 해약, 위약금은 정해진 금액이 없어 담당자가 확인한 뒤 안내/],
-    ["렌탈 후 구매 (대표 12/02: 중고 시세 80~90%·자전거 처음 렌탈 가격, 최종 금액은 담당자 확인)", "구매를 원하시면", /최종 구매 금액과 소유권이 넘어가는 시점을 담당자가 확인 후 안내/],
+    ["렌탈 후 구매 (대표 12/02: 중고 시세 80~90%·자전거 1년 렌탈 가격, 최종 금액은 담당자 확인)", "구매를 원하시면", /최종 구매 금액과 소유권이 넘어가는 시점을 담당자가 확인 후 안내/],
     ["연체료 (게시글의 1개월 10%, 청구 금액은 담당자 확인. fix/cafe-service)", "연체료", /초기 렌탈 금액의 10%이며, 실제 청구 금액은 담당자가 확인 후 안내/],
     ["중고 3종 세트 (5장)", "3종 세트 판매(", /확인한 뒤 금액을 안내/],
     ["에어컨 청소 (5장)", "에어컨 청소는", /확인한 뒤 금액을 안내/],
@@ -208,8 +217,9 @@ describe("금액을 말하지 않는 것 (가이드 2·4·5·6장)", () => {
     if (key !== "가전렌탈 2년의") expect(noYen(e), key).toEqual([]);
   });
 
-  it("2년 줄의 금액은 가이드 1장의 4 금액뿐 (제휴 2년+후기의 수를 만들지 않았다)", () => {
-    const want = ["비제휴 2년", "제휴 2년"].flatMap((k) => baseOf(k)).sort();
+  it("2년 줄의 금액은 가이드 1장의 4 금액 + 제휴 2년+후기 (1년 × 1.5, 대표 12/02)", () => {
+    const fr = baseOf("제휴+후기 1년")[0] * 1.5;
+    const want = [...["비제휴 2년", "제휴 2년"].flatMap((k) => baseOf(k)), fr, Math.round(fr * 1.1)].sort();
     expect(noYen(entry("가전렌탈 2년의")).map((t) => Number(t.replace(/엔$/, ""))).sort()).toEqual(want);
   });
 
@@ -219,7 +229,9 @@ describe("금액을 말하지 않는 것 (가이드 2·4·5·6장)", () => {
     expect(e).toContain("따로 더 빼지 않습니다");
     // 45,000-5,000·40,000-5,000·38,000-… 같은 계산한 금액이 FAQ 에 없다
     const all = new Set(numberTokens(faqForPrompt(FAQ)));
-    for (const n of ["35000엔", "33000엔", "31000엔", "57000엔", "55000엔"]) expect(all.has(n), n).toBe(false);
+    // 57,000엔은 제휴+후기 2년 (38,000 × 1.5, 대표 12/02) 으로 가전렌탈 2년의 줄에만 있다
+    for (const n of ["35000엔", "33000엔", "31000엔", "55000엔"]) expect(all.has(n), n).toBe(false);
+    expect(ENTRIES.filter((x) => x.includes("57,000엔")).map((x) => x.startsWith("가전렌탈 2년의"))).toEqual([true]);
   });
 
   it("계단 요금은 대표의 답(2026-12-02, 게시글 1364 의 표): 2층 2,000엔·3~4층 3,000엔·5층 4,000엔, 시외·주차·긴급 회수는 개별 견적", () => {

@@ -2,7 +2,7 @@ import type { Db } from "./db";
 import type { IntakeOptions } from "./config";
 import type { ApplicationData } from "./validation";
 import { stripControl } from "./text";
-import { ADDON_ID, ADDON_PRICING_TERM, QTY_MAX_LIMIT, addonTermMultiplier, allAddonItems, findAddon, overlapHit, requiresMissing } from "./addons";
+import { ADDON_ID, ADDON_PRICING_TERM, QTY_MAX_LIMIT, addonPriceForTerm, addonTermMultiplier, addonTermPercent, allAddonItems, percentOfYen, percentRateText, findAddon, overlapHit, requiresMissing } from "./addons";
 
 /**
  * 견적 (대표가 관리 화면에서 넣고, 고객이 /my 에서 동의한 뒤 대표가 승인한다).
@@ -24,7 +24,7 @@ export const TIER_LABEL: Record<Tier, string> = {
 
 /**
  * 렌탈 기간 하나의 요금 (세금 별도). null = 가격표에 없는 값 → 견적 초안은 0엔 + 확인 필요 (대표가 금액을 넣는다).
- * 가격표에 없는 2년 값(제휴＋후기, 옵션)은 1년 값에서 계산해 채우지 않는다 (대표가 정한다).
+ * 대표의 결정 (2026-12-02): 2년은 따로 적지 않고 1년 값 × 1.5 (termPrices 가 계산. addons.ts addonTermPercent).
  */
 export type TermPrices = {
   /** 기본 가전렌탈. 기본 가전·희망 가전·배송·설치·회수 포함 */
@@ -45,7 +45,7 @@ export type PriceSettings = {
   bicycle: number;
   /**
    * 추가 렌탈·렌탈 가구의 1년 1개(1세트) 값 (세금 별도). 품목 id(설정 addonGroups) → 금액. null·없음 = 상담 / 미정 → 견적 초안은 0엔 + 확인 필요.
-   * 2년은 1년 값 × 2 (대표의 결정 2026-12-02, addons.ts addonTermMultiplier). 2년 값을 따로 두지 않는다 (1년 값에서 계산).
+   * 2년은 1년 값 × 1.5 (150%, 대표의 결정 2026-12-02, addons.ts addonTermPercent). 2년 값을 따로 두지 않는다 (1년 값에서 계산).
    */
   addons: Record<string, number | null>;
 };
@@ -57,8 +57,7 @@ export const DEFAULT_PRICES: PriceSettings = {
   taxRatePercent: 10,
   terms: {
     "1y": { base: { non_affiliate: 45000, affiliate: 40000, affiliate_review: 38000 }, upgradeWasher: 7000, upgradeFridge: 7000 },
-    // 2년: 가격표 1장의 비제휴·제휴만. 제휴＋후기 2년·용량 업 2년은 가격표에 없다 → 대표가 정해 /admin/prices 에 넣는다
-    "2y": { base: { non_affiliate: 67500, affiliate: 60000, affiliate_review: null }, upgradeWasher: null, upgradeFridge: null },
+    // 2년은 두지 않는다: 대표의 결정 (2026-12-02) 으로 1년 × 1.5 (termPrices). 가격표 1장의 비제휴 67,500·제휴 60,000 과 같다
   },
   floorSheet: 12000,
   bicycle: 10000,
@@ -105,9 +104,29 @@ export const DEFAULT_PRICES: PriceSettings = {
 
 const EMPTY_TERM: TermPrices = { base: { non_affiliate: null, affiliate: null, affiliate_review: null }, upgradeWasher: null, upgradeFridge: null };
 
-/** 기간의 요금 (설정에 없는 기간이면 모두 null) */
+/**
+ * 기간의 요금. 1년(100%)이 아닌 기간(2년 150%)은 1년 값 × 그 % (1엔 미만 버림, 1년이 null 이면 null).
+ * 저장된 설정에 2년 값이 있어도 쓰지 않는다 (대표의 결정 2026-12-02: 손으로 적지 않고 계산). 그 밖의 기간은 설정 그대로 (없으면 모두 null)
+ */
 export function termPrices(p: PriceSettings, termId: string): TermPrices {
-  return p.terms[termId] ?? EMPTY_TERM;
+  const pct = addonTermPercent(termId);
+  if (pct === 100 || termId === LEGACY_TERM) return p.terms[termId] ?? EMPTY_TERM;
+  const one = p.terms[LEGACY_TERM] ?? EMPTY_TERM;
+  const f = (v: number | null) => (v === null ? null : percentOfYen(v, pct));
+  return {
+    base: { non_affiliate: f(one.base.non_affiliate), affiliate: f(one.base.affiliate), affiliate_review: f(one.base.affiliate_review) },
+    upgradeWasher: f(one.upgradeWasher),
+    upgradeFridge: f(one.upgradeFridge),
+  };
+}
+/** 바닥 보호 시트·자전거의 그 기간의 값 (설정의 처음 값 = 1년. 2년은 × 1.5) */
+export function termExtraPrice(p: PriceSettings, key: "floorSheet" | "bicycle", termId: string): number {
+  return percentOfYen(p[key], addonTermPercent(termId));
+}
+/** 줄의 이름에 붙이는 계산의 표시 (1년이면 "") 예: " [2년: 1년 12,000엔 × 1.5]" */
+export function termCalcNote(termId: string, base: number): string {
+  const mult = addonTermMultiplier(termId);
+  return mult !== 1 ? ` [${termId === "2y" ? "2년" : termId}: 1년 ${yen(base)} × ${mult}]` : "";
 }
 
 /** 견적의 한 줄. check = 가격표만으로 정할 수 없어 대표가 확인해야 하는 줄 (확인하기 전에는 보낼 수 없다) */
@@ -170,9 +189,9 @@ export function draftEstimate(d: ApplicationData, opts: IntakeOptions, p: PriceS
   }
   if (d.floorSheet && d.floorSheet !== "none") {
     const fs = opts.floorSheet.find((x) => x.id === d.floorSheet)?.label ?? d.floorSheet;
-    lines.push({ label: label(`바닥 보호 시트 ${fs}`), amount: p.floorSheet, check: true });
+    lines.push({ label: label(`바닥 보호 시트 ${fs}${termCalcNote(termId, p.floorSheet)}`), amount: termExtraPrice(p, "floorSheet", termId), check: true });
   }
-  if (d.bicycle) lines.push({ label: "자전거 렌탈", amount: p.bicycle, check: true });
+  if (d.bicycle) lines.push({ label: `자전거 렌탈${termCalcNote(termId, p.bicycle)}`, amount: termExtraPrice(p, "bicycle", termId), check: true });
   const addon = addonLines(d, opts, p, termId);
   lines.push(...addon);
   const notice = termNoticeLine(d, termId, addon.length > 0);
@@ -196,10 +215,10 @@ export function addonLines(
   termId: string = LEGACY_TERM,
 ): EstimateLine[] {
   const picks = Array.isArray(d.addons) ? d.addons : [];
-  // 2년 = 1년 값 × 2 (대표 2026-12-02). 대표의 결정 (같은 날): 그 전의 신청(신청서가 2년에도 1년 값을 보여 줬다)도 × 2 로 계산하고,
+  // 2년 = 1년 값 × 1.5 (150%, 대표 2026-12-02). 대표의 결정 (같은 날): 그 전의 신청(신청서가 2년에도 1년 값을 보여 줬다)도 같은 규칙으로 계산하고,
   // 견적에서 손님에게 알린다 (termNoticeLine, draftEstimate 가 붙인다). 이미 보낸 견적·저장된 값은 바꾸지 않는다 (초안만 계산)
-  const mult = addonTermMultiplier(termId);
-  const termNote = (base: number) => (mult > 1 ? ` [${termId === "2y" ? "2년" : termId}: 1년 ${yen(base)} × ${mult}]` : "");
+  // 견적을 만들 때 계산한다 (migration 없음): 예전 2년 신청도 지금의 규칙. 저장된 견적의 줄은 그대로
+  const termNote = (base: number) => termCalcNote(termId, base);
   const order = allAddonItems(opts).map((x) => x.item.id);
   const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
   return [...picks]
@@ -212,7 +231,7 @@ export function addonLines(
       const name = `${hit?.group.label ?? "추가"}: ${hit?.item.label ?? pick.id}${qty > 1 ? ` ×${qty}` : ""}`;
       const base = Object.hasOwn(p.addons, pick.id) ? (p.addons[pick.id] ?? null) : null;
       if (!hit || base === null) return { label: clip(`${name} (상담·금액 미정)`), amount: 0, check: true };
-      const unit = base * mult;
+      const unit = addonPriceForTerm(base, termId) ?? 0;
       if (!qtyOk) return { label: clip(`${name}${termNote(base)} — 저장된 수량이 이상함, 수량 확인`), amount: unit, check: true };
       const each = `${qty > 1 ? ` (1개 ${yen(unit)})` : ""}${termNote(base)}`;
       const amount = unit * qty;
@@ -227,15 +246,15 @@ export function addonLines(
 }
 
 /**
- * 대표의 결정 (2026-12-02): 2년 = 1년 × 2 를 알리기 전의 신청(data.addonPricing 없음, 신청서가 2년에도 1년 값을 보여 줬다)의 2년 견적에
+ * 대표의 결정 (2026-12-02): 2년 = 1년 × 1.5 를 알리기 전의 신청(data.addonPricing 없음, 신청서가 2년에도 1년 값을 보여 줬다)의 2년 견적에
  * 붙이는 0엔 안내 줄. 관리 화면의 견적과 손님이 받는 견적(/my·카카오)에 그대로 보인다. 대표가 지워도 된다 (확인 필요 아님).
  * 추가 렌탈·렌탈 가구를 고르지 않았거나 1년이면 없음. 새 신청서로 보낸·고친 신청은 신청서에서 2년 값을 보았으므로 없음.
  */
 export const TERM_NOTICE_PREFIX = "안내:";
 export function termNoticeLine(d: Pick<ApplicationData, "addonPricing">, termId: string, hasAddonLines: boolean): EstimateLine | null {
-  const mult = addonTermMultiplier(termId);
-  if (mult <= 1 || !hasAddonLines || d.addonPricing === ADDON_PRICING_TERM) return null;
-  return { label: clip(`${TERM_NOTICE_PREFIX} ${termId === "2y" ? "2년" : termId} 렌탈의 추가 렌탈·렌탈 가구는 1년 가격의 ${mult}배로 안내드립니다`), amount: 0 };
+  const pct = addonTermPercent(termId);
+  if (pct === 100 || !hasAddonLines || d.addonPricing === ADDON_PRICING_TERM) return null;
+  return { label: clip(`${TERM_NOTICE_PREFIX} ${termId === "2y" ? "2년" : termId} 렌탈의 추가 렌탈·렌탈 가구는 1년 가격의 ${percentRateText(pct)}로 안내드립니다`), amount: 0 };
 }
 
 /** 용량 업 줄의 앞머리 (유료). 승인 화면이 "견적에 용량 업이 있는가"를 이 앞머리로 본다 */
@@ -421,20 +440,25 @@ export function mergePrices(v: unknown): PriceSettings {
 
 export type PriceField = { key: string; label: string; max: number; group: string; optional: boolean };
 
-/** /admin/prices 의 칸. 기간마다 기본 요금 3종·용량 업 2종 (비우면 '가격표에 없음'), 그리고 시트·자전거·소비세 */
+/**
+ * /admin/prices 의 칸. 1년(100%)의 기본 요금 3종·용량 업 2종 (비우면 '가격표에 없음'), 그리고 시트·자전거·소비세.
+ * 2년의 칸은 없다 (대표의 결정 2026-12-02: 1년 값 × 1.5 로 계산. termPrices)
+ */
 export function priceFields(opts: Pick<IntakeOptions, "rentalTerms" | "addonGroups">): PriceField[] {
   const out: PriceField[] = [];
-  for (const t of opts.rentalTerms) {
-    const g = `렌탈 ${t.label}`;
+  const derived = opts.rentalTerms.filter((t) => addonTermPercent(t.id) !== 100 && t.id !== LEGACY_TERM);
+  const derivedNote = derived.length ? ` (${derived.map((t) => `${t.label}은 × ${addonTermMultiplier(t.id)}`).join(", ")})` : "";
+  for (const t of opts.rentalTerms.filter((x) => !derived.includes(x))) {
+    const g = `렌탈 ${t.label}${t.id === LEGACY_TERM ? derivedNote : ""}`;
     for (const tier of TIERS) out.push({ key: `term.${t.id}.base.${tier}`, label: `기본 가전렌탈 ${t.label} · ${TIER_LABEL[tier]}`, max: AMOUNT_MAX, group: g, optional: true });
     out.push({ key: `term.${t.id}.upgradeWasher`, label: `용량 업 ${t.label}: 세탁기 6~7kg`, max: AMOUNT_MAX, group: g, optional: true });
     out.push({ key: `term.${t.id}.upgradeFridge`, label: `용량 업 ${t.label}: 냉장고 140~170L`, max: AMOUNT_MAX, group: g, optional: true });
   }
   for (const g of opts.addonGroups) {
-    for (const it of g.items) out.push({ key: `addon.${it.id}`, label: `${it.label} (1개)`, max: AMOUNT_MAX, group: `${g.label} (1년 값. 2년은 × 2)`, optional: true });
+    for (const it of g.items) out.push({ key: `addon.${it.id}`, label: `${it.label} (1개)`, max: AMOUNT_MAX, group: `${g.label} (1년 값. 2년은 × 1.5)`, optional: true });
   }
-  out.push({ key: "floorSheet", label: "바닥 보호 시트 (처음 값)", max: AMOUNT_MAX, group: "그 밖", optional: false });
-  out.push({ key: "bicycle", label: "자전거 (처음 값)", max: AMOUNT_MAX, group: "그 밖", optional: false });
+  out.push({ key: "floorSheet", label: `바닥 보호 시트 (처음 값, 1년)${derivedNote}`, max: AMOUNT_MAX, group: "그 밖", optional: false });
+  out.push({ key: "bicycle", label: `자전거 (처음 값, 1년)${derivedNote}`, max: AMOUNT_MAX, group: "그 밖", optional: false });
   out.push({ key: "taxRatePercent", label: "소비세 (%)", max: 100, group: "그 밖", optional: false });
   return out;
 }
@@ -450,11 +474,22 @@ export function readPriceField(p: PriceSettings, key: string): number | null {
   return (p as unknown as Record<string, number>)[key];
 }
 
-/** 관리 화면의 폼 → 설정. 하나라도 틀리면 저장하지 않는다. 기간의 칸은 비우면 null (가격표에 없음) */
-export function parsePriceForm(get: (k: string) => unknown, opts: Pick<IntakeOptions, "rentalTerms" | "addonGroups">): { ok: true; value: PriceSettings } | { ok: false; message: string } {
+/**
+ * 관리 화면의 폼 → 설정. 하나라도 틀리면 저장하지 않는다. 기간의 칸은 비우면 null (가격표에 없음).
+ * REVIEW2-term-pricing M1: 폼에 칸이 없는 기간(2년: 1년 × 1.5 로 계산)은 지금 저장된 값(current.terms)을 그대로 남긴다
+ * (null 로 덮어쓰지 않고, 저장된 것이 없으면 새로 만들지 않는다). 앞의 판으로 되돌려도 저장해 둔 2년 값·처음 값이 살아 있게.
+ */
+export function parsePriceForm(
+  get: (k: string) => unknown,
+  opts: Pick<IntakeOptions, "rentalTerms" | "addonGroups">,
+  current?: Pick<PriceSettings, "terms">,
+): { ok: true; value: PriceSettings } | { ok: false; message: string } {
   const p: PriceSettings = { ...structuredClone(DEFAULT_PRICES), terms: {} };
-  for (const t of opts.rentalTerms) p.terms[t.id] = structuredClone(EMPTY_TERM);
-  for (const f of priceFields(opts)) {
+  const fields = priceFields(opts);
+  const withFields = new Set(fields.map((f) => /^term\.([a-z0-9_]{1,20})\./.exec(f.key)?.[1]).filter((x): x is string => !!x));
+  for (const t of opts.rentalTerms) if (withFields.has(t.id)) p.terms[t.id] = structuredClone(EMPTY_TERM);
+  for (const [id, tp] of Object.entries(current?.terms ?? {})) if (!withFields.has(id) && TERM_ID.test(id)) p.terms[id] = structuredClone(tp);
+  for (const f of fields) {
     const v = get(f.key);
     const s = typeof v === "string" ? v.replace(/[,\s엔円%]/g, "") : "";
     let n: number | null;
