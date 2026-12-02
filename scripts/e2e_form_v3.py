@@ -25,6 +25,8 @@ LEGACY_FILE = os.path.join(OUT, "legacy-link.txt")
 start = date.today() + timedelta(days=4)
 end = start + timedelta(days=7)
 results = []
+# fix/partner-agents: migrate 가 넣는 제휴 부동산 (src/lib/partner-agencies.ts 와 같은 순서)
+PARTNER_AGENCIES = ["타이코부동산", "MK부동산", "하우버부동산", "아주르부동산", "민트부동산", "상선부동산", "데자이아부동산"]
 
 
 def check(name, cond, detail=""):
@@ -157,7 +159,7 @@ with sync_playwright() as p:
     USER = os.environ["ADMIN_USER"]
     PASS = os.environ["ADMIN_PASS"]
 
-    # ── 0. 대표가 부동산 목록을 만든다 (처음엔 비어 있음)
+    # ── 0. 대표가 부동산 목록에 더한다 (fix/partner-agents: 처음엔 제휴 부동산 7곳)
     a = pc("192.0.2.10").new_page()
     a.goto(f"{BASE}/admin/login")
     a.fill("#username", USER)
@@ -165,7 +167,7 @@ with sync_playwright() as p:
     a.click("button[type=submit]")
     a.wait_for_url(f"{BASE}/admin")
     a.goto(f"{BASE}/admin/agencies")
-    check("부동산 목록: 처음엔 비어 있음 (기타·직접만)", "비어 있습니다" in (a.locator("main").text_content() or ""))
+    check("부동산 목록: 처음엔 제휴 부동산 7곳", a.locator(".agency-list li").count() == len(PARTNER_AGENCIES))
     for nm in ["가상부동산 우메다점", "샘플하우징 신주쿠"]:
         a.fill("#agency-name", nm)
         a.click(".agency-add button.primary")
@@ -179,14 +181,14 @@ with sync_playwright() as p:
     a.wait_for_selector(".agency-list li:has-text('지울 가상부동산')")
     a.click(".agency-list li:has-text('지울 가상부동산') button")
     a.wait_for_selector(".agency-list li:has-text('지울 가상부동산')", state="detached")
-    check("부동산 목록: 지우기", a.locator(".agency-list li").count() == 2)
+    check("부동산 목록: 지우기", a.locator(".agency-list li").count() == len(PARTNER_AGENCIES) + 2)
     shot(a, "fv3_10_admin_agencies.png")
 
     # ── 1. 스마트폰: 처음 화면 (드롭다운·오토록·기본 가전)
     c = phone("192.0.2.1").new_page()
     c.goto(f"{BASE}/apply")
     opts = c.eval_on_selector_all("#realEstatePick option", "els => els.map(e => e.value)")
-    check("드롭다운: 목록 + 기타 + 직접 신청", opts == ["", "가상부동산 우메다점", "샘플하우징 신주쿠", "__other__", "__direct__"], str(opts))
+    check("드롭다운: 목록 + 기타 + 직접 신청", opts == ["", *PARTNER_AGENCIES, "가상부동산 우메다점", "샘플하우징 신주쿠", "__other__", "__direct__"], str(opts))
     # fix/faq-prices: 기본 가전은 1~4개 고른다 (4개 고정에서 바뀜). 처음에는 4개 고정이던 때의 4가지가 골라져 있다
     picked = c.eval_on_selector_all("[data-field=basicAppliances] input:checked", "els => els.map(e => e.value)")
     check("기본 가전: 처음에는 세탁기·냉장고·전자레인지·밥솥이 골라져 있다", sorted(picked) == sorted(["washer", "fridge", "microwave", "rice_cooker"]), str(picked))

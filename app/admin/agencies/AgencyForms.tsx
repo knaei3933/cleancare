@@ -32,7 +32,7 @@ export function AgencyForms({ agencies, max }: { agencies: Agency[]; max: number
         </div>
       </form>
       {agencies.length === 0 ? (
-        <p className="muted">아직 목록이 비어 있습니다. 고객의 드롭다운에는 &lsquo;기타 (목록에 없는 부동산)&rsquo;와 &lsquo;부동산 없이 직접 신청&rsquo;만 나옵니다.</p>
+        <p className="muted">아직 목록이 비어 있습니다. 고객의 드롭다운에는 &lsquo;기타 (직접 입력)&rsquo;와 &lsquo;부동산 없이 직접 신청&rsquo;만 나옵니다.</p>
       ) : (
         <ul className="agency-list">
           {agencies.map((a) => (

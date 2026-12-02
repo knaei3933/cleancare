@@ -525,7 +525,7 @@ function AutoLock({ value, error, optional }: { value: string; error?: string; o
 }
 
 /** 이용 부동산 (필수): 목록에서 고르기 / 기타(이름을 적음) / 부동산 없이 직접 신청 */
-function RealEstate({
+export function RealEstate({
   agencies,
   pick,
   setPick,
@@ -554,7 +554,7 @@ function RealEstate({
       >
         <option value="">골라 주세요</option>
         {agencies.length > 0 && (
-          <optgroup label="부동산">
+          <optgroup label="제휴 부동산">
             {agencies.map((a) => (
               <option key={a} value={a}>
                 {a}
@@ -562,7 +562,7 @@ function RealEstate({
             ))}
           </optgroup>
         )}
-        <option value={PICK_OTHER}>기타 (목록에 없는 부동산)</option>
+        <option value={PICK_OTHER}>기타 (직접 입력)</option>
         <option value={PICK_DIRECT}>부동산 없이 직접 신청</option>
       </select>
       {pickError && (
