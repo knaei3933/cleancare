@@ -72,7 +72,8 @@ def fill(page, name, term, upgrade=False, discount=False):
     page.fill("#roomNumber", "401")
     page.check("input[name=elevator][value=yes]", force=True)
     page.check("input[name=autoLock][value=unknown]", force=True)
-    page.select_option("#realEstatePick", "__direct__")
+    # fix/partner-agents: 제휴＋후기는 제휴 부동산을 고른 신청만 (대표 12/02). 할인 희망이면 제휴 부동산(migrate 가 넣는 첫 곳)을 고른다
+    page.select_option("#realEstatePick", "타이코부동산" if discount else "__direct__")
     page.fill("#kakaoId", "remit_demo_user")
     page.select_option("#entryType", "working_holiday")
     page.select_option("#serviceType", "fighting_rental")
