@@ -51,7 +51,7 @@ export function isGenericPriceQuestion(text: string): boolean {
  *   items=추가렌탈·가구렌탈의 목록·품목 하나의 값·목록에 없는 것을 서버가 값의 표로, fix/ai-items)
  * - faq: AI 가 고른 번호 (숫자일 때만, 0·범위 밖 포함)
  */
-export type FaqPick = { shape: "number" | "not_number" | "empty" | "price_overview" | "no_entries" | "off_topic" | "combo" | "items"; faq?: number };
+export type FaqPick = { shape: "number" | "not_number" | "empty" | "price_overview" | "no_entries" | "off_topic" | "combo" | "items" | "products"; faq?: number };
 
 /** AI 가 "청소·렌탈과 관계없는 이야기(날씨·잡담 등)" 라고 답할 때 쓰는 글자 (번호 대신) */
 export const OFF_TOPIC_PICK = "X";

@@ -6,6 +6,7 @@ import { answerIssues, checkAnswer, HANDOFF_TEXT, JUDGE_MARKER, judgeSaysNo, own
 import { REPLY_DEADLINE_MS, type ReplyDeps, type ReplyResult } from "./reply";
 import { judgeExampleLines } from "./judge-examples";
 import { hasTotals, isItemName, readCombo, TAX_NOTE, UNIT_ONLY_NOTE, type Combo } from "./combo";
+import { productReply } from "./products";
 import { hasTermRule, isTermPriceAsk, readExtensionAsk, readItemsAsk, termText } from "./items";
 import { DEFAULT_PRICES } from "../estimate";
 
@@ -921,6 +922,13 @@ async function kakaoReplyCore(
       step("faq");
       opts.onPick?.({ shape: "combo" });
       return comboReply(customerText, combo, faqText, within, budget - (Date.now() - t0), step, opts);
+    }
+    // feat/cafe-products: 카페 글의 제품 사양은 질문에 나온 제품만 짧게 넣는다. 여러 개·2년 계산은 위의 기존 길이 우선.
+    const product = productReply(customerText, deps.prices ?? DEFAULT_PRICES);
+    if (product) {
+      step("faq");
+      opts.onPick?.({ shape: "products" });
+      return { kind: "answer", text: product };
     }
     // fix/ai-items: 추가렌탈·가구렌탈의 목록, 품목 하나의 값, 목록에 없는 것 → AI 를 거치지 않고 값의 표로 만든 글 (items.ts)
     const items = faqText ? readItemsAsk(customerText, faqText, deps.applyUrl, deps.prices) : null;
