@@ -223,3 +223,54 @@ cbfdbe0     docs: REPORT-term-pricing.md
 476a0cc     fix(term-pricing): form hint wording without nested parentheses
 71cf285     feat(term-pricing): 2-year = 1-year x1.5 (150%), extension rule 80%/50%/10% in chatbot and FAQ (owner decision 12/02)
 ```
+
+## 11. 2 回めの点検（REVIEW2-term-pricing.md）の直し（commit 2ce99f1）
+
+### 11-1. M1: `/admin/prices` を保存すると保存ずみの 2년 の値が null で消えていた → 残すようにした
+- 原因: 2년 の欄を画面からなくしたのに、`parsePriceForm` がすべての期間（1y・2y）を null で作ってから欄の値を入れていた。保存は設定をまるごと上書きするので、1 回保存すると 2y が全部 null になった。前の版（4249e7a）にもどすと、前の版はその null を読んで、2년 の申込の見積りの下書きが 0엔・확인 필요 になるおそれがあった。
+- 直し（`src/lib/estimate.ts` `parsePriceForm`、`app/admin/prices/actions.ts`）:
+  - `parsePriceForm(get, opts, current)` に今の設定（`loadPrices(db)`）をわたす。
+  - 画面に欄のある期間（1y）だけを作る。
+  - 欄のない期間（2y など）は、保存ずみの `terms[id]` をそのまま写す（null で上書きしない）。
+  - 保存ずみの 2y が無ければ、新しく作らない（null の 2y を足さない）。
+  - 使う値は前と同じく 1년 × 1.5（`termPrices`）。残した 2y の値は、前の版にもどしたときのためだけのもの。
+- テスト（`tests/term-capup.test.ts`「가격 설정 (DB)」に 3 件、テスト用のメモリの DB）:
+  1. 保存ずみの 2y `{67500, 60000, 55555, 9999, 9999}` → 画面の値のまま保存しても 2y は同じ。1년 비제휴 を 46,000 にして保存しても 2y は同じで、使う 2년 は 69,000（×1.5）。
+  2. 保存ずみの 2y が無い → 保存しても `terms` は `["1y"]` だけ（2y を足さない）。
+  3. 保存した設定を前の版の読みかた（はじめの値の 2년 の上に保存の `terms` を null もふくめてかぶせる）で読んでも、2년 は 67,500・60,000。
+- **前の版へのもどしのためし（本物の master の コード）**: `git archive master src config` で 4249e7a の `src` を scratchpad に出した。テスト用のメモリの DB に、このブランチの画面のとおりの保存をした。その結果を master の `mergePrices`・`draftEstimate` で読んだ（commit しない）。3 とおりとも、2년 の申込の見積りの下書きの 1 行めは **67,500엔（확인 필요なし）**:
+
+  | はじめの設定 | 保存後の `terms["2y"]` | master のコードでの 2년 の下書き |
+  |---|---|---|
+  | 保存なし（新しい DB） | なし（足さない） | 67,500엔、確認なし |
+  | 前の版の画面で保存したもの（2년 67,500／60,000／null） | 同じ値のまま | 67,500엔、確認なし |
+  | 前の版で 2년 に手で値を入れたもの（55,555・9,999） | 同じ値のまま | 67,500엔、確認なし（제휴＋후기 は 55,555 のまま残る） |
+
+### 11-2. Low
+- **L1**（直した）: `src/lib/addons.ts` の古いコメント「기본 가전렌탈의 2년 요금(가격 설정 terms["2y"])·용량 업 등 다른 요금은 이것과 상관없다」を、いまの決まり（基本・용량 업・시트・자전거 の 2년 もこの % で計算）に直した。
+- **L2**（そのまま）: 前の REVIEW の L3 と同じ（代表の決めどおり、値段のまちがいではない）。
+
+### 11-3. ためし（2ce99f1）
+
+| もの | 結果 |
+|---|---|
+| `tsc --noEmit` | OK |
+| `next build` | OK |
+| vitest 全部（`--maxWorkers=2`） | **59 files / 2900 tests pass**（230 秒） |
+| e2e 9 本（新しい DATA_DIR） | e2e 35/35・schedule 21/21・estimate 25/25・addon_prices 39/39・term_capup 22/22・form_v3 32/32・term2y_remit 48/48・kakao_flow 47/47・confirm_flow 65/65 |
+| 前の版へのもどし（上の表） | 3/3 |
+
+- Orca が途中で再起動し、1 回めの実行のログと scratchpad が消えた。e2e の走らせ方と、もどしのためしを作りなおして、全部走らせなおした。
+- 2 回めの vitest 全部は、マシンの load average が 145 ほどのとき（ほかのセッションの負荷）に走り、時間切れで 3 件と `auth.test.ts` の後かたづけが落ちた。その 3 ファイルだけ走らせなおすと 86/86 pass。負荷が下がってから全部を走らせなおして 2900/2900 pass（上の表）。
+- 今回は値段の文・챗봇 にさわっていないので、3090 には問いを送っていない。
+
+## 12. コミット（11 章のあと）
+
+`git rev-list --count master..fix/term-pricing` = **11**（この 12 章のコミットを入れて）。先頭はこの 12 章のコミット（`git log -1 fix/term-pricing`）。push していない。NAS にさわっていない。`REVIEW-term-pricing.md`・`REVIEW2-term-pricing.md` にはさわっていない（commit もしていない）。
+
+```
+(先頭)      docs: REPORT-term-pricing.md sections 11-12 (REVIEW2 M1)
+2ce99f1     fix(term-pricing): saving /admin/prices keeps stored 2-year values (REVIEW2 M1, L1)
+32c7afd     docs: REPORT-term-pricing.md section 10 (commit count)
+…（10 章の表のとおり）
+```
