@@ -19,7 +19,7 @@ import { sampleForm, savedData, setup } from "./helpers";
 /**
  * fix/ai-items2 (대표의 결정 2026-12-02): 2년 렌탈은 추가렌탈·가구렌탈의 1년 값 × 2 — 신청서·견적·챗봇·FAQ 모두.
  * 기본 가전렌탈의 2년 요금·용량 업 등은 그대로. 에어컨(상담)은 2년도 상담.
- * 이미 보낸 견적·그 전의 신청의 값은 바뀌지 않는다 (새 신청·새 견적만 × 2).
+ * 이미 보낸 견적·저장된 값은 바뀌지 않는다 (초안만 계산). 대표의 결정 (같은 날): 그 전의 2년 신청도 × 2 로 계산하고 견적에 알리는 줄을 붙인다.
  * 시험용 DB (메모리)·가상 손님·가짜 AI (127.0.0.1) 만. 기대값은 대표의 표에서 손으로 (침대 싱글 16,000 → 2년 32,000 등).
  */
 const opts = loadOptions();
@@ -27,6 +27,7 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const RAW = readFileSync(path.join(ROOT, "content/ai/faq-ko.md"), "utf8");
 const APPLY = "https://cleancare.package-lab.com/apply";
 const FAQ = fillFaq(RAW, APPLY);
+const NOTICE = { label: "안내: 2년 렌탈의 추가 렌탈·렌탈 가구는 1년 가격의 2배로 안내드립니다", amount: 0 };
 const addonsOf = (lines: { label: string; amount: number; check?: boolean }[]) => lines.filter((l) => l.label.startsWith("렌탈 가구:") || l.label.startsWith("추가 렌탈:"));
 
 describe("배수 (addons.ts — 한 곳)", () => {
@@ -103,15 +104,30 @@ describe("견적 초안 (draftEstimate·addonLines)", () => {
     expect(l[0].amount).toBe(34000);
   });
 
-  it("그 전의 신청 (값 규칙의 표시 없음, 신청서가 2년에도 1년 값을 보여 주던 때): 2년이어도 1년 값 그대로 + 확인 필요 (값이 저절로 바뀌지 않는다)", () => {
+  it("그 전의 신청 (표시 없음, 신청서가 2년에도 1년 값을 보여 주던 때)도 2년은 × 2, 확인 필요 없이 + 추가 렌탈·가구의 줄 뒤에 알리는 0엔 줄 (대표 12/02)", () => {
     const { addonPricing: _x, ...old } = savedData({ ...form, rentalTerm: "2y" });
-    const lines = addonsOf(draftEstimate(old as ApplicationData, opts, DEFAULT_PRICES).lines);
-    const bed = lines.find((l) => l.label.includes("(싱글)"))!;
-    expect(bed).toMatchObject({ amount: 16000, check: true });
-    expect(bed.label).toContain("예전 신청: 신청 때 1년 값을 보여 줌, ×2 인지 확인");
-    // 1년 신청은 그 전의 것이어도 그대로 (확인 없음)
+    const all = draftEstimate(old as ApplicationData, opts, DEFAULT_PRICES).lines;
+    const bed = addonsOf(all).find((l) => l.label.includes("(싱글)"))!;
+    expect(bed.amount).toBe(32000);
+    expect(bed.check).toBeUndefined();
+    expect(bed.label).toContain("[2년: 1년 16,000엔 × 2]");
+    // 알리는 줄은 추가 렌탈·가구의 줄 바로 뒤에 하나
+    const i = all.findIndex((l) => l.label.startsWith("안내:"));
+    expect(all[i]).toEqual(NOTICE);
+    expect(all[i - 1].label.startsWith("렌탈 가구:") || all[i - 1].label.startsWith("추가 렌탈:")).toBe(true);
+    expect(all.filter((l) => l.label.startsWith("안내:"))).toHaveLength(1);
+    // 추가 렌탈·가구의 줄의 확인 필요는 원래 있던 것(에어컨 상담)뿐 (기본 요금·기타 추가의 확인은 따로)
+    expect(addonsOf(all).filter((l) => l.check).map((l) => l.label)).toEqual([expect.stringContaining("에어컨")]);
+  });
+
+  it("알리는 줄이 없는 때: 새 신청서의 신청 / 1년 / 추가 렌탈·가구를 고르지 않음", () => {
+    const has = (d: ApplicationData) => draftEstimate(d, opts, DEFAULT_PRICES).lines.some((l) => l.label.startsWith("안내:"));
+    expect(has(savedData({ ...form, rentalTerm: "2y" }))).toBe(false);
     const { addonPricing: _y, ...old1 } = savedData({ ...form, rentalTerm: "1y" });
+    expect(has(old1 as ApplicationData)).toBe(false);
     expect(addonsOf(draftEstimate(old1 as ApplicationData, opts, DEFAULT_PRICES).lines).find((l) => l.label.includes("(싱글)"))).toEqual({ label: "렌탈 가구: 침대 프레임+매트리스+커버 (싱글)", amount: 16000 });
+    const { addonPricing: _z, ...oldNone } = savedData({ rentalTerm: "2y" });
+    expect(has(oldNone as ApplicationData)).toBe(false);
   });
 });
 
@@ -152,8 +168,10 @@ describe("저장된 값은 바뀌지 않는다 (서비스·시험용 DB)", () =>
     expect(after.version).toBe(before.version);
     expect(after.data.addonPricing).toBeUndefined();
     expect((await t.svc.history(r.id)).some((h) => h.action === "changed")).toBe(false);
-    // 초안은 1년 값 + 확인 (신청 때 보여 준 값)
-    expect((await t.svc.draftEstimateFor(r.id))!.lines.find((l) => l.label.includes("(싱글)"))).toMatchObject({ amount: 16000, check: true });
+    // 초안은 × 2 + 알리는 줄 (대표 12/02). DB 의 신청은 그대로 (위)
+    const d = (await t.svc.draftEstimateFor(r.id))!;
+    expect(d.lines.find((l) => l.label.includes("(싱글)"))).toMatchObject({ amount: 32000 });
+    expect(d.lines.find((l) => l.label.startsWith("안내:"))).toEqual(NOTICE);
   });
 
   it("그 전의 신청을 고객이 새 신청서로 고치면 (새 값을 보고 보냄) 새 규칙", async () => {
@@ -166,7 +184,27 @@ describe("저장된 값은 바뀌지 않는다 (서비스·시험용 DB)", () =>
     expect(res.ok).toBe(true);
     const after = (await t.svc.getForAdmin(r.id))!;
     expect(after.data.addonPricing).toBe(ADDON_PRICING_TERM);
-    expect((await t.svc.draftEstimateFor(r.id))!.lines.find((l) => l.label.includes("(싱글)"))).toMatchObject({ amount: 32000 });
+    const d = (await t.svc.draftEstimateFor(r.id))!;
+    expect(d.lines.find((l) => l.label.includes("(싱글)"))).toMatchObject({ amount: 32000 });
+    expect(d.lines.some((l) => l.label.startsWith("안내:"))).toBe(false); // 새 신청서에서 2년 값을 보았다
+  });
+
+  it("그 전의 2년 신청: 알리는 줄이 든 견적을 보낼 수 있고 (확인 필요 아님), 손님의 견적에 그 줄이 보인다. 보낸 뒤 값 설정을 바꿔도 그대로", async () => {
+    const t = await setup(undefined, { requireEstimate: true });
+    const r = await t.svc.submit(sampleForm({ name: "가상 예전손님3", kakaoId: "term_demo_04", rentalTerm: "2y", addons: ["bed_single"] }));
+    if (!r.ok) throw new Error(r.message);
+    await t.db.query("update applications set data = data - 'addonPricing' where id = $1", [r.id]);
+    const d = (await t.svc.draftEstimateFor(r.id))!;
+    const lines = d.lines.map((l) => ({ ...l, check: false })); // 대표가 확인 필요(2년 제휴+후기 등)를 확인했다고 보고
+    const res = await t.svc.saveEstimate(r.id, 0, { tier: d.tier, lines: lines.map((l) => (l.amount === 0 && l.label.startsWith("기본 가전렌탈") ? { ...l, amount: 55000 } : l)) });
+    expect(res).toEqual({ ok: true, version: 1 });
+    const mine = (await t.svc.getForCustomer(r.token))!;
+    expect(mine.estimate!.lines.some((l) => l.label === NOTICE.label && l.amount === 0)).toBe(true);
+    expect(mine.estimate!.lines.find((l) => l.label.includes("(싱글)"))!.amount).toBe(32000);
+    const p = structuredClone(DEFAULT_PRICES);
+    p.addons.bed_single = 20000;
+    await savePrices(t.db, p);
+    expect((await t.svc.getForCustomer(r.token))!.estimate!.lines.find((l) => l.label.includes("(싱글)"))!.amount).toBe(32000);
   });
 });
 

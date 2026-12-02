@@ -173,7 +173,10 @@ export function draftEstimate(d: ApplicationData, opts: IntakeOptions, p: PriceS
     lines.push({ label: label(`바닥 보호 시트 ${fs}`), amount: p.floorSheet, check: true });
   }
   if (d.bicycle) lines.push({ label: "자전거 렌탈", amount: p.bicycle, check: true });
-  lines.push(...addonLines(d, opts, p, termId));
+  const addon = addonLines(d, opts, p, termId);
+  lines.push(...addon);
+  const notice = termNoticeLine(d, termId, addon.length > 0);
+  if (notice) lines.push(notice);
   if (d.extraAppliances) lines.push({ label: label(`추가 가전: ${d.extraAppliances}`), amount: 0, check: true });
   if (d.rentalFurniture) lines.push({ label: label(`렌탈 가구: ${d.rentalFurniture}`), amount: 0, check: true });
   if (d.otherExtras) lines.push({ label: label(`기타 추가: ${d.otherExtras}`), amount: 0, check: true });
@@ -193,11 +196,9 @@ export function addonLines(
   termId: string = LEGACY_TERM,
 ): EstimateLine[] {
   const picks = Array.isArray(d.addons) ? d.addons : [];
-  // 2년 = 1년 값 × 2 (대표 2026-12-02). 이 규칙의 신청서로 보낸 신청만. 그 전의 신청(2년에도 1년 값을 보여 줬다)은 1년 값 그대로 + 확인 필요
-  const termMult = addonTermMultiplier(termId);
-  const newRule = d.addonPricing === ADDON_PRICING_TERM;
-  const mult = newRule ? termMult : 1;
-  const oldRuleNote = !newRule && termMult > 1 ? ` — 예전 신청: 신청 때 1년 값을 보여 줌, ×${termMult} 인지 확인` : "";
+  // 2년 = 1년 값 × 2 (대표 2026-12-02). 대표의 결정 (같은 날): 그 전의 신청(신청서가 2년에도 1년 값을 보여 줬다)도 × 2 로 계산하고,
+  // 견적에서 손님에게 알린다 (termNoticeLine, draftEstimate 가 붙인다). 이미 보낸 견적·저장된 값은 바꾸지 않는다 (초안만 계산)
+  const mult = addonTermMultiplier(termId);
   const termNote = (base: number) => (mult > 1 ? ` [${termId === "2y" ? "2년" : termId}: 1년 ${yen(base)} × ${mult}]` : "");
   const order = allAddonItems(opts).map((x) => x.item.id);
   const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
@@ -215,7 +216,6 @@ export function addonLines(
       if (!qtyOk) return { label: clip(`${name}${termNote(base)} — 저장된 수량이 이상함, 수량 확인`), amount: unit, check: true };
       const each = `${qty > 1 ? ` (1개 ${yen(unit)})` : ""}${termNote(base)}`;
       const amount = unit * qty;
-      if (oldRuleNote) return { label: clip(`${name}${each}${oldRuleNote}`), amount, check: true };
       const ov = hit.item.overlap;
       if (ov && overlapHit(ov, d)) {
         const why = ov.list === "basicAppliances" ? "기본 가전(무료)과 별도로 1대 더인지 확인" : "희망 가전(무료)에도 고름 → 2개째인지 확인";
@@ -224,6 +224,18 @@ export function addonLines(
       if (requiresMissing(hit.item.requires, picks)) return { label: clip(`${name}${each} — ${hit.item.requires?.note ?? "함께 고를 품목"} 고르지 않음, 확인`), amount, check: true };
       return { label: clip(`${name}${each}`), amount };
     });
+}
+
+/**
+ * 대표의 결정 (2026-12-02): 2년 = 1년 × 2 를 알리기 전의 신청(data.addonPricing 없음, 신청서가 2년에도 1년 값을 보여 줬다)의 2년 견적에
+ * 붙이는 0엔 안내 줄. 관리 화면의 견적과 손님이 받는 견적(/my·카카오)에 그대로 보인다. 대표가 지워도 된다 (확인 필요 아님).
+ * 추가 렌탈·렌탈 가구를 고르지 않았거나 1년이면 없음. 새 신청서로 보낸·고친 신청은 신청서에서 2년 값을 보았으므로 없음.
+ */
+export const TERM_NOTICE_PREFIX = "안내:";
+export function termNoticeLine(d: Pick<ApplicationData, "addonPricing">, termId: string, hasAddonLines: boolean): EstimateLine | null {
+  const mult = addonTermMultiplier(termId);
+  if (mult <= 1 || !hasAddonLines || d.addonPricing === ADDON_PRICING_TERM) return null;
+  return { label: clip(`${TERM_NOTICE_PREFIX} ${termId === "2y" ? "2년" : termId} 렌탈의 추가 렌탈·렌탈 가구는 1년 가격의 ${mult}배로 안내드립니다`), amount: 0 };
 }
 
 /** 용량 업 줄의 앞머리 (유료). 승인 화면이 "견적에 용량 업이 있는가"를 이 앞머리로 본다 */

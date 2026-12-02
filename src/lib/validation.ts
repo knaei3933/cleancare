@@ -60,6 +60,7 @@ export type ApplicationData = {
   addons: AddonPick[];
   /**
    * fix/ai-items2 (대표 12/02, 2년 = 1년 × 2): 이 규칙을 보여 준 신청서로 보낸·고친 신청은 "term". 그 전의 신청은 없음 (addons.ts ADDON_PRICING_TERM).
+   * 값은 둘 다 × 2. 없는 신청의 2년 견적에는 알리는 줄이 붙는다 (estimate.ts termNoticeLine).
    * 고객이 바꾼 내용으로 치지 않는다 (applications.ts diff 가 보지 않는다)
    */
   addonPricing?: typeof ADDON_PRICING_TERM;

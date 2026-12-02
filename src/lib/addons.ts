@@ -89,8 +89,9 @@ export function addonPriceForTerm(unit1y: number | null, termId: string | null |
   return unit1y === null ? null : unit1y * addonTermMultiplier(termId);
 }
 /**
- * 신청의 값 규칙 (data.addonPricing). "term" = 이 규칙(2년 = × 2)을 보여 준 신청서로 고객이 보낸·고친 신청.
- * 없음 = 그 전의 신청 (신청서가 2년에도 1년 값을 보여 주던 때) → 견적 초안은 1년 값 그대로 + 확인 필요 (나중에 값이 바뀌지 않게)
+ * 신청의 표시 (data.addonPricing). "term" = 이 규칙(2년 = × 2)을 보여 준 신청서로 고객이 보낸·고친 신청.
+ * 없음 = 그 전의 신청 (신청서가 2년에도 1년 값을 보여 주던 때). 대표의 결정 (2026-12-02): 그 전의 신청도 × 2 로 계산하고,
+ * 견적에 「2년 렌탈의 … 1년 가격의 2배로 안내드립니다」 의 0엔 줄을 붙여 알린다 (estimate.ts termNoticeLine). 값의 계산은 표시와 상관없다
  */
 export const ADDON_PRICING_TERM = "term" as const;
 
