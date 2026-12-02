@@ -474,11 +474,22 @@ export function readPriceField(p: PriceSettings, key: string): number | null {
   return (p as unknown as Record<string, number>)[key];
 }
 
-/** 관리 화면의 폼 → 설정. 하나라도 틀리면 저장하지 않는다. 기간의 칸은 비우면 null (가격표에 없음) */
-export function parsePriceForm(get: (k: string) => unknown, opts: Pick<IntakeOptions, "rentalTerms" | "addonGroups">): { ok: true; value: PriceSettings } | { ok: false; message: string } {
+/**
+ * 관리 화면의 폼 → 설정. 하나라도 틀리면 저장하지 않는다. 기간의 칸은 비우면 null (가격표에 없음).
+ * REVIEW2-term-pricing M1: 폼에 칸이 없는 기간(2년: 1년 × 1.5 로 계산)은 지금 저장된 값(current.terms)을 그대로 남긴다
+ * (null 로 덮어쓰지 않고, 저장된 것이 없으면 새로 만들지 않는다). 앞의 판으로 되돌려도 저장해 둔 2년 값·처음 값이 살아 있게.
+ */
+export function parsePriceForm(
+  get: (k: string) => unknown,
+  opts: Pick<IntakeOptions, "rentalTerms" | "addonGroups">,
+  current?: Pick<PriceSettings, "terms">,
+): { ok: true; value: PriceSettings } | { ok: false; message: string } {
   const p: PriceSettings = { ...structuredClone(DEFAULT_PRICES), terms: {} };
-  for (const t of opts.rentalTerms) p.terms[t.id] = structuredClone(EMPTY_TERM);
-  for (const f of priceFields(opts)) {
+  const fields = priceFields(opts);
+  const withFields = new Set(fields.map((f) => /^term\.([a-z0-9_]{1,20})\./.exec(f.key)?.[1]).filter((x): x is string => !!x));
+  for (const t of opts.rentalTerms) if (withFields.has(t.id)) p.terms[t.id] = structuredClone(EMPTY_TERM);
+  for (const [id, tp] of Object.entries(current?.terms ?? {})) if (!withFields.has(id) && TERM_ID.test(id)) p.terms[id] = structuredClone(tp);
+  for (const f of fields) {
     const v = get(f.key);
     const s = typeof v === "string" ? v.replace(/[,\s엔円%]/g, "") : "";
     let n: number | null;

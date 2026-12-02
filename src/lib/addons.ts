@@ -79,7 +79,7 @@ export function requiresMissing(rq: AddonRequires | undefined, picks: AddonPick[
  * 대표의 결정 (2026-12-02. 같은 날 아침의 결정을 바꿈): 1년 값을 100% 로 하여 처음부터 2년으로 신청하면 150% (1년 값 × 1.5).
  * 추가 렌탈·렌탈 가구의 2년 값 (신청서·견적·관리·/my·챗봇·FAQ 모두). 에어컨 등 상담(null)은 2년도 상담.
  * 1년 값은 가격 설정 (/admin/prices, loadPrices). 기간마다의 비율(%)은 여기 한 곳에만 둔다. 설정에 없는 기간·기간이 없는 예전 신청은 100%.
- * 기본 가전렌탈의 2년 요금(가격 설정 terms["2y"])·용량 업 등 다른 요금은 이것과 상관없다.
+ * 대표의 답 (같은 날): 기본 가전렌탈·용량 업(estimate.ts termPrices)·바닥 보호 시트·자전거(termExtraPrice)의 2년도 이 % 로 계산한다.
  * 계산은 정수의 % 로 (소수의 곱셈 오차 없음). 1엔 미만은 버린다 (소비세와 같은 방향. 지금의 값은 모두 500엔 단위라 나오지 않는다).
  */
 export const ADDON_TERM_PERCENT: Readonly<Record<string, number>> = { "1y": 100, "2y": 150 };
