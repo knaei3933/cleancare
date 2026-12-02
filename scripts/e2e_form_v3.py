@@ -179,7 +179,7 @@ with sync_playwright() as p:
     a.fill("#agency-name", "지울 가상부동산")
     a.click(".agency-add button.primary")
     a.wait_for_selector(".agency-list li:has-text('지울 가상부동산')")
-    a.click(".agency-list li:has-text('지울 가상부동산') button")
+    a.click(".agency-list li:has-text('지울 가상부동산') button.danger-quiet")  # 지우기 (fix/partner-agents: 첫 버튼은 제휴 표시)
     a.wait_for_selector(".agency-list li:has-text('지울 가상부동산')", state="detached")
     check("부동산 목록: 지우기", a.locator(".agency-list li").count() == len(PARTNER_AGENCIES) + 2)
     shot(a, "fv3_10_admin_agencies.png")

@@ -82,7 +82,8 @@ def here(link):
 
 def agency_names(a):
     a.goto(f"{BASE}/admin/agencies")
-    return [t.strip() for t in a.locator(".agency-list li .agency-name").all_text_contents()]
+    # 이름은 줄의 첫 span (이 기능 전의 빌드에는 .agency-name 이 없다)
+    return [t.strip() for t in a.locator(".agency-list li > span:first-child").all_text_contents()]
 
 
 def agency_partners(a):
@@ -100,6 +101,10 @@ def admin_detail(a, name):
 def draft_base(a, name):
     """관리 상세의 견적 초안: (기본 요금 종류, 첫 줄의 금액)"""
     admin_detail(a, name)
+    a.wait_for_selector(".estimate-panel")
+    # ESTIMATE_REQUIRED=off 에서는 '견적 만들기' 를 눌러야 초안이 보인다
+    if a.locator("#estimate-tier").count() == 0:
+        a.click(".estimate-panel button:has-text('견적 만들기')")
     a.wait_for_selector("#estimate-tier")
     return a.input_value("#estimate-tier"), a.locator(".estimate-rows li > input.amount").first.input_value()
 
@@ -292,7 +297,7 @@ with sync_playwright() as p:
 
         # ── 8. 대표가 지우기·넣기 (다음 단계에서 다시 시작한 뒤 본다)
         a.goto(f"{BASE}/admin/agencies")
-        a.click(f".agency-list li:has-text('{SEVEN[-1]}') button")
+        a.click(f".agency-list li:has-text('{SEVEN[-1]}') button.danger-quiet")  # 지우기 (첫 버튼은 제휴 표시 바꾸기)
         a.wait_for_selector(f".agency-list li:has-text('{SEVEN[-1]}')", state="detached")
         a.fill("#agency-name", ADDED_LATER)
         a.click(".agency-add button.primary")
