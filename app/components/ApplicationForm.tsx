@@ -7,6 +7,7 @@ import type { ConsentDoc, ConsentDocs } from "@/src/lib/consent";
 import { CANDIDATE_FIELD, PARKING, PARKING_LABEL, PICK_DIRECT, PICK_OTHER, normalizePostalCode, parseCandidates, type FieldErrors, type LegacyOptional, type RawForm } from "@/src/lib/validation";
 import { orderedErrors } from "@/src/lib/field-labels";
 import { baseTierOf } from "@/src/lib/partner-agencies";
+import { AGENCY_NAME_MAX, cleanAgencyName } from "@/src/lib/agencies";
 import { TIER_LABEL } from "@/src/lib/estimate";
 import type { FormPricing } from "@/src/lib/form-pricing";
 import { lookupPostalCode } from "../apply/actions";
@@ -70,6 +71,8 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
   const [pick, setPick] = useState(() => initialPick(values, agencies));
   // fix/partner-agents: 후기 할인 희망 (기본 요금 안내에 쓴다)
   const [wantsDiscount, setWantsDiscount] = useState(s(values.wantsDiscount));
+  // 기타로 적은 이름 (기본 요금 안내: 목록의 제휴 부동산과 같은 이름이면 견적 초안처럼 제휴로 본다)
+  const [otherTyped, setOtherTyped] = useState(s(values.realEstateAgency));
   // 후보일: 기간을 바꿔도 고른 것을 기억해 둔다 (기간 밖이 된 날은 보내지 않는다)
   const [candidates, setCandidates] = useState(() => parseCandidates(arr(values[CANDIDATE_FIELD]), o).list);
   // 배송은 입주일 이후만 (서버도 같은 검사를 한다)
@@ -178,6 +181,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
           pick={pick}
           setPick={setPick}
           otherName={pick === PICK_OTHER ? s(values.realEstateAgency) : ""}
+          onOtherName={setOtherTyped}
           pickError={err.realEstateVia}
           nameError={err.realEstateAgency}
           optional={legacy?.realEstate}
@@ -275,7 +279,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
         <legend>할인·용량 업 희망</legend>
         <p className="note">적용 여부는 대표가 확인한 뒤 정합니다. 용량 업은 유료이며, 금액은 고른 렌탈 기간에 맞춰 견적에 따로 적습니다.</p>
         <YesNo label={o.discountLabel} name="wantsDiscount" value={s(values.wantsDiscount)} error={err.wantsDiscount} yes="희망해요" no="아니요" />
-        {pricing && <BasePriceHint pricing={pricing} pick={pick} term={termPick} wantsDiscount={wantsDiscount === "yes"} terms={o.rentalTerms} />}
+        {pricing && <BasePriceHint pricing={pricing} pick={pick} otherName={otherTyped} term={termPick} wantsDiscount={wantsDiscount === "yes"} terms={o.rentalTerms} />}
         <YesNo label={o.upgradeLabel} name="wantsUpgrade" value={s(values.wantsUpgrade)} error={err.wantsUpgrade} yes="희망해요" no="아니요" />
       </fieldset>
 
@@ -548,6 +552,7 @@ export function RealEstate({
   pick,
   setPick,
   otherName,
+  onOtherName,
   pickError,
   nameError,
   optional,
@@ -557,6 +562,8 @@ export function RealEstate({
   pick: string;
   setPick: (v: string) => void;
   otherName: string;
+  /** 기타의 이름 칸을 고칠 때마다 (기본 요금 안내가 쓴다) */
+  onOtherName?: (v: string) => void;
   pickError?: string;
   nameError?: string;
   optional?: boolean;
@@ -602,7 +609,7 @@ export function RealEstate({
       {pick === PICK_OTHER && (
         <div className={`sub-field${nameError ? " has-error" : ""}`} data-field="realEstateAgency">
           <label htmlFor="realEstateAgency">부동산 이름</label>
-          <input name="realEstateAgency" id="realEstateAgency" defaultValue={otherName} maxLength={200} required aria-describedby={nameError ? "realEstateAgency-error" : undefined} />
+          <input name="realEstateAgency" id="realEstateAgency" defaultValue={otherName} maxLength={AGENCY_NAME_MAX} required onChange={(e) => onOtherName?.(e.target.value)} aria-describedby={nameError ? "realEstateAgency-error" : undefined} />
           {nameError ? (
             <p className="error" id="realEstateAgency-error">
               {nameError}
@@ -623,13 +630,31 @@ const yenText = (n: number | null | undefined) => (n == null ? "상담" : `${n.t
  * 제휴 부동산을 고르면 제휴 (후기 할인 희망이면 제휴＋후기), 기타·직접·그 밖의 부동산은 비제휴 (후기 할인 없음).
  * 기간을 고르기 전에는 1년 값. 기타로 적은 이름은 보지 않는다 (목록에서 고른 것만 제휴로 안내)
  */
-export function BasePriceHint({ pricing, pick, term, wantsDiscount, terms }: { pricing: FormPricing; pick: string; term: string; wantsDiscount: boolean; terms: Option[] }) {
+export function BasePriceHint({
+  pricing,
+  pick,
+  otherName = "",
+  term,
+  wantsDiscount,
+  terms,
+}: {
+  pricing: FormPricing;
+  pick: string;
+  /** 기타로 적은 이름 */
+  otherName?: string;
+  term: string;
+  wantsDiscount: boolean;
+  terms: Option[];
+}) {
   const termId = term && pricing.base[term] ? term : terms[0]?.id ?? "";
   const base = pricing.base[termId];
   if (!base) return null;
   const termLabel = terms.find((t) => t.id === termId)?.label ?? termId;
-  const picked = pick !== "" && pick !== PICK_OTHER && pick !== PICK_DIRECT;
-  const tier = baseTierOf({ realEstateVia: picked ? "agency" : "", realEstateAgency: pick, wantsDiscount }, pricing.partners);
+  // 서버가 저장하는 모양과 같게: 목록에서 고른 이름 / 기타로 적은 이름(서버와 같이 정리) / 직접 → 견적 초안과 같은 baseTierOf
+  const via = pick === PICK_DIRECT || pick === "" ? "" : "agency";
+  const name = pick === PICK_OTHER ? cleanAgencyName(otherName) : pick;
+  const tier = baseTierOf({ realEstateVia: via, realEstateAgency: name, wantsDiscount }, pricing.partners);
+  const otherIsPartner = pick === PICK_OTHER && tier !== "non_affiliate";
   return (
     <div className="hint base-price" data-tier={pick ? tier : "none"} aria-live="polite">
       {pick ? (
@@ -641,6 +666,7 @@ export function BasePriceHint({ pricing, pick, term, wantsDiscount, terms }: { p
           가전렌탈 기본 요금 ({termLabel}, 세금 별도): 비제휴 {yenText(base.non_affiliate)}, 제휴 부동산 {yenText(base.affiliate)}, 제휴 부동산＋후기 {yenText(base.affiliate_review)}
         </p>
       )}
+      {otherIsPartner && <p>적으신 이름이 목록의 제휴 부동산과 같아 제휴 요금으로 안내합니다 (목록에서 골라도 같습니다).</p>}
       <p>제휴 부동산을 고르시면 제휴 요금입니다. 후기 할인은 제휴 부동산 이용 고객만 받을 수 있습니다. 최종 금액은 견적으로 안내드립니다.</p>
       {pick && tier === "non_affiliate" && wantsDiscount && <p>지금 고른 부동산은 제휴 부동산이 아니어서 후기 할인이 적용되지 않습니다.</p>}
     </div>

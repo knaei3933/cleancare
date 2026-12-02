@@ -102,17 +102,18 @@ describe("신청서·관리·견적 (× 1.5)", () => {
 
 describe("대표의 답 (12/02): 기본 요금·제휴+후기·용량 업·자전거·바닥 시트도 2년 = 1년 × 1.5, 어디서나 같은 값", () => {
   const two = savedData({ addons: ["bed_single"], rentalTerm: "2y", wantsDiscount: "yes", wantsUpgrade: "yes", bicycle: "yes", floorSheet: "6to10" });
+  // fix/partner-agents: 기본 요금의 종류는 고른 부동산의 제휴 표시로. 아래의 draftEstimate 는 이 샘플의 부동산을 제휴로 둔다 (4번째 인자)
 
   it("2년 값 (처음 값): 제휴+후기 57,000·비제휴 67,500·제휴 60,000·용량 업 10,500·자전거 15,000·바닥 시트 18,000", () => {
     expect(termPrices(DEFAULT_PRICES, "2y")).toEqual({ base: { non_affiliate: 67500, affiliate: 60000, affiliate_review: 57000 }, upgradeWasher: 10500, upgradeFridge: 10500 });
-    const lines = draftEstimate(two, opts, DEFAULT_PRICES).lines;
+    const lines = draftEstimate(two, opts, DEFAULT_PRICES, [two.realEstateAgency]).lines;
     expect(lines[0]).toMatchObject({ amount: 57000 });
     expect(lines[0].check).toBeUndefined();
     expect(lines.filter((l) => l.label.startsWith("용량 업")).map((l) => [l.amount, !!l.check])).toEqual([[10500, false], [10500, false]]);
     expect(lines.find((l) => l.label.startsWith("자전거"))).toMatchObject({ amount: 15000, label: "자전거 렌탈 [2년: 1년 10,000엔 × 1.5]" });
     expect(lines.find((l) => l.label.startsWith("바닥 보호 시트"))).toMatchObject({ amount: 18000, label: expect.stringContaining("[2년: 1년 12,000엔 × 1.5]") });
     // 1년은 그대로
-    const one = draftEstimate({ ...two, rentalTerm: "1y" }, opts, DEFAULT_PRICES).lines;
+    const one = draftEstimate({ ...two, rentalTerm: "1y" }, opts, DEFAULT_PRICES, [two.realEstateAgency]).lines;
     expect([one[0].amount, one.find((l) => l.label.startsWith("자전거"))!.amount, one.find((l) => l.label.startsWith("바닥"))!.amount]).toEqual([38000, 10000, 12000]);
   });
 
@@ -128,7 +129,7 @@ describe("대표의 답 (12/02): 기본 요금·제휴+후기·용량 업·자�
     p.bicycle = 11000;
     p.floorSheet = 13000;
     p.addons.bed_single = 17000;
-    const lines = draftEstimate(two, opts, p).lines;
+    const lines = draftEstimate(two, opts, p, [two.realEstateAgency]).lines;
     const draft = {
       base: lines[0].amount,
       washer: lines.find((l) => l.label.startsWith("용량 업 (유료): 세탁기"))!.amount,

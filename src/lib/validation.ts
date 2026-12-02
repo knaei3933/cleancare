@@ -306,8 +306,10 @@ export function validateApplication(
   }
   if (!realEstateVia && !e.realEstateVia && !legacy.realEstate) e.realEstateVia = "이용하신 부동산을 골라 주세요.";
   if (needName) {
-    // 목록의 이름과 같게 정리한다 (보이지 않는 글자만이면 빈 이름). 길이도 목록과 같이 AGENCY_NAME_MAX (예전 신청의 그대로인 이름은 그대로 둔다)
-    realEstateAgency = cleanAgencyName(str(raw.realEstateAgency));
+    // 목록의 이름과 같게 정리한다 (보이지 않는 글자만이면 빈 이름). 길이도 목록과 같이 AGENCY_NAME_MAX.
+    // 예전 신청의 그대로인 이름은 정리하지 않고 그대로 둔다 (/my 에서 다시 저장해도 저장된 이름이 바뀌지 않게. REVIEW2 L3)
+    const typed = str(raw.realEstateAgency);
+    realEstateAgency = previous && typed === previous.realEstateAgency ? typed : cleanAgencyName(typed);
     if (!realEstateAgency) e.realEstateAgency = "이용하신 부동산의 이름을 적어 주세요.";
     else if (realEstateAgency.length > AGENCY_NAME_MAX && realEstateAgency !== previous?.realEstateAgency) e.realEstateAgency = `${AGENCY_NAME_MAX}자 이내로 적어 주세요.`;
   }

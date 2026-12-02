@@ -15,6 +15,7 @@ import { HANDOFF_TEXT } from "../src/lib/ai/policy";
 import { startFakeLlm, type FakeRequest } from "./fake-llm";
 import { BasePriceHint, RealEstate } from "../app/components/ApplicationForm";
 import { FIXED_NOW, sampleForm, setup } from "./helpers";
+import { dataToRaw } from "../src/lib/form";
 
 // fix/partner-agents: 대표가 보낸 제휴 부동산 7곳 (12/02) + 기타 (직접 입력) + 부동산 없이 직접 신청. 가상 값만 쓴다.
 const SEVEN = ["타이코부동산", "MK부동산", "하우버부동산", "아주르부동산", "민트부동산", "상선부동산", "데자이아부동산"];
@@ -291,6 +292,54 @@ describe("이름 정리 (REVIEW-partner-agents L2·L3)", () => {
     if (!prev.ok) throw new Error("prev");
     const kept = validateApplication(newForm({ realEstatePick: PICK_OTHER, realEstateAgency: long }), opts, FIXED_NOW, { ...prev.value, realEstateVia: "agency", realEstateAgency: long }, SEVEN);
     expect(kept.ok).toBe(true);
+  });
+});
+
+describe("REVIEW2 L1·L2·L3: 입력 칸의 길이·기타로 적은 제휴 이름·/my 에서 다시 저장", () => {
+  const consent = { privacyConsent: "yes", calendarConsent: "yes", consentPrivacyVersion: sampleForm().consentPrivacyVersion, consentCalendarVersion: sampleForm().consentCalendarVersion };
+
+  it(`L1: 기타의 이름 칸은 maxLength ${AGENCY_NAME_MAX} (서버와 같다)`, () => {
+    const html = renderToStaticMarkup(createElement(RealEstate, { agencies: SEVEN, partners: SEVEN, pick: PICK_OTHER, setPick: () => {}, otherName: "" }));
+    const input = /<input[^>]*name="realEstateAgency"[^>]*>/.exec(html)?.[0] ?? "";
+    expect(input).toContain(`maxLength="${AGENCY_NAME_MAX}"`);
+  });
+
+  it.each([
+    ["제휴 이름 그대로", SEVEN[1], "affiliate_review", 38000],
+    ["제휴 이름 + 앞뒤 빈칸·보이지 않는 글자", `  ${SEVEN[1].slice(0, 2)}\u200B${SEVEN[1].slice(2)} `, "affiliate_review", 38000],
+    ["목록에 없는 이름", "가상 기타부동산", "non_affiliate", 45000],
+  ] as const)("L2: 기타로 %s → 신청서 안내와 견적 초안이 같다", async (_, typed, tier, amount) => {
+    const pricing = formPricingOf(SEVEN.map((name, i) => ({ id: i + 1, name, partner: true })), DEFAULT_PRICES, opts);
+    const html = renderToStaticMarkup(createElement(BasePriceHint, { pricing, pick: PICK_OTHER, otherName: typed, term: "1y", wantsDiscount: true, terms: opts.rentalTerms }));
+    expect(html).toContain(`<b>${tier === "non_affiliate" ? "비제휴" : "제휴 부동산＋후기"} ${amount.toLocaleString("ja-JP")}엔</b>`);
+    expect(html.includes("제휴 요금으로 안내합니다")).toBe(tier !== "non_affiliate");
+    const t = await setup();
+    const res = await t.svc.submit(newForm({ realEstatePick: PICK_OTHER, realEstateAgency: typed, wantsDiscount: "yes" }));
+    if (!res.ok) throw new Error(res.message);
+    const d = (await t.svc.draftEstimateFor(res.id))!;
+    expect([d.tier, d.lines[0].amount]).toEqual([tier, amount]);
+  });
+
+  it("L3: 예전 신청의 보이지 않는 글자가 든 이름은 /my 에서 다시 저장해도 그대로 (초안도 그대로 비제휴). 고쳐 적으면 정리한다", async () => {
+    const t = await setup();
+    const res = await t.svc.submit(newForm({ realEstatePick: PICK_OTHER, realEstateAgency: "가상옛부동산", wantsDiscount: "yes" }));
+    if (!res.ok) throw new Error(res.message);
+    const old = `${SEVEN[1].slice(0, 2)}\u200B${SEVEN[1].slice(2)}`; // 이 정리 전에 저장된 모양 (보기에는 제휴 이름)
+    await t.db.query("update applications set data = jsonb_set(data, '{realEstateAgency}', to_jsonb($2::text)) where id = $1", [res.id, old]);
+    const v = (await t.svc.getForAdmin(res.id))!;
+    const raw: RawForm = { ...dataToRaw(v.data), ...consent, roomNumber: "202", realEstatePick: PICK_OTHER };
+    delete raw.realEstateVia;
+    const ok = await t.svc.updateByCustomer(res.token, raw, v.version);
+    if (!ok.ok) throw new Error(ok.message);
+    const after = (await t.svc.getForAdmin(res.id))!;
+    expect(after.data.realEstateAgency).toBe(old);
+    expect((await t.svc.draftEstimateFor(res.id))!.tier).toBe("non_affiliate");
+    // 고객이 이름을 고쳐 적으면 (예전 값과 다르면) 정리한다
+    const raw2: RawForm = { ...dataToRaw(after.data), ...consent, realEstatePick: PICK_OTHER, realEstateAgency: `${old} ` + "\u200B우메다" };
+    delete raw2.realEstateVia;
+    const ok2 = await t.svc.updateByCustomer(res.token, raw2, after.version);
+    if (!ok2.ok) throw new Error(ok2.message);
+    expect((await t.svc.getForAdmin(res.id))!.data.realEstateAgency).toBe(`${SEVEN[1]} 우메다`);
   });
 });
 
