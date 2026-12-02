@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ctx, requireAdminOrRedirect, type SheetsInfo } from "@/src/lib/server";
 import { labelOf, loadOptions } from "@/src/lib/config";
 import { realEstateText } from "@/src/lib/display";
+import { ADMIN_BUCKET_LABELS, adminBucketFor, nextActionFor, type AdminBucket } from "@/src/lib/admin-actions";
 import { AdminShell } from "./AdminShell";
 import { CalendarBadge, StatusBadge } from "./StatusBadge";
 import { todayIn } from "@/src/lib/dates";
@@ -9,7 +10,7 @@ import { yen } from "@/src/lib/estimate";
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminList({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
+export default async function AdminList({ searchParams }: { searchParams: Promise<{ q?: string | string[]; todo?: string | string[] }> }) {
   await requireAdminOrRedirect();
   const { svc, sheets } = await ctx();
   const all = await svc.list();
@@ -19,7 +20,29 @@ export default async function AdminList({ searchParams }: { searchParams: Promis
   const rawQ = (await searchParams).q;
   const q = (Array.isArray(rawQ) ? rawQ[0] : (rawQ ?? "")).trim().slice(0, 40);
   const qRef = q.replace(/[\s-]/g, "").toUpperCase();
-  const apps = q ? all.filter((a) => (qRef.length >= 3 && a.refNo.includes(qRef)) || a.data.name.includes(q)) : all;
+  const rawTodo = (await searchParams).todo;
+  const todoValue = (Array.isArray(rawTodo) ? rawTodo[0] : (rawTodo ?? "")).trim();
+  const todo: AdminBucket | "all" = todoValue && Object.hasOwn(ADMIN_BUCKET_LABELS, todoValue) ? (todoValue as AdminBucket | "all") : "all";
+  const apps = q
+    ? all.filter(
+        (a) =>
+          (qRef.length >= 3 && a.refNo.includes(qRef)) ||
+          a.data.name.includes(q) ||
+          (!!a.data.phone && a.data.phone.includes(q)) ||
+          (!!a.data.kakaoId && a.data.kakaoId.includes(q)),
+      )
+    : all;
+  const bucketApps = todo === "all" ? apps : apps.filter((a) => adminBucketFor(a) === todo);
+  const counts = Object.fromEntries(
+    (["all", "owner", "customer", "payment", "issue", "closed"] as const).map((k) => [k, k === "all" ? apps.length : apps.filter((a) => adminBucketFor(a) === k).length]),
+  );
+  const tabHref = (k: AdminBucket | "all") => {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (k !== "all") params.set("todo", k);
+    const s = params.toString();
+    return s ? `/admin?${s}` : "/admin";
+  };
   const today = todayIn(o.delivery.timeZone, new Date());
   const overdue = all.filter((a) => a.stage === "payment_awaiting" && a.payment.dueDate && a.payment.dueDate < today);
 
@@ -50,17 +73,25 @@ export default async function AdminList({ searchParams }: { searchParams: Promis
         <label htmlFor="q" className="visually-hidden">
           신청 번호·이름으로 찾기
         </label>
-        <input id="q" name="q" type="search" defaultValue={q} placeholder="신청 번호(CC…)·이름" autoComplete="off" />
+        <input id="q" name="q" type="search" defaultValue={q} placeholder="신청 번호(CC…)·이름·전화·카톡 ID" autoComplete="off" />
         <button type="submit">찾기</button>
         {q && <Link href="/admin">모두 보기</Link>}
+        {todo !== "all" && <input type="hidden" name="todo" value={todo} />}
       </form>
+      <nav className="todo-tabs" aria-label="처리 상태별 목록">
+        {(["all", "owner", "customer", "payment", "issue", "closed"] as const).map((k) => (
+          <Link key={k} href={tabHref(k)} aria-current={todo === k ? "page" : undefined}>
+            {ADMIN_BUCKET_LABELS[k]} <b>{counts[k]}</b>
+          </Link>
+        ))}
+      </nav>
       <SheetStatus sheets={sheets} />
-      {q && apps.length === 0 && <p className="muted">찾는 신청이 없습니다.</p>}
-      {apps.length > 0 && (
+      {bucketApps.length === 0 && <p className="muted">{q ? "찾는 신청이 없습니다." : "이 칸에 남은 신청이 없습니다."}</p>}
+      {bucketApps.length > 0 && (
         <table className="apps">
           <thead>
             <tr>
-              <th scope="col">상태</th>
+              <th scope="col">상태·다음</th>
               <th scope="col">이름</th>
               <th scope="col">우편번호·맨션·호실</th>
               <th scope="col">이용 부동산</th>
@@ -70,17 +101,23 @@ export default async function AdminList({ searchParams }: { searchParams: Promis
             </tr>
           </thead>
           <tbody>
-            {apps.map((a) => (
+            {bucketApps.map((a) => (
               <tr key={a.id} className={a.adminAttention ? "attention" : undefined}>
-                <td data-label="상태">
+                <td data-label="상태·다음">
                   {a.adminAttention && <span className="dot" aria-label="새 소식" />}
                   <StatusBadge app={a} />
+                  <span className="next-action">
+                    {nextActionFor({ ...a, overdue: a.stage === "payment_awaiting" && !!a.payment.dueDate && a.payment.dueDate < today })}
+                  </span>
                   <span className="sub ref">{a.refNo}</span>
                   {a.stage === "payment_awaiting" && a.payment.dueDate && a.payment.dueDate < today && <span className="sub overdue">입금 기한 지남</span>}
                 </td>
                 <td data-label="이름">
                   <Link href={`/admin/${a.id}`}>{a.data.name}</Link>
                   <span className="sub">{labelOf(o.serviceTypes, a.data.serviceType)}</span>
+                  <span className="sub">{a.data.phone || "전화 없음"}</span>
+                  <span className="sub">{a.data.kakaoId ? `카톡 ID ${a.data.kakaoId}` : "카톡 ID 없음"}</span>
+                  <span className={`sub ${a.kakaoLinked ? "linked" : "unlinked"}`}>{a.kakaoLinked ? "카카오 연결됨" : "카카오 미연결"}</span>
                 </td>
                 <td data-label="우편번호·맨션·호실" lang="ja">
                   {a.data.postalCode && <span className="sub">〒{a.data.postalCode}</span>}

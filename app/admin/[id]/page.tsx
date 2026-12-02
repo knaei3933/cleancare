@@ -28,6 +28,7 @@ import { linkKeyFromEnv, signViewToken } from "@/src/lib/kakao-link";
 import { customerOrigin } from "@/src/lib/server";
 import { FLOW_LABEL } from "@/src/lib/flow";
 import { todayIn } from "@/src/lib/dates";
+import { kakaoMatchHint, nextActionFor } from "@/src/lib/admin-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -62,6 +63,11 @@ const ACTION_LABELS: Record<string, string> = {
   kakao_unlinked: "카카오톡 연결 해제",
   kakao_agree_reply: "카카오톡에서 동의 답을 보냄",
   consent_renewed: "고객이 개인정보 동의를 새 판으로 다시 함",
+  rental_end_chosen: "고객이 렌탈 종료 방법을 고름",
+  rental_end_approved: "대표가 렌탈 종료 선택을 확정",
+  rental_end_declined: "대표가 종료 선택을 되돌림 (고객이 다시 선택)",
+  rental_end_contacted: "대표가 종료 알림 문구를 보냄",
+  rental_end_contact_cleared: "대표가 종료 알림 기록을 지움",
 };
 
 /** 안내 문구의 보기 링크의 기한: 오늘(UTC)의 시작 + 8일 → 같은 날에 다시 열어도 같은 링크 (복사한 뒤 새로고침해도 그대로) */
@@ -86,7 +92,14 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
   const { svc, db } = await ctx();
   const app = await svc.getForAdmin(id);
   if (!app) notFound();
-  const [draft, prices, inquiries, bank, terms] = await Promise.all([svc.draftEstimateFor(id), loadPrices(db), svc.estimateInquiries(id), loadBank(db), loadTerms(db)]);
+  const [draft, prices, inquiries, bank, terms, linkRows] = await Promise.all([
+    svc.draftEstimateFor(id),
+    loadPrices(db),
+    svc.estimateInquiries(id),
+    loadBank(db),
+    loadTerms(db),
+    db.query<{ linked_at: Date; linked_via: string }>("select linked_at, linked_via from kakao_links where application_id = $1", [id]),
+  ]);
   const stage = estimateStage(app);
   const history = await svc.history(id);
   const wasUnseen = app.adminAttention;
@@ -128,18 +141,43 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
     return String(v ?? "") || "(비움)";
   };
   const lastChange = [...history].reverse().find((h) => h.action === "changed");
+  const linked = linkRows[0] ?? null;
+  const nextAction = nextActionFor({ ...app, overdue });
 
   return (
     <AdminShell current="detail">
-      <div className="detail-head">
-        <StatusBadge app={app} />
-        <CalendarBadge app={app} />
-        {wasUnseen && <span className="new-flag">새 소식</span>}
-        <span className="ref-chip">{app.refNo}</span>
-        <span className="muted">{FLOW_LABEL[app.stage]}</span>
-        {app.kakaoLinked && <span className="cal cal-ok">카카오 연결됨</span>}
-      </div>
-      <h1>{d.name}</h1>
+      <section className="sheet summary-head" aria-labelledby="summary-title">
+        <div className="detail-head">
+          <StatusBadge app={app} />
+          <CalendarBadge app={app} />
+          {wasUnseen && <span className="new-flag">새 소식</span>}
+          <span className="ref-chip">{app.refNo}</span>
+          <span className="muted">{FLOW_LABEL[app.stage]}</span>
+        </div>
+        <h1 id="summary-title">{d.name}</h1>
+        <dl className="summary-grid">
+          <dt>다음 행동</dt>
+          <dd>
+            <b>{nextAction}</b>
+          </dd>
+          <dt>전화번호</dt>
+          <dd>{d.phone || "-"}</dd>
+          <dt>카카오톡 ID (고객 입력)</dt>
+          <dd>{d.kakaoId || "-"}</dd>
+          <dt>카카오 연결</dt>
+          <dd>
+            {app.kakaoLinked ? (
+              <span className="cal cal-ok">
+                연결됨{linked ? ` · ${linked.linked_via === "apply_link" ? "신청 링크" : "6자리 코드"} ${fmt(linked.linked_at)}` : ""}
+              </span>
+            ) : (
+              <span className="cal cal-warn">연결되어 있지 않음</span>
+            )}
+          </dd>
+          <dt>카카오 확인</dt>
+          <dd>{kakaoMatchHint(app)}</dd>
+        </dl>
+      </section>
       {overdue && (
         <div className="banner banner-error overdue-banner" role="alert">
           <p>

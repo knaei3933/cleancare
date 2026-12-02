@@ -194,13 +194,21 @@ table.apps { width: 100%; border-collapse: collapse; background: var(--paper); b
 .apps tr.attention { background: #fbfdf6; }
 .apps td a { font-weight: 700; }
 .apps .sub { display: block; color: var(--muted); font-size: 0.8125rem; }
-.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #e0592e; margin-right: 6px; vertical-align: middle; }
+.apps .next-action { display: block; font-weight: 700; margin: 4px 0; overflow-wrap: anywhere; }
+.apps .sub.linked { color: var(--accent); font-weight: 600; }
+.apps .sub.unlinked { color: #8a6d3b; font-weight: 600; }
+.todo-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; }
+.todo-tabs a { display: inline-flex; align-items: center; gap: 5px; min-height: 40px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--ink); text-decoration: none; font-size: 0.9375rem; }
+.todo-tabs a b { font-variant-numeric: tabular-nums; }
+.todo-tabs a[aria-current="page"] { border-color: var(--accent); color: var(--accent); font-weight: 700; background: var(--accent-soft); }
 @media (max-width: 720px) {
   .apps thead { display: none; }
   .apps, .apps tbody, .apps tr, .apps td { display: block; width: 100%; }
   .apps tr { border-bottom: 1px solid var(--line); padding: 8px 0; }
   .apps td { border: 0; padding: 4px 12px; display: grid; grid-template-columns: 6.5em 1fr; gap: 8px; }
   .apps td::before { content: attr(data-label); color: var(--muted); font-size: 0.8125rem; }
+  .todo-tabs { gap: 6px; }
+  .todo-tabs a { min-height: 44px; flex: 1 1 calc(50% - 6px); justify-content: space-between; }
 }
 
 .cal { font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
@@ -210,6 +218,12 @@ table.apps { width: 100%; border-collapse: collapse; background: var(--paper); b
 .cal-none { color: var(--muted); }
 
 .detail-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.summary-head { margin-top: 16px; }
+.summary-head h1 { margin: 10px 0 12px; }
+.summary-grid { display: grid; grid-template-columns: minmax(0, 9em) minmax(0, 1fr); gap: 8px 14px; margin: 0; }
+.summary-grid dt { color: var(--muted); font-size: 0.9375rem; }
+.summary-grid dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) { .summary-grid { grid-template-columns: 1fr; } .summary-grid dd { margin-bottom: 8px; } }
 .new-flag { color: #c24a22; font-weight: 700; font-size: 0.8125rem; }
 .admin-main > .banner { margin-top: 16px; }
 .changes { margin: 8px 0 0; padding-left: 1.2em; }
