@@ -122,10 +122,11 @@ e2e はテスト用のパスワード・鍵をその場で作った（表示し�
 
 ## 8. コミット
 
-`git rev-list --count master..fix/term-pricing` と先頭は、この報告のコミットのあとの値（下）。
+`git rev-list --count master..fix/term-pricing` = **4**（この行を足したコミットを入れて）。先頭はこの報告の最後のコミット（`git log -1 fix/term-pricing` で見る。その 1 つ前が cbfdbe0）。
 
 ```
-(この報告)  docs: REPORT-term-pricing.md
+(先頭)      docs: REPORT-term-pricing.md section 8 (commit count)
+cbfdbe0     docs: REPORT-term-pricing.md
 476a0cc     fix(term-pricing): form hint wording without nested parentheses
 71cf285     feat(term-pricing): 2-year = 1-year x1.5 (150%), extension rule 80%/50%/10% in chatbot and FAQ (owner decision 12/02)
 4249e7a     (master) docs: REPORT-ai-items2.md section 8
