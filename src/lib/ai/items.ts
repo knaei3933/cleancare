@@ -1,5 +1,5 @@
 import { askedTerm, findItems } from "./combo";
-import { addonTermMultiplier } from "../addons";
+import { EXTENSION_RULES, addonPriceForTerm, addonTermPercent, extensionPercent, extensionPrice, type ExtensionRule } from "../addons";
 import { catalogItem, itemCatalog, itemPhrase, ITEM_TAX_NOTE, priceText, type CatalogGroup, type CatalogItem } from "./item-prices";
 import { applyUrlSentence, APPLY_URL_FALLBACK, faqForPrompt } from "./knowledge";
 import { compactKey } from "./normalize";
@@ -18,7 +18,7 @@ import { DEFAULT_PRICES, type PriceSettings } from "../estimate";
  * 손님 글은 저장하지도, 로그에 찍지도 않는다.
  */
 
-export type ItemsAsk = { kind: "list" | "one" | "not_listed" | "together" | "term"; text: string };
+export type ItemsAsk = { kind: "list" | "one" | "not_listed" | "together" | "term" | "extension"; text: string };
 
 /** 한 목록에 보여 주는 품목의 수 */
 export const LIST_MAX = 10;
@@ -100,10 +100,10 @@ function hasListLine(faq: string, g: CatalogGroup): boolean {
 }
 
 /** 목록의 글 (한 줄에 품목 하나). 길면 자주 찾는 품목 + 신청서 링크 */
-export function listText(g: CatalogGroup, applyUrl: string | null | undefined, opts: { withOnlyNote?: boolean; termName?: string; mult?: number } = {}): string {
+export function listText(g: CatalogGroup, applyUrl: string | null | undefined, opts: { withOnlyNote?: boolean; termName?: string; percent?: number } = {}): string {
   const termName = opts.termName ?? "1년";
-  const mult = opts.mult ?? 1;
-  const times = mult > 1 ? `, 1년 금액의 ${mult}배` : "";
+  const percent = opts.percent ?? 100;
+  const times = percent !== 100 ? `, 1년 금액의 ${percent / 100}배` : "";
   const short = g.items.length > LIST_MAX;
   const shown = short ? g.items.filter((x) => POPULAR[g.id].includes(x.id)).slice(0, LIST_MAX) : g.items;
   const name = g.head.replace(/ 목록$/, "");
@@ -139,8 +139,8 @@ export function togetherText(faq: string, g: CatalogGroup, applyUrl: string | nu
 }
 
 /**
- * fix/ai-items2 (대표 12/02, 2년 = 1년 × 2): 품목을 말하지 않은 2년의 값의 물음 ("2년이면 가구 더 비싸요?"·"2년은 얼마예요?").
- * AI 에게 맡기지 않고 정해진 글: 가전렌탈 2년 기본 요금 + 「추가렌탈·가구렌탈은 1년 금액의 2배」 + 예 (가구·추가렌탈 1품목씩, 1년 → 2년) + 에어컨 상담 + 신청서 + 세금.
+ * 대표 12/02 (2년 = 1년 × 1.5, 150%): 품목을 말하지 않은 2년의 값의 물음 ("2년이면 가구 더 비싸요?"·"2년은 얼마예요?").
+ * AI 에게 맡기지 않고 정해진 글: 가전렌탈 2년 기본 요금 + 「추가렌탈·가구렌탈은 1년 금액의 1.5배(150%)」 + 예 (가구·추가렌탈 1품목씩, 1년 → 2년) + 에어컨 상담 + 신청서 + 세금.
  * 값은 모두 가격 설정(loadPrices)에서. 기본 요금이 없는 종류(제휴+후기 2년 등)는 확인 후 안내.
  */
 export const TERM_PRICE_ASK_RE = /얼마|가격|요금|비용|금액|렌탈비|렌탈료|비싸|싸요|싼가|차이|배야|몇배|두배|2배|더들|더나와|더내/;
@@ -148,8 +148,8 @@ export const TERM_PRICE_ASK_RE = /얼마|가격|요금|비용|금액|렌탈비|�
 const TERM_NOT_RE = /연장|구매|보증|취소|환불|할인|위약|해약|중도|용량|배송|회수|설치|청소/;
 const TERM_EXAMPLE_IDS = ["bed_single", "tv32"];
 export function termText(prices: PriceSettings, applyUrl: string | null | undefined, termId = "2y"): string | null {
-  const mult = addonTermMultiplier(termId);
-  if (mult <= 1) return null;
+  const pct = addonTermPercent(termId);
+  if (pct === 100) return null;
   const name = termId === "2y" ? "2년" : termId;
   const b = prices.terms[termId]?.base;
   const basePart =
@@ -158,9 +158,9 @@ export function termText(prices: PriceSettings, applyUrl: string | null | undefi
       : `가전렌탈 ${name} 기본 요금은 확인 후 안내드립니다.`;
   const examples = TERM_EXAMPLE_IDS.map((id) => catalogItem(id, prices.addons))
     .filter((it): it is CatalogItem & { price: number } => !!it && it.price !== null)
-    .map((it) => `${it.label} 1년 ${priceText(it.price)} → ${name} ${priceText(it.price * mult)}`);
+    .map((it) => `${it.label} 1년 ${priceText(it.price)} → ${name} ${priceText(addonPriceForTerm(it.price, termId) ?? 0)}`);
   return [
-    `${basePart} 추가렌탈·가구렌탈의 ${name} 금액은 1년 금액의 ${mult}배입니다.`,
+    `${basePart} 추가렌탈·가구렌탈의 ${name} 금액은 1년 금액의 ${pct / 100}배입니다.`,
     ...(examples.length ? [`예: ${examples.join(", ")}.`] : []),
     `에어컨처럼 금액이 상담인 품목은 ${name}도 상담으로 안내드립니다.`,
     `품목마다의 ${name} 금액은 신청서에서 렌탈 기간을 ${name}으로 고르시면 보실 수 있습니다. ${applySentence(applyUrl)}`,
@@ -173,15 +173,76 @@ export function isTermPriceAsk(customerText: string): boolean {
   // 2년을 말한 값의 물음 (1년과 견주는 물음 "2년이랑 1년 차이가 얼마예요?" 도)
   return /2년|이년|두해|24개월/.test(key) && TERM_PRICE_ASK_RE.test(key) && !TERM_NOT_RE.test(key);
 }
-/** AI 의 답에 2배의 한마디와 엔 금액이 있는가 (없으면 정해진 글로) */
+/** AI 의 답에 2년의 비율(1.5배·150%)의 한마디와 엔 금액이 있는가 (없으면 정해진 글로) */
 export function hasTermRule(answer: string): boolean {
-  return /2배|두 배|1년 금액의 2|×\s*2/.test(answer) && /\d[\d,]*\s*엔/.test(answer);
+  return /1\.5\s*배|150\s*%|×\s*1\.5/.test(answer) && /\d[\d,]*\s*엔/.test(answer);
 }
 
+/**
+ * 대표 12/02: 렌탈 연장의 값의 물음 ("1년 쓰고 연장하면?"·"한 달만 연장 돼요?"·"6개월 연장은?").
+ * AI 에게 맡기지 않고 정해진 글 (addons.ts EXTENSION_RULES: 1년 연장 80%·6개월 50%·1개월 10%, 시외 배송료·계단 요금은 들어가지 않음).
+ * 예의 금액은 가격 설정(loadPrices)의 1년 값에서 계산한다 (손으로 적지 않는다). FAQ 에 연장의 줄(EXTENSION_LINE_HEAD)이 없으면 답하지 않는다.
+ * 연장의 신청 화면·견적 기능은 없다 (안내만).
+ */
+export const EXTENSION_LINE_HEAD = "가전렌탈·가구렌탈(1년)의 연장은";
+/** FAQ 의 연장의 줄과 같은 끝 문장 (가이드가 연장의 세금을 정하지 않았다) */
+export const EXTENSION_TAX_NOTE = "세금 포함 여부는 확인 후 안내드리며, 시기·지역·층수·옵션 등 조건에 따라 달라질 수 있어, 최종 금액은 상담으로 확정됩니다.";
+/** 연장이 아닌 이야기 (에어컨 배관 연장·구매·운반 등) 또는 시기·방법의 물음 (FAQ 의 「11개월 후 연락」 줄) */
+const EXTENSION_NOT_RE = /배관|호스|전선|코드|멀티탭|구매|운반|이사|보증|취소|환불|해약|위약|연체|언제|기한|마감|방법|절차|어디서|어떻게신청|신청방법/;
+const EXTENSION_ASK_RE = /얼마|가격|요금|비용|금액|렌탈비|렌탈료|되나|돼|되요|될까|가능|할수|하면|하려면|은요?$|는요?$|몇|퍼센트|%|싸|비싸|어떻게돼|있어요|있나요|알려|궁금/;
+const EXT_EXAMPLE_IDS = ["bed_single"];
+export function isExtensionAsk(customerText: string): boolean {
+  const key = compactKey(customerText);
+  return /연장/.test(key) && EXTENSION_ASK_RE.test(key) && !EXTENSION_NOT_RE.test(key);
+}
+/** 물음이 말한 연장의 길이 (없으면 null) */
+export function askedExtension(customerText: string): ExtensionRule["id"] | null {
+  const key = compactKey(customerText);
+  if (/6개월|육개월|반년|6달|여섯달/.test(key)) return "6m";
+  if (/한달|(?<!\d)1달|(?<!\d)1개월|일개월|한개월|달마다|매달|월마다|개월씩|달씩/.test(key)) return "1m";
+  if (/(?<!\d)1년|일년|한해|(?<!\d)12개월/.test(key)) return "1y";
+  return null;
+}
+const EXT_LEAD: Record<ExtensionRule["id"], string> = {
+  "1y": `1년 사용하신 뒤 1년 연장하시면 연장 요금은 1년 렌탈 요금의 ${extensionPercent("1y")}%이며, 처음 1년과 합치면 ${100 + extensionPercent("1y")}%입니다.`,
+  "6m": `6개월 연장 요금은 1년 렌탈 요금의 ${extensionPercent("6m")}%입니다.`,
+  "1m": `연장은 1개월씩도 하실 수 있으며, 1개월 연장 요금은 1개월에 1년 렌탈 요금의 ${extensionPercent("1m")}%입니다.`,
+};
+export function extensionText(prices: PriceSettings, asked: ExtensionRule["id"] | null = null): string {
+  const rule = `연장 요금(1년 렌탈 요금 = 100%): ${EXTENSION_RULES.map((r) => `${r.id === "1m" ? "1개월씩 연장 1개월에" : r.label} ${r.percent}%`).join(", ")}.`;
+  const exampleOf = (label: string, unit: number) => `${label} 1년 ${priceText(unit)} → ${EXTENSION_RULES.map((r) => `${r.label} ${priceText(extensionPrice(unit, r.id) ?? 0)}`).join(", ")}`;
+  const base = prices.terms["1y"]?.base.non_affiliate;
+  const examples = [
+    ...(base != null ? [exampleOf("가전렌탈 기본(비제휴)", base)] : []),
+    ...EXT_EXAMPLE_IDS.map((id) => catalogItem(id, prices.addons))
+      .filter((it): it is CatalogItem & { price: number } => !!it && it.price !== null)
+      .map((it) => exampleOf(it.label, it.price)),
+  ];
+  return [
+    ...(asked ? [EXT_LEAD[asked]] : []),
+    rule,
+    ...examples.map((e) => `예: ${e}.`),
+    `처음부터 2년으로 신청하시면 1년 요금의 ${termRate("2y")}이며, 1년 뒤 1년 연장하시면 합계 ${100 + extensionPercent("1y")}%입니다.`,
+    "시외 배송료·계단 요금은 처음에 한 번만 내시는 것이라 연장 요금에는 들어가지 않습니다.",
+    "2년 렌탈과 자전거 렌탈의 연장 조건은 상담으로 안내드리며, 연장은 렌탈 종료 1개월 전까지 연락 주세요.",
+    EXTENSION_TAX_NOTE,
+  ].join("\n");
+}
+/** 연장의 값의 물음이면 정해진 글 (FAQ 에 연장의 줄이 있고 검사를 지날 때만) */
+export function readExtensionAsk(customerText: string, faq: string, prices: PriceSettings = DEFAULT_PRICES): ItemsAsk | null {
+  if (!isExtensionAsk(customerText)) return null;
+  if (!faqForPrompt(faq).split("\n").some((l) => l.startsWith(`- ${EXTENSION_LINE_HEAD}`))) return null;
+  const text = extensionText(prices, askedExtension(customerText));
+  return checkAnswer(text, `${faq}\n- ${text.replace(/\n/g, " ")}`).ok ? { kind: "extension", text } : null;
+}
+
+/** 「1.5배」 (챗봇의 글. % 는 FAQ 의 연장의 줄 밖에서는 쓰지 않는다) */
+const termRate = (termId: string) => `${addonTermPercent(termId) / 100}배`;
+
 /** 품목 하나의 글 */
-export function oneText(it: CatalogItem, term: { name: string; mult: number; base?: number | null } = { name: "1년", mult: 1 }): string {
+export function oneText(it: CatalogItem, term: { name: string; percent: number; base?: number | null } = { name: "1년", percent: 100 }): string {
   if (it.price === null) return `${it.id === "aircon" ? AIRCON_TEXT : `${it.label} 렌탈의 금액은 상담으로 안내드립니다.`} ${ITEM_TAX_NOTE}`;
-  const times = term.mult > 1 && term.base != null ? `(1년 ${priceText(term.base)}의 ${term.mult}배)` : "";
+  const times = term.percent !== 100 && term.base != null ? `(1년 ${priceText(term.base)}의 ${term.percent / 100}배)` : "";
   const parts = [`${it.label} 렌탈의 안내 기준 금액(${term.name})은 1개 ${priceText(it.price)}${times}입니다.`];
   if (it.with) parts.push(`${it.label}${topic(it.label)} ${it.with} 고르실 수 있습니다.`);
   if (it.overlap) parts.push(OVERLAP_NOTE);
@@ -206,7 +267,7 @@ export function readItemsAsk(customerText: string, faq: string, applyUrl: string
   const lead = new RegExp(`^${LEAD}`).exec(key)?.[0] ?? "";
   const body = key.slice(lead.length);
   const groups = itemCatalog(prices.addons);
-  // fix/ai-items2 (대표 12/02): 2년 렌탈은 추가렌탈·가구의 1년 값 × 2. 1년·2년을 둘 다 말하면 이 길이 아님
+  // 대표 12/02: 2년 렌탈은 추가렌탈·가구의 1년 값 × 1.5 (150%). 1년·2년을 둘 다 말하면 이 길이 아님
   const term = askedTerm(key);
   if (!term) {
     // 1년과 2년을 둘 다 말한 값의 물음 ("2년이랑 1년 차이가 얼마예요?"): 품목이 없으면 정해진 2년의 글, 아니면 계산하지 않는다
@@ -214,13 +275,14 @@ export function readItemsAsk(customerText: string, faq: string, applyUrl: string
     const text = termText(prices, applyUrl);
     return text && checkAnswer(text, `${faq}\n- ${text.replace(/\n/g, " ")}`).ok ? { kind: "term", text } : null;
   }
-  const mult = addonTermMultiplier(term.id);
-  const termGroups: CatalogGroup[] = groups.map((g) => ({ ...g, items: g.items.map((x) => ({ ...x, price: x.price === null ? null : x.price * mult })) }));
+  const pct = addonTermPercent(term.id);
+  const mult = pct / 100;
+  const termGroups: CatalogGroup[] = groups.map((g) => ({ ...g, items: g.items.map((x) => ({ ...x, price: addonPriceForTerm(x.price, term.id) })) }));
   // 기간의 말을 뺀 글 (목록·품목 하나의 물음의 모양을 볼 때)
   const stripped = body.replace(TERM_WORD_RE, "");
   const plain = stripped !== body ? stripped.replace(LEFT_HEAD_RE, "") : body;
   const out = (kind: ItemsAsk["kind"], text: string): ItemsAsk | null => {
-    // 검사는 정규화한 글로, 보내는 글은 줄바꿈을 지닌 그대로. 2년의 값(1년 × 2)은 FAQ 에 없으므로 그 글과 함께 본다 (값은 서버가 1년 값에서 계산한 것)
+    // 검사는 정규화한 글로, 보내는 글은 줄바꿈을 지닌 그대로. 2년의 값(1년 × 1.5)은 FAQ 에 없으므로 그 글과 함께 본다 (값은 서버가 1년 값에서 계산한 것)
     return checkAnswer(text, mult === 1 ? faq : `${faq}\n- ${text.replace(/\n/g, " ")}`).ok ? { kind, text } : null;
   };
 
@@ -239,7 +301,7 @@ export function readItemsAsk(customerText: string, faq: string, applyUrl: string
     if (!g || !hasListLine(faq, g)) return null;
     if (!LIST_REST_RE.test(plain.slice(m[0].length))) continue;
     // 무리의 이름만 (값·목록의 물음이 없음) 은 아님: LIST_REST_RE 가 물음을 요구한다
-    return out("list", listText(g, applyUrl, { termName: term.label, mult }));
+    return out("list", listText(g, applyUrl, { termName: term.label, percent: pct }));
   }
 
   // 2. 품목 하나
@@ -249,8 +311,8 @@ export function readItemsAsk(customerText: string, faq: string, applyUrl: string
     const base = catalogItem(uniq[0], prices.addons);
     const g = groups.find((x) => x.items.some((y) => y.id === uniq[0]));
     if (!base || !g || !hasListLine(faq, g)) return null;
-    const it = { ...base, price: base.price === null ? null : base.price * mult };
-    if (FOLLOW_UP_RE.test(rest) || (ONE_REST_RE.test(rest) && ONE_ASK_RE.test(rest))) return out("one", oneText(it, { name: term.label, mult, base: base.price }));
+    const it = { ...base, price: addonPriceForTerm(base.price, term.id) };
+    if (FOLLOW_UP_RE.test(rest) || (ONE_REST_RE.test(rest) && ONE_ASK_RE.test(rest))) return out("one", oneText(it, { name: term.label, percent: pct, base: base.price }));
     return null;
   }
   if (ids.length > 0) return null;

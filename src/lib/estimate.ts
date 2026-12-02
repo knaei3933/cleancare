@@ -2,7 +2,7 @@ import type { Db } from "./db";
 import type { IntakeOptions } from "./config";
 import type { ApplicationData } from "./validation";
 import { stripControl } from "./text";
-import { ADDON_ID, ADDON_PRICING_TERM, QTY_MAX_LIMIT, addonTermMultiplier, allAddonItems, findAddon, overlapHit, requiresMissing } from "./addons";
+import { ADDON_ID, ADDON_PRICING_TERM, QTY_MAX_LIMIT, addonPriceForTerm, addonTermMultiplier, addonTermPercent, allAddonItems, percentRateText, findAddon, overlapHit, requiresMissing } from "./addons";
 
 /**
  * 견적 (대표가 관리 화면에서 넣고, 고객이 /my 에서 동의한 뒤 대표가 승인한다).
@@ -45,7 +45,7 @@ export type PriceSettings = {
   bicycle: number;
   /**
    * 추가 렌탈·렌탈 가구의 1년 1개(1세트) 값 (세금 별도). 품목 id(설정 addonGroups) → 금액. null·없음 = 상담 / 미정 → 견적 초안은 0엔 + 확인 필요.
-   * 2년은 1년 값 × 2 (대표의 결정 2026-12-02, addons.ts addonTermMultiplier). 2년 값을 따로 두지 않는다 (1년 값에서 계산).
+   * 2년은 1년 값 × 1.5 (150%, 대표의 결정 2026-12-02, addons.ts addonTermPercent). 2년 값을 따로 두지 않는다 (1년 값에서 계산).
    */
   addons: Record<string, number | null>;
 };
@@ -196,10 +196,11 @@ export function addonLines(
   termId: string = LEGACY_TERM,
 ): EstimateLine[] {
   const picks = Array.isArray(d.addons) ? d.addons : [];
-  // 2년 = 1년 값 × 2 (대표 2026-12-02). 대표의 결정 (같은 날): 그 전의 신청(신청서가 2년에도 1년 값을 보여 줬다)도 × 2 로 계산하고,
+  // 2년 = 1년 값 × 1.5 (150%, 대표 2026-12-02). 대표의 결정 (같은 날): 그 전의 신청(신청서가 2년에도 1년 값을 보여 줬다)도 같은 규칙으로 계산하고,
   // 견적에서 손님에게 알린다 (termNoticeLine, draftEstimate 가 붙인다). 이미 보낸 견적·저장된 값은 바꾸지 않는다 (초안만 계산)
+  // 견적을 만들 때 계산한다 (migration 없음): 예전 2년 신청도 지금의 규칙. 저장된 견적의 줄은 그대로
   const mult = addonTermMultiplier(termId);
-  const termNote = (base: number) => (mult > 1 ? ` [${termId === "2y" ? "2년" : termId}: 1년 ${yen(base)} × ${mult}]` : "");
+  const termNote = (base: number) => (mult !== 1 ? ` [${termId === "2y" ? "2년" : termId}: 1년 ${yen(base)} × ${mult}]` : "");
   const order = allAddonItems(opts).map((x) => x.item.id);
   const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
   return [...picks]
@@ -212,7 +213,7 @@ export function addonLines(
       const name = `${hit?.group.label ?? "추가"}: ${hit?.item.label ?? pick.id}${qty > 1 ? ` ×${qty}` : ""}`;
       const base = Object.hasOwn(p.addons, pick.id) ? (p.addons[pick.id] ?? null) : null;
       if (!hit || base === null) return { label: clip(`${name} (상담·금액 미정)`), amount: 0, check: true };
-      const unit = base * mult;
+      const unit = addonPriceForTerm(base, termId) ?? 0;
       if (!qtyOk) return { label: clip(`${name}${termNote(base)} — 저장된 수량이 이상함, 수량 확인`), amount: unit, check: true };
       const each = `${qty > 1 ? ` (1개 ${yen(unit)})` : ""}${termNote(base)}`;
       const amount = unit * qty;
@@ -227,15 +228,15 @@ export function addonLines(
 }
 
 /**
- * 대표의 결정 (2026-12-02): 2년 = 1년 × 2 를 알리기 전의 신청(data.addonPricing 없음, 신청서가 2년에도 1년 값을 보여 줬다)의 2년 견적에
+ * 대표의 결정 (2026-12-02): 2년 = 1년 × 1.5 를 알리기 전의 신청(data.addonPricing 없음, 신청서가 2년에도 1년 값을 보여 줬다)의 2년 견적에
  * 붙이는 0엔 안내 줄. 관리 화면의 견적과 손님이 받는 견적(/my·카카오)에 그대로 보인다. 대표가 지워도 된다 (확인 필요 아님).
  * 추가 렌탈·렌탈 가구를 고르지 않았거나 1년이면 없음. 새 신청서로 보낸·고친 신청은 신청서에서 2년 값을 보았으므로 없음.
  */
 export const TERM_NOTICE_PREFIX = "안내:";
 export function termNoticeLine(d: Pick<ApplicationData, "addonPricing">, termId: string, hasAddonLines: boolean): EstimateLine | null {
-  const mult = addonTermMultiplier(termId);
-  if (mult <= 1 || !hasAddonLines || d.addonPricing === ADDON_PRICING_TERM) return null;
-  return { label: clip(`${TERM_NOTICE_PREFIX} ${termId === "2y" ? "2년" : termId} 렌탈의 추가 렌탈·렌탈 가구는 1년 가격의 ${mult}배로 안내드립니다`), amount: 0 };
+  const pct = addonTermPercent(termId);
+  if (pct === 100 || !hasAddonLines || d.addonPricing === ADDON_PRICING_TERM) return null;
+  return { label: clip(`${TERM_NOTICE_PREFIX} ${termId === "2y" ? "2년" : termId} 렌탈의 추가 렌탈·렌탈 가구는 1년 가격의 ${percentRateText(pct)}로 안내드립니다`), amount: 0 };
 }
 
 /** 용량 업 줄의 앞머리 (유료). 승인 화면이 "견적에 용량 업이 있는가"를 이 앞머리로 본다 */
@@ -431,7 +432,7 @@ export function priceFields(opts: Pick<IntakeOptions, "rentalTerms" | "addonGrou
     out.push({ key: `term.${t.id}.upgradeFridge`, label: `용량 업 ${t.label}: 냉장고 140~170L`, max: AMOUNT_MAX, group: g, optional: true });
   }
   for (const g of opts.addonGroups) {
-    for (const it of g.items) out.push({ key: `addon.${it.id}`, label: `${it.label} (1개)`, max: AMOUNT_MAX, group: `${g.label} (1년 값. 2년은 × 2)`, optional: true });
+    for (const it of g.items) out.push({ key: `addon.${it.id}`, label: `${it.label} (1개)`, max: AMOUNT_MAX, group: `${g.label} (1년 값. 2년은 × 1.5)`, optional: true });
   }
   out.push({ key: "floorSheet", label: "바닥 보호 시트 (처음 값)", max: AMOUNT_MAX, group: "그 밖", optional: false });
   out.push({ key: "bicycle", label: "자전거 (처음 값)", max: AMOUNT_MAX, group: "그 밖", optional: false });

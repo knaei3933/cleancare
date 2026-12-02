@@ -167,7 +167,7 @@ with sync_playwright() as p:
 
     # 가격 화면
     a.goto(f"{BASE}/admin/prices")
-    check("가격 화면: 추가 렌탈 (1년 값. 2년은 × 2) 칸", a.locator("legend:has-text('추가 렌탈 (1년 값. 2년은 × 2)')").count() == 1)
+    check("가격 화면: 추가 렌탈 (1년 값. 2년은 × 1.5) 칸", a.locator("legend:has-text('추가 렌탈 (1년 값. 2년은 × 1.5)')").count() == 1)
     check("가격 화면: 공유기 처음 값 5000", a.input_value("[id='price-addon.router']") == "5000")
     check("가격 화면: 오븐 7000·인덕션 12000·방석 1000", [a.input_value(f"[id='price-addon.{k}']") for k in ["oven", "induction", "chair_cushion"]] == ["7000", "12000", "1000"])
     check("가격 화면: 에어컨은 비어 있음 ('상담')", a.input_value("[id='price-addon.aircon']") == "" and a.get_attribute("[id='price-addon.aircon']", "placeholder") == "상담")
@@ -176,7 +176,7 @@ with sync_playwright() as p:
     a.wait_for_selector(".price-form .banner-ok")
     check("가격 화면: 공유기를 6,000으로 저장", a.input_value("[id='price-addon.router']") == "6000")
     check("가격 화면(375px): 옆으로 밀리지 않는다", no_overflow(a))
-    a.locator("legend:has-text('추가 렌탈 (1년 값. 2년은 × 2)')").scroll_into_view_if_needed()
+    a.locator("legend:has-text('추가 렌탈 (1년 값. 2년은 × 1.5)')").scroll_into_view_if_needed()
     shot(a, "ap_03_admin_prices_phone.png", full=False)
     shot(a, "ap_03b_admin_prices_phone_full.png")
 

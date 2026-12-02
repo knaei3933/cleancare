@@ -1,4 +1,4 @@
-import { addonTermMultiplier, findAddon, qtyMaxOf } from "../addons";
+import { addonPriceForTerm, addonTermPercent, findAddon, qtyMaxOf } from "../addons";
 import { loadOptions } from "../config";
 import { DEFAULT_PRICES, type PriceSettings, type Tier } from "../estimate";
 import { faqForPrompt, numberSpans } from "./knowledge";
@@ -83,7 +83,7 @@ export type Combo = {
   totals: string[];
   /** unit_only 일 때 AI 의 답에 붙이는 한마디 (개수가 애매: UNIT_ONLY_NOTE / 에어컨: CONSULT_TOTAL_NOTE) */
   note: string;
-  /** 2년 등 1년이 아닌 기간: 「… 1년 금액의 2배입니다.」 (AI 의 답에 없으면 붙인다, fix/ai-items2) */
+  /** 2년 등 1년이 아닌 기간: 「… 1년 금액의 1.5배(150%)입니다.」 (AI 의 답에 없으면 붙인다, fix/ai-items2) */
   termNote?: string;
 };
 
@@ -179,10 +179,11 @@ const topic = (name: string) => {
 export function readCombo(customerText: string, faq: string, prices: PriceSettings = DEFAULT_PRICES): Combo | null {
   const key = normalizeText(customerText).toLowerCase().replace(/\s+/g, "");
   if (!key || SWAP_RE.test(key) || MONTHLY_RE.test(key) || NOT_RENTAL_RE.test(key)) return null;
-  // fix/ai-items2 (대표 12/02): 2년 렌탈은 추가렌탈·가구의 1년 값 × 2 (addons.ts addonTermMultiplier). 기간을 둘 다 말하면 계산하지 않는다
+  // 대표 12/02: 2년 렌탈은 추가렌탈·가구의 1년 값 × 1.5 (addons.ts addonTermPercent). 기간을 둘 다 말하면 계산하지 않는다
   const term = askedTerm(key);
   if (term === null) return null;
-  const mult = addonTermMultiplier(term.id);
+  const pct = addonTermPercent(term.id);
+  const mult = pct / 100;
   const termName = term.label;
   const lines = faqLines(faq);
 
@@ -284,7 +285,7 @@ export function readCombo(customerText: string, faq: string, prices: PriceSettin
   const unitOf = (id: string): number | null => (Object.hasOwn(prices.addons, id) ? (prices.addons[id] ?? null) : null);
   const termUnitOf = (id: string): number | null => {
     const u = unitOf(id);
-    return u === null ? null : u * mult;
+    return addonPriceForTerm(u, term.id);
   };
   for (const id of ids) {
     const def = ITEMS.find((d) => d.id === id)!;
@@ -365,14 +366,14 @@ export function readCombo(customerText: string, faq: string, prices: PriceSettin
       totals = [`${sum}엔`];
     }
   }
-  if (mult !== 1) sentences.push(termNoteSentence(termName, mult));
+  if (mult !== 1) sentences.push(termNoteSentence(termName, pct));
   if (items.some((x) => x.overlap)) sentences.push(OVERLAP_NOTE);
   sentences.push(TAX_NOTE);
-  return { mode: vague ? "unit_only" : "exact", items, base, text: sentences.join(" "), totals, note, ...(mult !== 1 ? { termNote: termNoteSentence(termName, mult) } : {}) };
+  return { mode: vague ? "unit_only" : "exact", items, base, text: sentences.join(" "), totals, note, ...(mult !== 1 ? { termNote: termNoteSentence(termName, pct) } : {}) };
 }
 
-/** 2년 렌탈의 값의 한마디 (대표 12/02) */
-export const termNoteSentence = (termName: string, mult: number) => `${termName} 렌탈의 추가렌탈·가구렌탈 금액은 1년 금액의 ${mult}배입니다.`;
+/** 2년 렌탈의 값의 한마디 (대표 12/02: 150%) */
+export const termNoteSentence = (termName: string, percent: number) => `${termName} 렌탈의 추가렌탈·가구렌탈 금액은 1년 금액의 ${percent / 100}배입니다.`;
 
 /**
  * 물음의 렌탈 기간 (fix/ai-items2). 말이 없으면 1년. 1년과 2년을 둘 다 말하면 null (계산하지 않는다)

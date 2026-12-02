@@ -23,7 +23,7 @@ export type AddonItem = {
   requires?: AddonRequires;
   /** 화면용: 서버가 DB 설정의 1개 값을 붙인다 (null = 상담·미정). 설정 파일에는 적지 않는다 */
   price?: number | null;
-  /** 화면용: 렌탈 기간 id → 그 기간의 1개 값 (addonPriceForTerm. 2년 = 1년 × 2) */
+  /** 화면용: 렌탈 기간 id → 그 기간의 1개 값 (addonPriceForTerm. 2년 = 1년 × 1.5) */
   priceByTerm?: Record<string, number | null>;
 };
 /** textField: 같은 무리의 글 칸 (그 밖의 것은 고객이 글로 적는다 → 견적 초안은 지금처럼 확인 필요) */
@@ -76,22 +76,57 @@ export function requiresMissing(rq: AddonRequires | undefined, picks: AddonPick[
 }
 
 /**
- * 대표의 결정 (2026-12-02): 추가 렌탈·렌탈 가구의 2년 렌탈 값 = 1년 값 × 2 (신청서·견적·챗봇·FAQ 모두). 에어컨 등 상담(null)은 2년도 상담.
- * 1년 값은 가격 설정 (/admin/prices, loadPrices). 기간마다의 배수는 여기 한 곳에만 둔다. 설정에 없는 기간·기간이 없는 예전 신청은 1.
+ * 대표의 결정 (2026-12-02. 같은 날 아침의 결정을 바꿈): 1년 값을 100% 로 하여 처음부터 2년으로 신청하면 150% (1년 값 × 1.5).
+ * 추가 렌탈·렌탈 가구의 2년 값 (신청서·견적·관리·/my·챗봇·FAQ 모두). 에어컨 등 상담(null)은 2년도 상담.
+ * 1년 값은 가격 설정 (/admin/prices, loadPrices). 기간마다의 비율(%)은 여기 한 곳에만 둔다. 설정에 없는 기간·기간이 없는 예전 신청은 100%.
  * 기본 가전렌탈의 2년 요금(가격 설정 terms["2y"])·용량 업 등 다른 요금은 이것과 상관없다.
+ * 계산은 정수의 % 로 (소수의 곱셈 오차 없음). 1엔 미만은 버린다 (소비세와 같은 방향. 지금의 값은 모두 500엔 단위라 나오지 않는다).
  */
-export const ADDON_TERM_MULTIPLIER: Readonly<Record<string, number>> = { "1y": 1, "2y": 2 };
+export const ADDON_TERM_PERCENT: Readonly<Record<string, number>> = { "1y": 100, "2y": 150 };
+export function addonTermPercent(termId: string | null | undefined): number {
+  return termId && Object.hasOwn(ADDON_TERM_PERCENT, termId) ? ADDON_TERM_PERCENT[termId] : 100;
+}
+/** 배수 (보여 주기·견주기용: 150% → 1.5). 금액의 계산은 percentOfYen 으로 */
 export function addonTermMultiplier(termId: string | null | undefined): number {
-  return termId && Object.hasOwn(ADDON_TERM_MULTIPLIER, termId) ? ADDON_TERM_MULTIPLIER[termId] : 1;
+  return addonTermPercent(termId) / 100;
+}
+/** 엔 × 퍼센트 (정수), 1엔 미만 버림 */
+export function percentOfYen(yen: number, percent: number): number {
+  return Math.floor((yen * percent) / 100);
 }
 /** 1년의 1개 값 → 그 기간의 1개 값 (상담 null 은 null) */
 export function addonPriceForTerm(unit1y: number | null, termId: string | null | undefined): number | null {
-  return unit1y === null ? null : unit1y * addonTermMultiplier(termId);
+  return unit1y === null ? null : percentOfYen(unit1y, addonTermPercent(termId));
 }
+/** 「1.5배(150%)」 (글에 쓰는 비율) */
+export function percentRateText(percent: number): string {
+  return `${percent / 100}배(${percent}%)`;
+}
+
 /**
- * 신청의 표시 (data.addonPricing). "term" = 이 규칙(2년 = × 2)을 보여 준 신청서로 고객이 보낸·고친 신청.
- * 없음 = 그 전의 신청 (신청서가 2년에도 1년 값을 보여 주던 때). 대표의 결정 (2026-12-02): 그 전의 신청도 × 2 로 계산하고,
- * 견적에 「2년 렌탈의 … 1년 가격의 2배로 안내드립니다」 의 0엔 줄을 붙여 알린다 (estimate.ts termNoticeLine). 값의 계산은 표시와 상관없다
+ * 대표의 결정 (2026-12-02): 렌탈 연장의 값. 1년 값(처음 1년 렌탈 요금)을 100% 로 하여
+ * 1년 연장 80% (1년 + 연장 1년 = 합계 180%), 6개월 연장 50%, 1개월씩의 연장은 1개월에 10%.
+ * 시외 배송료·계단 요금은 처음에 한 번만 내는 것이라 연장의 % 에 넣지 않는다.
+ * 지금은 챗봇·FAQ 의 안내만 (연장의 신청 화면·견적 기능은 없다).
+ */
+export type ExtensionRule = { id: "1y" | "6m" | "1m"; label: string; percent: number };
+export const EXTENSION_RULES: readonly ExtensionRule[] = [
+  { id: "1y", label: "1년 연장", percent: 80 },
+  { id: "6m", label: "6개월 연장", percent: 50 },
+  { id: "1m", label: "1개월 연장", percent: 10 },
+];
+export function extensionPercent(id: ExtensionRule["id"]): number {
+  return EXTENSION_RULES.find((r) => r.id === id)!.percent;
+}
+/** 1년 값 → 연장의 값 (1개월은 1개월마다의 값). 상담 null 은 null */
+export function extensionPrice(unit1y: number | null, id: ExtensionRule["id"]): number | null {
+  return unit1y === null ? null : percentOfYen(unit1y, extensionPercent(id));
+}
+
+/**
+ * 신청의 표시 (data.addonPricing). "term" = 2년의 값을 따로 보여 준 신청서로 고객이 보낸·고친 신청 (fix/ai-items2 에서 생김).
+ * 없음 = 그 전의 신청 (신청서가 2년에도 1년 값을 보여 주던 때). 대표의 결정 (2026-12-02): 그 전의 신청도 지금의 규칙(× 1.5)으로 계산하고,
+ * 견적에 「2년 렌탈의 … 1년 가격의 1.5배(150%)로 안내드립니다」 의 0엔 줄을 붙여 알린다 (estimate.ts termNoticeLine). 값의 계산은 표시와 상관없다
  */
 export const ADDON_PRICING_TERM = "term" as const;
 
