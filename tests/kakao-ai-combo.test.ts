@@ -397,13 +397,17 @@ describe("가구 렌탈의 설명 (대표: 값의 폭이 나오지 않음) — �
     expect(r).toEqual({ kind: "answer", text: line });
   });
 
-  it("「가구랑 가전 같이 하면?」 → 고른 줄이 걸려도 값의 폭·용량의 이야기가 간다 (FAQ_FALLBACK)", async () => {
-    const { n, line } = entry("가구·생활상품 렌탈은");
-    const f = await fakeAi({ content: String(n) }, { content: "네, 같이 하면 할인돼요." });
+  // fix/ai-items2 (대표 12/02): 폭과 용량의 이야기에 더해 가구의 품목마다의 값도 (AI 를 부르지 않는다. tests/ai-items2.test.ts 에 자세히)
+  it("「가구랑 가전 같이 하면?」 → 값의 폭·용량의 이야기 + 품목마다의 값 (AI 없이)", async () => {
+    const { line } = entry("가구·생활상품 렌탈은");
+    const f = await fakeAi({ content: "1" }, { content: "네, 같이 하면 할인돼요." });
     const { r, steps } = await run("가구랑 가전 같이 하면?", replyDeps(f.baseUrl));
-    expect(steps.at(-1)).toBe("faq_fallback");
-    expect(r).toEqual({ kind: "answer", text: line });
-    expect(line).toContain(RANGE);
+    expect(steps).toEqual(["faq"]);
+    expect(f.requests).toHaveLength(0);
+    expect(textOf(r).startsWith(line.slice(0, -TAX_NOTE.length).trim())).toBe(true);
+    expect(textOf(r)).toContain(RANGE);
+    expect(textOf(r)).toContain("(싱글) 16,000엔");
+    expect(textOf(r)).not.toContain("할인");
   });
 });
 

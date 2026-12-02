@@ -17,7 +17,7 @@ import { DEFAULT_PRICES, type PriceSettings } from "../estimate";
  * 손님 글은 저장하지도, 로그에 찍지도 않는다.
  */
 
-export type ItemsAsk = { kind: "list" | "one" | "not_listed"; text: string };
+export type ItemsAsk = { kind: "list" | "one" | "not_listed" | "together"; text: string };
 
 /** 한 목록에 보여 주는 품목의 수 */
 export const LIST_MAX = 10;
@@ -94,13 +94,13 @@ function hasListLine(faq: string, g: CatalogGroup): boolean {
 }
 
 /** 목록의 글 (한 줄에 품목 하나). 길면 자주 찾는 품목 + 신청서 링크 */
-export function listText(g: CatalogGroup, applyUrl: string | null | undefined): string {
+export function listText(g: CatalogGroup, applyUrl: string | null | undefined, opts: { withOnlyNote?: boolean } = {}): string {
   const short = g.items.length > LIST_MAX;
   const shown = short ? g.items.filter((x) => POPULAR[g.id].includes(x.id)).slice(0, LIST_MAX) : g.items;
   const name = g.head.replace(/ 목록$/, "");
   const head =
     g.id === "furniture"
-      ? `${name}(1년, 1개·1세트)의 안내 기준 금액${short ? "(자주 찾으시는 품목)" : ""}입니다. 가구렌탈은 가전렌탈과 함께 신청하실 때만 고를 수 있습니다.`
+      ? `${name}(1년, 1개·1세트)의 안내 기준 금액${short ? "(자주 찾으시는 품목)" : ""}입니다.${opts.withOnlyNote === false ? "" : " 가구렌탈은 가전렌탈과 함께 신청하실 때만 고를 수 있습니다."}`
       : `${name}(1년, 1개)의 안내 기준 금액${short ? "(자주 찾으시는 품목)" : ""}입니다.`;
   return [
     head,
@@ -108,6 +108,25 @@ export function listText(g: CatalogGroup, applyUrl: string | null | undefined): 
     ...(short ? [`전체 목록은 신청서에서 확인하실 수 있습니다. ${applySentence(applyUrl)}`] : []),
     ITEM_TAX_NOTE,
   ].join("\n");
+}
+
+/**
+ * fix/ai-items2 (대표 12/02): 가구와 가전을 함께 묻는 물음 ("가구랑 가전 같이 하면?"). 폭만이 아니라 품목마다의 값도.
+ * FAQ 의 "가구·생활상품 렌탈은 …" 줄(가전과 함께일 때만·값의 폭·용량의 이야기, 대표의 문장 그대로) + 가구의 품목마다의 값 (자주 찾는 품목 + 신청서 링크).
+ * 세금 별도·상담 확정의 한마디는 끝에 한 번
+ */
+const TOGETHER_LINE_HEAD = "가구·생활상품 렌탈은";
+const TOGETHER_RE = /(가구.{0,6}(랑|이랑|하고|와|과|및|그리고|에|도|,)?.{0,4}가전|가전.{0,6}(랑|이랑|하고|와|과|및|그리고|에|도|,)?.{0,4}가구)/;
+const TOGETHER_ASK_RE = /같이|함께|한꺼번에|묶어|세트|둘다|모두|다(빌|하|신청|렌탈)|얼마|가격|요금|비용|금액|어떻게|되나요|돼요|가능|할수있|하면/;
+/** 가구만·기간·구매 등 다른 이야기 (지금의 길: FAQ 에 그 줄이 있다) */
+const TOGETHER_NOT_RE = /가구만|따로|2년|이년|연장|구매|보증|배송|회수|당일|조립|청소|처분|수거|용량|할인|취소|환불/;
+export function togetherText(faq: string, g: CatalogGroup, applyUrl: string | null | undefined): string | null {
+  const line = faqForPrompt(faq)
+    .split("\n")
+    .map((l) => /^\s*[-*]\s+(.+)$/.exec(l)?.[1]?.trim())
+    .find((l): l is string => !!l && l.startsWith(TOGETHER_LINE_HEAD));
+  if (!line || !line.endsWith(ITEM_TAX_NOTE)) return null;
+  return [line.slice(0, -ITEM_TAX_NOTE.length).trim(), "", listText(g, applyUrl, { withOnlyNote: false })].join("\n");
 }
 
 /** 품목 하나의 글 */
@@ -141,6 +160,13 @@ export function readItemsAsk(customerText: string, faq: string, applyUrl: string
     // 검사는 정규화한 글로, 보내는 글은 줄바꿈을 지닌 그대로
     return checkAnswer(text, faq).ok ? { kind, text } : null;
   };
+
+  // 0. 가구와 가전을 함께 (fix/ai-items2). 품목의 이름(침대 밑 수납함 등)이 있으면 아님 → 아래의 길
+  if (TOGETHER_RE.test(body) && TOGETHER_ASK_RE.test(body) && !TOGETHER_NOT_RE.test(body) && findItems(body).ids.length === 0) {
+    const g = groups.find((x) => x.id === "furniture");
+    const text = g && hasListLine(faq, g) ? togetherText(faq, g, applyUrl) : null;
+    if (text) return out("together", text);
+  }
 
   // 1. 무리의 목록
   for (const c of CATEGORY) {

@@ -107,7 +107,8 @@ describe("걸리면 한 번만 다시 쓰게 한다", () => {
   it("첫 답이 걸리고 다시 쓴 답이 지나면 다시 쓴 답이 간다 (판정도 다시 쓴 답에 묻는다)", async () => {
     const f = await fake({ content: BAD }, { content: GOOD });
     const causes: string[] = [];
-    const r = await kakaoReply("가전이랑 가구 같이 하면 얼마예요?", { llm: llm(f.baseUrl), faq: () => FAQ }, { onCause: (c) => causes.push(c) });
+    // fix/ai-items2: 「가전이랑 가구 같이 하면 얼마예요?」 는 이제 서버가 품목의 값으로 답한다 (AI 없음) → 다시 쓰기를 보려고 자유 답으로 가는 물음으로
+    const r = await kakaoReply("가전이랑 가구 같이 하면 할인 있어요?", { llm: llm(f.baseUrl), faq: () => FAQ }, { onCause: (c) => causes.push(c) });
     expect(r).toEqual({ kind: "answer", text: GOOD });
     expect(causes).toEqual(["RETRY_PROMISE"]);
     const retry = f.requests.find(isRetry)!;
