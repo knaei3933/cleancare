@@ -3,7 +3,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readCombo, TAX_NOTE } from "../src/lib/ai/combo";
 import { faqEntries, SELECT_MARKER, type FaqPick } from "../src/lib/ai/faq-select";
-import { extensionText, hasTermRule, isTermPriceAsk, readItemsAsk, termText } from "../src/lib/ai/items";
+import { extensionConsultText, hasTermRule, isTermPriceAsk, readItemsAsk, termText } from "../src/lib/ai/items";
 import { FAQ_GEN_MARKER, kakaoReply, type KakaoStep } from "../src/lib/ai/kakao-reply";
 import { fillFaq } from "../src/lib/ai/knowledge";
 import { HANDOFF_TEXT } from "../src/lib/ai/policy";
@@ -117,9 +117,9 @@ describe("kakaoReply: 2년의 값의 물음", () => {
     expect(causes).not.toContain("TERM_RULE");
   });
 
-  it("2년의 값이 아닌 물음 (「2년 연장하면 얼마예요?」) → 연장의 정해진 글 (AI 없음, TERM_RULE 아님)", async () => {
+  it("2년의 값이 아닌 물음 (「2년 연장하면 얼마예요?」) → 연장의 상담의 글 (AI 없음, TERM_RULE 아님. REVIEW-term-pricing M2)", async () => {
     const { r, causes, f } = await run("2년 연장하면 얼마예요?", "1", "x");
-    expect(r).toEqual({ kind: "answer", text: extensionText(DEFAULT_PRICES) });
+    expect(r).toEqual({ kind: "answer", text: extensionConsultText(["2년 렌탈"]) });
     expect(causes).not.toContain("TERM_RULE");
     expect(f.requests).toHaveLength(0);
   });

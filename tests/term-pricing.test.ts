@@ -3,7 +3,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { EXTENSION_RULES, addonPriceForTerm, extensionPrice, percentOfYen, withAddonPrices } from "../src/lib/addons";
 import { SELECT_MARKER, type FaqPick } from "../src/lib/ai/faq-select";
-import { EXTENSION_TAX_NOTE, askedExtension, extensionText, isExtensionAsk, readExtensionAsk, readItemsAsk, termText } from "../src/lib/ai/items";
+import { EXTENSION_TAX_NOTE, askedExtension, extensionConsultText, extensionText, isExtensionAsk, readExtensionAsk, readItemsAsk, termText } from "../src/lib/ai/items";
 import { FAQ_GEN_MARKER, kakaoReply } from "../src/lib/ai/kakao-reply";
 import { fillFaq } from "../src/lib/ai/knowledge";
 import { HANDOFF_TEXT } from "../src/lib/ai/policy";
@@ -134,7 +134,6 @@ describe("챗봇: 연장 (readExtensionAsk)", () => {
     ["반년만 더 연장하면 얼마예요?", "6m", "6개월 연장 요금은 1년 렌탈 요금의 50%입니다."],
     ["1개월씩 연장 가능해요?", "1m", "연장은 1개월씩도"],
     ["연장하면 얼마예요?", null, RULE],
-    ["2년 연장하면 얼마예요?", null, RULE],
     ["11개월 쓰고 연장하면 요금은요?", null, RULE],
   ])("%s → %s", (q, kind, head) => {
     expect(isExtensionAsk(q)).toBe(true);
@@ -147,8 +146,36 @@ describe("챗봇: 연장 (readExtensionAsk)", () => {
     expect(a.text.length).toBeLessThan(1000); // 카카오 1000자
   });
 
-  it.each(["에어컨 배관 연장 되나요?", "연장 신청은 언제 해요?", "연장하고 나중에 구매도 돼요?", "연장", "멀티탭 연장선 있어요?", "이사하면 연장 되나요?"])("연장의 값이 아닌 물음: %s → null", (q) => {
+  it.each([
+    "에어컨 배관 연장 되나요?", "연장 신청은 언제 해요?", "연장하고 나중에 구매도 돼요?", "연장", "멀티탭 연장선 있어요?", "이사하면 연장 되나요?",
+    // REVIEW-term-pricing M1: 날짜·일정의 연장·연장선·할인 (렌탈 기간의 연장이 아님 → 지금의 길)
+    "배송일 연장 돼요?", "연장선 얼마예요?", "입주일 연장 가능해요?", "입금 연장 가능해요?", "배송 연장 돼요?", "회수일 연장 돼요?", "비자 연장 가능해요?", "연장 할인 돼요?",
+    "결제 연장 가능해요?", "3일 연장 돼요?", "하루만 연장 돼요?",
+  ])("연장의 값이 아닌 물음: %s → null", (q) => {
+    expect(isExtensionAsk(q)).toBe(false);
     expect(readExtensionAsk(q, FAQ)).toBeNull();
+  });
+
+  it.each([
+    // REVIEW-term-pricing M2: 2년 렌탈 뒤의 연장은 대표가 정하지 않음 → 율을 말하지 않고 상담
+    ["2년 쓰고 1년 연장하면?", ["2년 렌탈"]],
+    ["2년 연장하면 얼마예요?", ["2년 렌탈"]],
+    ["24개월 쓰고 6개월 연장은?", ["2년 렌탈"]],
+    // L2: 자전거·에어컨
+    ["자전거 연장 얼마예요?", ["자전거 렌탈"]],
+    ["에어컨 연장하면 얼마예요?", ["에어컨 렌탈"]],
+  ])("정하지 않은 연장: %s → 상담 (율·금액 없음)", (q, names) => {
+    const a = readExtensionAsk(q, FAQ)!;
+    expect(a).toEqual({ kind: "extension", text: extensionConsultText(names) });
+    expect(a.text).toContain("연장 조건은 담당자가 확인 후 상담으로 안내드립니다");
+    expect(a.text).not.toMatch(/\d+%|엔/);
+  });
+
+  it("L1: 「연장」 바로 앞의 길이를 본다 (6개월 쓰고 1년 연장 → 1년, 1년 쓰고 6개월 연장 → 6개월)", () => {
+    expect(askedExtension("6개월 쓰고 1년 연장하면?")).toBe("1y");
+    expect(askedExtension("1년 쓰고 6개월 연장하면?")).toBe("6m");
+    expect(askedExtension("1년 쓰고 한달만 연장 돼요?")).toBe("1m");
+    expect(readExtensionAsk("6개월 쓰고 1년 연장하면?", FAQ)!.text.startsWith("1년 사용하신 뒤 1년 연장하시면")).toBe(true);
   });
 
   it("값은 가격 설정에서 (가짜 값: 1년 비제휴 50,000·싱글 17,000)", () => {
@@ -175,6 +202,11 @@ describe("챗봇: 연장 (readExtensionAsk)", () => {
     expect(readExtensionAsk("연장하면 얼마예요?", faq)).toBeNull();
   });
 
+  it("1년 렌탈 뒤의 연장만 80%·180% 를 말한다 (2년의 물음에는 그 한마디가 없다)", () => {
+    expect(readExtensionAsk("1년 쓰고 연장하면?", FAQ)!.text).toContain("80%이며, 처음 1년과 합치면 180%");
+    expect(readExtensionAsk("2년 쓰고 1년 연장하면?", FAQ)!.text).not.toContain("80%");
+  });
+
   it("품목 하나·2년의 글과 겹치지 않는다 (readItemsAsk 는 연장을 계산하지 않는다)", () => {
     expect(readItemsAsk("6개월 연장은?", FAQ, APPLY)).toBeNull();
     expect(readItemsAsk("2년 연장하면 얼마예요?", FAQ, APPLY)).toBeNull();
@@ -188,6 +220,19 @@ afterEach(async () => {
 const sysOf = (q: FakeRequest) => String(q.body?.messages?.[0]?.content ?? "");
 
 describe("kakaoReply: 연장의 물음 (가짜 AI)", () => {
+  it.each(["배송일 연장 돼요?", "입주일 연장 가능해요?", "입금 연장 가능해요?", "연장선 얼마예요?"])("「%s」 → 연장의 정해진 글이 아니라 지금의 길 (AI 를 부른다)", async (q) => {
+    const { r, f, shape } = await run(q);
+    expect(shape).not.toBe("items");
+    expect(f.requests.length).toBeGreaterThan(0);
+    if (r.kind === "answer") expect(r.text).not.toContain("1년 연장 80%");
+  });
+
+  it("「2년 쓰고 1년 연장하면?」 → 상담의 글 (AI 없음)", async () => {
+    const { r, f } = await run("2년 쓰고 1년 연장하면?");
+    expect(r).toEqual({ kind: "answer", text: extensionConsultText(["2년 렌탈"]) });
+    expect(f.requests).toHaveLength(0);
+  });
+
   async function run(q: string) {
     const f = await startFakeLlm((r) => (sysOf(r).startsWith(SELECT_MARKER) ? { content: "1" } : sysOf(r).startsWith(FAQ_GEN_MARKER) ? { content: "연장 요금은 처음 요금 그대로예요." } : isJudge(r) ? { content: "아니요" } : { content: HANDOFF_TEXT }));
     closers.push(f.close);

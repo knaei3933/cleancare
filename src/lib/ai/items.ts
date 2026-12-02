@@ -188,7 +188,17 @@ export const EXTENSION_LINE_HEAD = "가전렌탈·가구렌탈(1년)의 연장�
 /** FAQ 의 연장의 줄과 같은 끝 문장 (가이드가 연장의 세금을 정하지 않았다) */
 export const EXTENSION_TAX_NOTE = "세금 포함 여부는 확인 후 안내드리며, 시기·지역·층수·옵션 등 조건에 따라 달라질 수 있어, 최종 금액은 상담으로 확정됩니다.";
 /** 연장이 아닌 이야기 (에어컨 배관 연장·구매·운반 등) 또는 시기·방법의 물음 (FAQ 의 「11개월 후 연락」 줄) */
-const EXTENSION_NOT_RE = /배관|호스|전선|코드|멀티탭|구매|운반|이사|보증|취소|환불|해약|위약|연체|언제|기한|마감|방법|절차|어디서|어떻게신청|신청방법/;
+// REVIEW-term-pricing M1: 날짜·일정의 연장 (배송일·입주일·입금·비자 등)·연장선·할인은 렌탈 기간의 연장이 아니다 → 지금의 길 (master 와 같은 답)
+const EXTENSION_NOT_RE = /배관|호스|전선|코드|멀티탭|연장선|구매|운반|이사|보증|취소|환불|해약|위약|연체|언제|기한|마감|방법|절차|어디서|어떻게신청|신청방법|배송|배달|입주|입금|결제|납부|송금|비자|체류|재류|날짜|일정|날을|날짜를|회수일|수거일|예약|며칠|하루|이틀|\d+일|할인/;
+/**
+ * REVIEW-term-pricing M2·L2: 대표가 정하지 않은 연장 (2년 렌탈 뒤·자전거·에어컨) → 율을 말하지 않고 상담.
+ * 1년 렌탈 뒤의 연장만 80%(합계 180%)·6개월 50%·1개월 10% 를 말한다
+ */
+const EXTENSION_CONSULT: { re: RegExp; name: string }[] = [
+  { re: /2년|이년|두해|24개월/, name: "2년 렌탈" },
+  { re: /자전거/, name: "자전거 렌탈" },
+  { re: /에어컨/, name: "에어컨 렌탈" },
+];
 const EXTENSION_ASK_RE = /얼마|가격|요금|비용|금액|렌탈비|렌탈료|되나|돼|되요|될까|가능|할수|하면|하려면|은요?$|는요?$|몇|퍼센트|%|싸|비싸|어떻게돼|있어요|있나요|알려|궁금/;
 const EXT_EXAMPLE_IDS = ["bed_single"];
 export function isExtensionAsk(customerText: string): boolean {
@@ -198,6 +208,9 @@ export function isExtensionAsk(customerText: string): boolean {
 /** 물음이 말한 연장의 길이 (없으면 null) */
 export function askedExtension(customerText: string): ExtensionRule["id"] | null {
   const key = compactKey(customerText);
+  // REVIEW-term-pricing L1: 「연장」 바로 앞의 길이를 먼저 ("6개월 쓰고 1년 연장하면?" → 1년)
+  const near = /(6개월|육개월|반년|6달|한달|1달|1개월|일개월|한개월|1년|일년|한해|12개월)(만|씩|더|만더)?연장/.exec(key)?.[1];
+  if (near) return /6개월|육개월|반년|6달/.test(near) ? "6m" : /1년|일년|한해|12개월/.test(near) ? "1y" : "1m";
   if (/6개월|육개월|반년|6달|여섯달/.test(key)) return "6m";
   if (/한달|(?<!\d)1달|(?<!\d)1개월|일개월|한개월|달마다|매달|월마다|개월씩|달씩/.test(key)) return "1m";
   if (/(?<!\d)1년|일년|한해|(?<!\d)12개월/.test(key)) return "1y";
@@ -228,11 +241,18 @@ export function extensionText(prices: PriceSettings, asked: ExtensionRule["id"] 
     EXTENSION_TAX_NOTE,
   ].join("\n");
 }
+/** 정하지 않은 연장 (2년 렌탈 뒤·자전거·에어컨) 의 글: 율·금액을 말하지 않는다 */
+export function extensionConsultText(names: string[]): string {
+  return [`${names.join("·")}의 연장 조건은 담당자가 확인 후 상담으로 안내드립니다.`, "연장은 렌탈 종료 1개월 전까지 연락 주세요.", EXTENSION_TAX_NOTE].join("\n");
+}
+
 /** 연장의 값의 물음이면 정해진 글 (FAQ 에 연장의 줄이 있고 검사를 지날 때만) */
 export function readExtensionAsk(customerText: string, faq: string, prices: PriceSettings = DEFAULT_PRICES): ItemsAsk | null {
   if (!isExtensionAsk(customerText)) return null;
   if (!faqForPrompt(faq).split("\n").some((l) => l.startsWith(`- ${EXTENSION_LINE_HEAD}`))) return null;
-  const text = extensionText(prices, askedExtension(customerText));
+  const key = compactKey(customerText);
+  const consult = EXTENSION_CONSULT.filter((c) => c.re.test(key)).map((c) => c.name);
+  const text = consult.length ? extensionConsultText(consult) : extensionText(prices, askedExtension(customerText));
   return checkAnswer(text, `${faq}\n- ${text.replace(/\n/g, " ")}`).ok ? { kind: "extension", text } : null;
 }
 
