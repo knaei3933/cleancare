@@ -157,3 +157,55 @@ seed のきまり（`seedPartnerAgencies`）:
 - のこり: 反映のあと、`/admin/agencies` で 7 社が 제휴、ほかの行が 비제휴 になっているか、別のつづりの行がないかを代表が見る。챗봇 で「제휴 부동산이 어디예요?」「제휴 부동산이면 얼마예요?」を 봇테스트で見る（本物の AI はためしていない）。
 - push していない。NAS にさわっていない。`REVIEW-partner-agents.md` にはさわっていない（commit もしていない）。
 - `git rev-list --count master..fix/partner-agents` と先頭は、この節を commit したあとに worker_done で知らせる（この節の commit をふくめて 5 のはず）。
+
+## 9. master（期間の値段）を合わせる・2 回めの点検（REVIEW2）
+
+- master は `9ab17b3` で、これが本番（`DEPLOY-nas-internal.md` の最後の節: GitHub の master の先頭 `9ab17b3`、NAS のイメージ `revision=9ab17b3`）。`REVIEW2-partner-agents.md` は読むだけで、さわっていない。
+- 使ったスキル: `fullstack-guardian`・`test-master`（Skill の呼び出しで読みこみ）。
+
+### 9.1 merge
+
+- `git merge --no-ff master`（`3c41b32`）。rebase・push はしていない。衝突 0（前に merge-tree で見たとおり）。`tsconfig.tsbuildinfo` は master では変わっていないので、ローカルの変更はそのまま。
+
+### 9.2 M1（合わせた木で term-pricing のテストが落ちる）
+
+- `tests/term-pricing.test.ts` の `:108`・`:115`・`:131`（いまの行では 109・116・132）の `draftEstimate(…)` に、4 つめの引数 `[two.realEstateAgency]` を足した（「このサンプルの社は 제휴」）。これで `:109`（2년 제휴＋후기 57,000）・`:139`（60,000）が通る（60/60）。
+- e2e の `scripts/e2e_term2y_remit.py` も同じ理由で 1 つ落ちた（2년 の 할인 희망 の申込が 직접 だったので 비제휴 67,500）。할인 を望む申込では 제휴 の社（타이코부동산）をえらぶようにした（`1fc0d4d`）。
+
+### 9.3 Low
+
+| # | どうしたか |
+|---|---|
+| L1（入力らん 200 字・サーバー 100 字） | **直した**。기타 の名前の入力らんは `maxLength={AGENCY_NAME_MAX}`（100） |
+| L2（기타 で 제휴 の社名を書いたとき、フォームは 비제휴・下書きは 제휴） | **直した。どちらも 제휴 にそろえた**。理由: 同じ会社で、下書きは保存された名前しか見られない（えらんだか書いたかは保存されない）。비제휴 にそろえるには、申込に新しい値をふやす必要がある。フォームは 기타 の入力をそのつど見て、サーバーと同じ片づけ（`cleanAgencyName`）をしてから `baseTierOf` にかける。そのときは「적으신 이름이 목록의 제휴 부동산과 같아 제휴 요금으로 안내합니다 (목록에서 골라도 같습니다).」と出る。空白・見えない文字がまじっても同じ（テスト） |
+| L3（見えない文字の片づけで、/my で保存しなおすと前の名前が変わる） | **直した**。送られた 기타 の名前が、保存されている名前と同じなら片づけないでそのままのこす（下書きの tier もかわらない）。お客が名前を書きなおしたときだけ片づける（テスト） |
+| L4（前の申込で、할인 희망・제휴 でない社の下書きが 38,000 → 45,000 にかわる） | 報告だけ。代表のきまりのとおり。反映のあと、代表は「まだ見積りを送っていない、할인 희망 の申込」を見なおす |
+| L5（FAQ の社名は `/admin/agencies` の印とつながっていない） | 報告だけ。代表が印や社を変えたときは、FAQ の行も手で直す |
+| L6（e2e_form_v3 は新しい DB で） | 報告だけ。下のためしでは新しい DB で走らせた |
+| 前の点検の L1（seed の上限 200）・L4（別のつづり） | 報告だけ（8.5 のとおり） |
+
+### 9.4 ためし（合わせた木、1 つずつ、重ねずに）
+
+| ためし | 結果 |
+|---|---|
+| vitest 全部（`--maxWorkers=1`、ファイルを 2 つに分けて続けて） | **60 files / 2959 通過**（31 files 1476・29 files 1483。skip・timeout なし） |
+| `tsc --noEmit` | 通過 |
+| `next build` | 通過 |
+| e2e `e2e_partner_agents.py`（**master 9ab17b3 の build** で前の DB → 同じ DB でこのブランチ → 再起動） | **65/65**（3・60・2） |
+| e2e `e2e_form_v3.py run`（新しい DB） | **32/32**（예전 신청 は SKIP、seed-legacy なし） |
+| e2e `e2e.py` | **35/35** |
+| e2e `e2e_schedule.py` | **21/21** |
+| e2e `e2e_estimate.py`（`ESTIMATE_REQUIRED=on`） | **25/25** |
+| e2e `e2e_confirm_flow.py`（on・カレンダー fake） | **65/65**（예전 신청 SKIP） |
+| e2e `e2e_addon_prices.py run`（on・fake） | **39/39**（예전 신청 SKIP） |
+| e2e `e2e_term_capup.py run`（on） | **22/22**（예전 신청 SKIP） |
+| e2e `e2e_term2y_remit.py run`（on・fake） | はじめ 47/48（9.2 のとおり）→ 直して **48/48**（예전 신청 SKIP） |
+| tests（新しく足したもの、`tests/partner-agencies.test.ts`） | 58/58: L1 の `maxLength="100"`、L2 の 3 つ（제휴 の名前・空白と見えない文字まじり・リストにない名前）でフォームの안내と下書きが同じ、L3（/my で保存しなおしても名前・tier がかわらない。書きなおすと片づける） |
+
+- e2e は 1 本ごとに scratchpad の新しい DATA_DIR（PGlite）、ポート 3493〜3509、`POSTAL_PROVIDER=fake`・`TRUSTED_PROXY_HOPS=1`、その場で作ったテスト用のパスワード（表示していない）。仮の値だけ。
+- 走らせていない e2e: `e2e_kakao_flow.py`（カカオの鍵の環境が要る）、`e2e_ipv6.py`・`e2e_spoof.py`（compose が要る）。5432〜5434・本番の DB・NAS にはさわっていない。
+
+### 9.5 commit
+
+- この節の前: `3c41b32`（master の merge）、`4819a8a`（M1・L1〜L3）、`1fc0d4d`（e2e の直し）。そのあとがこの節の commit。
+- `git rev-list --count master..fix/partner-agents` と先頭は worker_done で知らせる（この節の commit をふくめて 9 のはず）。push していない。
