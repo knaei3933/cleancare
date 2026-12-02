@@ -162,7 +162,7 @@ cbfdbe0     docs: REPORT-term-pricing.md
 4. **延長の料金も 세금 별도**: 延長の決まった文と FAQ の延長の行の最後を「세금 별도이며 …」にかえた（前は「세금 포함 여부는 확인 후」）。
 - 챗봇の 2년 の決まった文: 「… 비제휴 67,500엔, 제휴 60,000엔, 제휴+후기 57,000엔입니다. 기본 가전렌탈·용량 업·바닥 보호 시트·자전거·추가렌탈·가구렌탈의 2년 금액은 1년 금액의 1.5배입니다.」
 - FAQ: 가전렌탈 2년の行に 제휴+후기 57,000엔（세금 포함 62,700엔）、용량 업の行に 2년 10,500엔、추가렌탈・가구の 2년 の行に「기본 가전렌탈·용량 업 등 다른 렌탈의 2년 요금도 1.5배」。金額はみな値段の設定から入れる（`{{PRICE:term.2y.*}}` は `termPrices` を通る）。
-- **値のそろい**（テスト `term-pricing.test.ts`「어디서나 같은 값」）: 1년 の値を変えると（にせの値）、見積りの下書き・関理の見積りなおしの選択肢・申込フォーム／/my の `priceByTerm`・챗봇・FAQ の 2년 の値がみな同じに変わる。
+- **値のそろい**（テスト `term-pricing.test.ts`「어디서나 같은 값」）: 1년 の値を変えると（にせの値）、見積りの下書き・管理の見積りなおしの選択肢・申込フォーム／/my の `priceByTerm`・챗봇・FAQ の 2년 の値がみな同じに変わる。
 - **前の 2년 申込**の見積りの下書きも、この値で計算される（migration なし）。送った見積りは変えない（前からのテスト）。
 
 ### 9-5. ほかに直したこと（テストの道具）
@@ -207,3 +207,19 @@ cbfdbe0     docs: REPORT-term-pricing.md
 - 자전거（26・27인치）・카펫（7조〜）の 2년 の金額は、챗봇・FAQ では「1.5배」とだけ言う（金額は書かない）。見積りの下書きは前と同じく、はじめの値（20인치・6조）× 1.5 に「확인 필요」をつける。
 
 `git rev-list --count master..fix/term-pricing` と先頭は 10 章。
+
+## 10. コミット（9 章のあと）
+
+`git rev-list --count master..fix/term-pricing` = **9**（この 10 章のコミットを入れて）。先頭はこの 10 章のコミット（`git log -1 fix/term-pricing`）。push していない。NAS にさわっていない。
+
+```
+(先頭)      docs: REPORT-term-pricing.md section 10 (commit count)
+4f28ba7     docs: REPORT-term-pricing.md section 9 (REVIEW M1/M2/L1/L2, owner answers 12/02)
+916f634     test(fake-llm): decode the request body once (Korean split across chunks was garbled)
+dfd0824     feat(term-pricing): owner answers 12/02 - all 2-year prices = 1-year x1.5, same extension % after 2 years and for bicycles, extension tax-exclusive
+2ccbdb5     fix(term-pricing): extension answer only for rental-period extensions (REVIEW M1, L1, M2 interim)
+63155b2     docs: REPORT-term-pricing.md section 8 (commit count)
+cbfdbe0     docs: REPORT-term-pricing.md
+476a0cc     fix(term-pricing): form hint wording without nested parentheses
+71cf285     feat(term-pricing): 2-year = 1-year x1.5 (150%), extension rule 80%/50%/10% in chatbot and FAQ (owner decision 12/02)
+```
