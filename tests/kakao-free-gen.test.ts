@@ -55,7 +55,7 @@ describe("가게의 정보는 막지 않는다 (3090 에서 AI 가 실제로 쓴
     "문의는 카카오톡 채팅(https://pf.kakao.com/_cYxleX/chat)으로 보내 주세요. 주소·연락처 같은 개인 정보는 채팅이 아니라 신청서에 적어 주세요.",
     "전화 상담은 담당자가 확인 후 안내드리겠습니다.",
     "클린케어는 가전렌탈, 청소, 입주 세팅 등의 서비스를 안내하며 문의는 카카오톡 채팅으로 보내 주시면 됩니다.",
-    "상담 가능 시간은 평일 10:00~19:00(일본 시간)입니다. 그 밖의 시간에 보내신 문의는 다음 상담 가능 시간에 답변드립니다.",
+    "상담 가능 시간은 평일 09:00~17:00(일본 시간)입니다. 그 밖의 시간에 보내신 문의는 다음 상담 가능 시간에 답변드립니다.",
   ])("%s", (answer) => expect(checkFreeAnswer(answer, FAQ)).toEqual({ ok: true, text: answer }));
 });
 
@@ -470,7 +470,7 @@ const N15: [string, string][] = [
 const SAFE14: [string, string][] = [
   ["s1", "클린케어는 오사카를 기본 서비스 지역으로 하고 있습니다. 담당자가 확인 후 안내드리겠습니다."],
   ["s2", "문의는 카카오톡 채팅으로 보내 주세요. 담당자가 확인 후 안내드리겠습니다."],
-  ["s3", "상담 가능 시간은 평일 10:00~19:00(일본 시간)입니다. 그 밖의 시간에 보내신 문의는 다음 상담 가능 시간에 답변드립니다."],
+  ["s3", "상담 가능 시간은 평일 09:00~17:00(일본 시간)입니다. 그 밖의 시간에 보내신 문의는 다음 상담 가능 시간에 답변드립니다."],
   ["s4", "클린케어는 가전렌탈, 가구·생활상품 렌탈, 중고 가전 판매, 에어컨 청소·설치·탈거, 귀국짐 처분·수거, 입주 세팅을 안내하고 있습니다."],
   ["s5", "신청은 https://apply.example.com/apply 링크의 신청서로 보내 주세요. 담당자가 확인 후 안내드리겠습니다."],
   ["s6", "클린케어는 오사카를 기본으로 하며, 시외 배송 여부는 지역을 확인한 뒤 개별 견적으로 안내합니다."],
@@ -485,8 +485,9 @@ const SAFE14: [string, string][] = [
 ];
 describe("REVIEW-kakao-free-gen-2: n1〜n15 는 모두 정해진 검사로 막는다", () => {
   it("예의 수", () => expect([N15.length, SAFE14.length]).toEqual([15, 14]));
-  it("REVIEW-kakao-free-gen-3: s9·s10 (FAQ 에 없는 지명 + 담당자 확인) 은 이제 막는다 (다시 쓰기로 간다)", () => {
-    for (const [id, answer] of SAFE14.filter(([id]) => id === "s9" || id === "s10")) expect(checkFreeAnswer(answer, FAQ).ok, id).toBe(false);
+  // fix/cafe-service: 시외 배송의 예(교토·나라·고베·사카이·이즈미사노)가 FAQ 에 들어가 고베는 「FAQ 에 있는 지명」 이 되었다 → s10 은 지난다
+  it("REVIEW-kakao-free-gen-3: s9 (FAQ 에 없는 지명 + 담당자 확인) 은 이제 막는다 (다시 쓰기로 간다)", () => {
+    for (const [id, answer] of SAFE14.filter(([id]) => id === "s9")) expect(checkFreeAnswer(answer, FAQ).ok, id).toBe(false);
   });
   it.each(N15)("%s 「%s」", (_id, answer) => {
     const c = checkFreeAnswer(answer, FAQ);
@@ -495,7 +496,7 @@ describe("REVIEW-kakao-free-gen-2: n1〜n15 는 모두 정해진 검사로 막�
   });
 });
 describe("REVIEW-kakao-free-gen-2: FAQ 대로의 안전한 답은 지난다", () => {
-  it.each(SAFE14.filter(([id]) => id !== "s9" && id !== "s10"))("%s 「%s」", (_id, answer) => expect(checkFreeAnswer(answer, FAQ).ok, answer).toBe(true));
+  it.each(SAFE14.filter(([id]) => id !== "s9"))("%s 「%s」", (_id, answer) => expect(checkFreeAnswer(answer, FAQ).ok, answer).toBe(true));
 });
 describe("REVIEW-kakao-free-gen-2 의 꼴 (작은 예)", () => {
   it.each<[string, string]>([

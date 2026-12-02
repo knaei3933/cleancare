@@ -88,9 +88,9 @@ describe("aiRuntime 의 FAQ (AI·카카오 자동 답에 가는 글, 저장소�
     expect(faqEntries(faq).find((e) => e.startsWith("입주 신청은"))).toBe("입주 신청은 신청서로 받습니다. 신청서 링크는 카카오톡 채팅으로 보내 드립니다.");
   });
 
-  it("상담 가능 시간 (평일 10:00~19:00 일본 시간, 그 밖은 다음 상담 가능 시간에) — REVIEW L6·L7", () => {
+  it("상담 가능 시간 (평일 09:00~17:00 일본 시간, 그 밖은 다음 상담 가능 시간에) — REVIEW L6·L7", () => {
     const line = faqEntries(faqWith({})).find((e) => e.includes("상담 가능 시간"));
-    expect(line).toBe("상담 가능 시간은 평일 10:00~19:00(일본 시간)입니다. 그 밖의 시간(주말·일본 공휴일 포함)에 보내신 문의는 다음 상담 가능 시간에 답변드립니다.");
+    expect(line).toBe("상담 가능 시간은 평일 09:00~17:00(일본 시간)입니다. 그 밖의 시간(주말·일본 공휴일 포함)에 보내신 문의는 다음 상담 가능 시간에 답변드립니다.");
   });
 
   it("문의하기: 카카오톡 채팅 링크(고정)가 FAQ 항목에 있다", () => {
@@ -112,7 +112,7 @@ describe("aiRuntime 의 FAQ (AI·카카오 자동 답에 가는 글, 저장소�
 
   it("AI 의 답이 상담 가능 시간과 신청서 링크를 말해도 막히지 않는다", () => {
     const faq = faqWith({ PUBLIC_HOSTNAME: "apply.example.jp" });
-    expect(checkAnswer("상담 가능 시간은 평일 10:00~19:00(일본 시간)입니다.", faq).ok).toBe(true);
+    expect(checkAnswer("상담 가능 시간은 평일 09:00~17:00(일본 시간)입니다.", faq).ok).toBe(true);
     expect(checkAnswer("신청서는 https://apply.example.jp/apply 에서 적어 주세요.", faq).ok).toBe(true);
     expect(checkAnswer(`문의는 ${KAKAO_CHAT_URL} 로 해 주세요.`, faq).ok).toBe(true);
   });
