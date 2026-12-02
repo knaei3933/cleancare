@@ -122,6 +122,8 @@ describe("이용 부동산 드롭다운 (목록 / 기타 / 직접 신청)", () =
 
   it("목록 관리: 더하기·겹침·빈 이름·긴 이름·__ 로 시작·지우기", async () => {
     const { db } = await setup();
+    // fix/partner-agents: 처음 목록은 제휴 부동산 7곳 (tests/partner-agencies.test.ts). 여기서는 대표의 더하기·지우기만 본다
+    await db.query("delete from real_estate_agencies");
     expect(await agencyNames(db)).toEqual([]);
     expect(await addAgency(db, "  가상부동산\t우메다점 ")).toEqual({ ok: true });
     expect(await addAgency(db, "샘플하우징")).toEqual({ ok: true });
@@ -139,6 +141,7 @@ describe("이용 부동산 드롭다운 (목록 / 기타 / 직접 신청)", () =
 
   it("서비스: 대표의 목록을 읽어 검사한다. 목록에서 지워도 들어온 신청의 이름은 남는다", async () => {
     const { db, svc } = await setup();
+    await db.query("delete from real_estate_agencies");
     await addAgency(db, "샘플하우징");
     const bad = await svc.submit(newForm({ realEstatePick: "가상부동산 우메다점" }));
     expect(bad.ok).toBe(false);

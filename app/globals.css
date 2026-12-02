@@ -329,7 +329,11 @@ table.apps { width: 100%; border-collapse: collapse; background: var(--paper); b
 .agency-add-row input { flex: 1 1 auto; min-width: 0; }
 .agency-list { list-style: none; margin: 0; padding: 0; max-width: 36em; border-top: 1px solid var(--line); }
 .agency-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
-@media (max-width: 480px) { .agency-add-row { flex-direction: column; } }
+.agency-list .agency-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.agency-badge { font-size: 0.85em; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.agency-badge.is-partner { border-color: currentColor; color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.agency-partner-check { font-weight: 400 !important; display: flex; gap: 6px; align-items: center; }
+@media (max-width: 480px) { .agency-add-row { flex-direction: column; } .agency-list li { flex-wrap: wrap; } }
 
 /* ───── 견적 ───── */
 .st-estimate .status-pill, .status-pill.st-estimate { background: #efe7f7; color: #5a3d86; }

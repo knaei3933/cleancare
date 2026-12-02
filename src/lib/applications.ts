@@ -3,7 +3,7 @@ import type { CalendarEvent, CalendarGateway } from "./calendar/types";
 import { CalendarUnavailableError } from "./calendar/types";
 import { labelOf, type IntakeOptions } from "./config";
 import { hashToken, looksLikeToken, newToken } from "./crypto";
-import { agencyNames } from "./agencies";
+import { agencyNames, partnerNames } from "./agencies";
 import { validateApplication, withDataDefaults, type ApplicationData, type FieldErrors, type RawForm } from "./validation";
 import { addDays, isIsoDate, todayIn } from "./dates";
 import { buildConsentDocs, calendarTemplateOf, CALENDAR_CONTACT_TEMPLATE, CONSENT_FIELDS, type ConsentDocs } from "./consent";
@@ -1190,8 +1190,8 @@ export class ApplicationService {
   async draftEstimateFor(id: string): Promise<{ tier: Tier; lines: EstimateLine[]; taxRate: number } | null> {
     const v = await this.getForAdmin(id);
     if (!v) return null;
-    const prices = await loadPrices(this.db);
-    return { ...draftEstimate(v.data, this.opts, prices), taxRate: prices.taxRatePercent };
+    const [prices, partners] = await Promise.all([loadPrices(this.db), partnerNames(this.db)]);
+    return { ...draftEstimate(v.data, this.opts, prices, partners), taxRate: prices.taxRatePercent };
   }
 
   /**

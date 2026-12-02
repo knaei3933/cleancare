@@ -1,3 +1,4 @@
+import { draftEstimate as draftEstimateOf } from "../src/lib/estimate";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -47,6 +48,9 @@ describe("렌탈 기간의 선택지와 서버 검사", () => {
 });
 
 describe("견적 초안은 고른 기간의 요금", () => {
+  // fix/partner-agents: 기본 요금의 종류는 고른 부동산의 제휴 표시로 (tests/partner-agencies.test.ts).
+  // 이 묶음은 기간마다의 값을 본다: 할인 희망 = 제휴 부동산 고객(제휴＋후기), 아니면 비제휴 고객으로 둔다 (예전 시험의 뜻 그대로)
+  const draftEstimate = (...a: Parameters<typeof draftEstimateOf>) => draftEstimateOf(a[0], a[1], a[2], a[0].wantsDiscount ? [a[0].realEstateAgency] : []);
   it("1년: 비제휴 45,000 / 제휴＋후기 38,000 — 확인 필요 없음", () => {
     const a = draftEstimate(savedData({ rentalTerm: "1y", wantsDiscount: "no" }), opts, DEFAULT_PRICES);
     expect(a.lines[0]).toEqual({ label: "기본 가전렌탈 1년 (비제휴) — 기본 가전·희망 가전·배송·설치·회수 포함", amount: 45000 });
@@ -279,7 +283,8 @@ describe("예전 신청 (렌탈 기간이 생기기 전) — 비워 둔다, 1년
   it("견적 초안은 1년 요금이지만 '확인 필요' (기간을 고객에게 확인), 용량 업 줄도 확인 필요", async () => {
     const { svc, id } = await legacy();
     const d = (await svc.draftEstimateFor(id))!;
-    expect(d.lines[0]).toMatchObject({ amount: 38000, check: true, label: expect.stringContaining("예전 신청") });
+    // fix/partner-agents: 샘플의 "가상부동산" 은 제휴 표시가 없다 → 할인 희망이어도 비제휴 (45,000)
+    expect(d.lines[0]).toMatchObject({ amount: 45000, check: true, label: expect.stringContaining("예전 신청") });
     expect(d.lines.filter((l) => l.label.startsWith("용량 업"))).toEqual([
       { label: "용량 업 (유료): 세탁기 6~7kg (1년)", amount: 7000, check: true },
       { label: "용량 업 (유료): 냉장고 140~170L (1년)", amount: 7000, check: true },

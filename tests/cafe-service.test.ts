@@ -146,6 +146,19 @@ const CASES2: { q: string; line: RegExp; want: string[] }[] = [
   { q: "자전거 사고 싶어요", line: /^자전거 구매:/, want: ["1년 렌탈 가격으로 사실 수 있으며", "20인치 11,000엔", "2년으로 렌탈하셨어도 구매 가격은 1년 렌탈 가격과 같습니다", "렌탈 없이 자전거만 사시는 것은 담당자가 확인"] }, // 3090 이 자전거 값의 줄을 골라 「구매 안내가 없다」 고 써서 줄을 따로 두었다
 ];
 
+describe("제휴 부동산의 답과 혜택의 답이 어긋나지 않는다 (fix/partner-agents 와 합친 뒤)", () => {
+  const partner = () => ENTRIES.find((e) => e.startsWith("제휴 부동산:"));
+  const perks = () => ENTRIES.find((e) => e.startsWith("제휴 부동산 혜택:"))!;
+  it("혜택의 줄도 가전렌탈 기본 요금이 제휴 가격이라고 말하고, 금액은 말하지 않는다", () => {
+    expect(perks()).toContain("가전렌탈 기본 요금이 제휴 가격으로 견적되는 것과 함께");
+    expect(numberTokens(perks()).filter((t) => /(엔|%)$/.test(t))).toEqual([]);
+    if (partner()) expect(partner()).toContain("가전렌탈 기본 요금은 제휴 가격으로 견적");
+  });
+  it("「제휴」 를 말하는 줄들은 「제휴 가격·제휴 지원·제휴 혜택·할인 혜택」 만 말하고, 비제휴보다 싸다는 금액 외의 약속(무료 등)은 없다", () => {
+    for (const e of ENTRIES.filter((x) => x.includes("제휴 부동산"))) expect(e, e.slice(0, 20)).not.toMatch(/무료|공짜|반값/);
+  });
+});
+
 describe("2년과 자전거 구매 (대표 12/02: 자전거 구매 = 1년 렌탈 가격, 2년으로 렌탈해도 같음)", () => {
   it.each(["2년 쓰고 자전거 사면 얼마?", "2년 렌탈하고 자전거 사고 싶은데 얼마예요?", "2년 뒤에 자전거 살 수 있어요? 가격은요?"])("「%s」 는 2년 값의 물음이 아니다 (정해진 2년의 글로 가지 않는다)", (q) => {
     expect(isTermPriceAsk(q)).toBe(false);

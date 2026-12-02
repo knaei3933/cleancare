@@ -1,6 +1,7 @@
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
+import { seedPartnerAgencies } from "./partner-agencies";
 
 /**
  * 앱이 쓰는 최소한의 DB 인터페이스.
@@ -284,6 +285,15 @@ alter table applications add column if not exists confirm_terms jsonb;
 -- 대표가 관리 화면에서 넣은 회수일 (없으면 배송일 + 렌탈 기간의 어림)
 alter table applications add column if not exists pickup_date date;
 
+-- v10 (fix/partner-agents): 한 번만 넣는 처음 값의 표시 (key 가 있으면 다시 넣지 않는다). 첫 key: 제휴 부동산 7곳 (partner-agencies.ts)
+create table if not exists app_seeds (
+  key text primary key,
+  applied_at timestamptz not null
+);
+-- v10: 제휴 부동산의 표시. true 인 부동산을 고른 신청은 견적 초안의 기본 요금이 제휴 (대표의 결정 2026-12-02).
+--      대표가 /admin/agencies 에서 바꾼다. 처음 값: 7곳의 이름만 true (seedPartnerAgencies, 한 번), 다른 행은 false
+alter table real_estate_agencies add column if not exists is_partner boolean not null default false;
+
 -- 개발용 가짜 캘린더 (실제 Google 에 연결하기 전 화면 확인용)
 create table if not exists dev_calendar_events (
   key text primary key,
@@ -296,7 +306,7 @@ create table if not exists dev_calendar_events (
 const MIGRATE_LOCK = 7_340_331;
 
 /**
- * SCHEMA 를 올린다. 몇 번 돌려도 같다.
+ * SCHEMA 를 올린다. 몇 번 돌려도 같다. 제휴 부동산의 처음 목록은 DB 마다 한 번만 넣는다 (seedPartnerAgencies).
  * Postgres 에서는 프로세스가 동시에 떠도 `drop constraint → add constraint` 가 겹치지 않게
  * advisory lock 을 잡고 한 트랜잭션으로 돌린다. (PGlite 는 연결이 하나라 그대로 한 트랜잭션)
  */
@@ -304,6 +314,7 @@ export async function migrate(db: Db): Promise<void> {
   await db.transaction(async (tx) => {
     if (tx.kind === "postgres") await tx.query("select pg_advisory_xact_lock($1)", [MIGRATE_LOCK]);
     await tx.exec(SCHEMA);
+    await seedPartnerAgencies(tx);
   });
 }
 
