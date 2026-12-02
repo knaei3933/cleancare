@@ -16,6 +16,7 @@ import { autoLockText } from "./display";
 import { groupCellText } from "./addons";
 import { draftEstimate, loadPrices, totalsOf, validateEstimateInput, yen, type EstimateInput, type EstimateLine, type Tier } from "./estimate";
 import { flowStage, lockedAfterPayment, newRefNo, type FlowStage, type PaymentStatus } from "./flow";
+import { parseRentalEndChoice, validateRentalEndInput, type RentalEndChoiceView } from "./rental-end";
 
 /**
  * 상태
@@ -98,6 +99,10 @@ export type ApplicationView = {
    * 배송일·기간이 없으면 null
    */
   pickup: null | { date: string; manual: boolean };
+  /** 대표가 11개월 알림을 보냈다는 표시 */
+  endContactedAt: Date | null;
+  /** 고객이 고른 종료 선택. null = 아직 고르지 않음. requested 만 대표가 승인·거절할 수 있다 */
+  endChoice: RentalEndChoiceView | null;
 };
 
 /**
@@ -267,6 +272,9 @@ type Row = {
   confirm_terms_at: Date | null;
   confirm_terms: TermsJson | null;
   pickup_date: string | null;
+  end_choice: unknown;
+  end_choice_seq: number;
+  end_contacted_at: Date | null;
 };
 
 type EstimateJson = Omit<EstimateView, "issuedAt" | "agreedAt"> & { issuedAt: string; agreedAt: string | null };
@@ -283,7 +291,7 @@ const COLS = `id, status, change_requested, cancel_requested, cancel_requested_a
   payment_confirmed_at, delivered_at, completed_at, cancel_fee_amount, refund_amount, refunded_at, access_epoch,
   exists (select 1 from kakao_links k where k.application_id = applications.id) as kakao_linked,
   date_proposal, proposal_seq, customer_confirmed_at, confirm_terms_version, confirm_terms_at, confirm_terms,
-  pickup_date::text as pickup_date`;
+  pickup_date::text as pickup_date, end_choice, end_choice_seq, end_contacted_at`;
 
 function toProposal(j: ProposalJson | null): ProposalView | null {
   if (!j) return null;
@@ -417,12 +425,14 @@ function toView(r: Row): ApplicationView {
         : null,
     pickup: r.pickup_date
       ? { date: r.pickup_date, manual: true }
-      : r.approved_delivery_date
-        ? (() => {
-            const d = pickupDate(r.approved_delivery_date, withDataDefaults(r.data).rentalTerm);
-            return d ? { date: d, manual: false } : null;
-          })()
-        : null,
+        : r.approved_delivery_date
+          ? (() => {
+              const d = pickupDate(r.approved_delivery_date, withDataDefaults(r.data).rentalTerm);
+              return d ? { date: d, manual: false } : null;
+            })()
+          : null,
+    endContactedAt: r.end_contacted_at,
+    endChoice: parseRentalEndChoice(r.end_choice),
   };
 }
 
@@ -455,6 +465,7 @@ const fail = (code: FailCode, message: string, errors?: FieldErrors): Fail => ({
 /** 끝난 신청 (고객·대표가 더 바꿀 수 없다). 캘린더 일정을 지우는 것은 cancelled·rejected 뿐 (거래 완료는 기록으로 남긴다) */
 const isClosed = (s: Status): s is "cancelled" | "rejected" | "completed" => s === "cancelled" || s === "rejected" || s === "completed";
 const removesEvent = (s: Status) => s === "cancelled" || s === "rejected";
+const endEventKey = (applicationId: string) => `${applicationId}:end`;
 const isLocked = (r: Row) => lockedAfterPayment({ paymentStatus: r.payment_status, deliveredAt: r.delivered_at });
 
 /** 아직 쓰이지 않은 신청 번호 (31^6 ≈ 8.9억 가지라 겹침은 드물다. 겹치면 다시 뽑는다) */
@@ -1372,6 +1383,86 @@ export class ApplicationService {
     return res;
   }
 
+  /** 고객이 /my 에서 종료 선택을 저장한다 (회수·연장·구매·운반). 대표 승인 전까지는 다시 바꿀 수 있다 */
+  async chooseRentalEnd(token: string, raw: Record<string, unknown>): Promise<{ ok: true; choice: RentalEndChoiceView } | Fail> {
+    if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+    const checked = validateRentalEndInput(raw);
+    if (!checked.ok) return fail("INVALID", checked.message);
+    const now = this.clock.now();
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; choice: RentalEndChoiceView } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
+      if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
+      if (row.status === "cancelled" || row.status === "rejected" || row.status === "completed") return fail("CLOSED", CLOSED_MSG[row.status]);
+      if (!row.delivered_at) return fail("INVALID", "납품이 끝난 뒤에 종료 선택을 할 수 있습니다.");
+      const current = parseRentalEndChoice(row.end_choice);
+      if (current?.status === "approved") return fail("INVALID", "대표가 확정한 선택입니다. 바꾸려면 카카오톡으로 알려 주세요.");
+      const seq = row.end_choice_seq + 1;
+      const choice: RentalEndChoiceView = {
+        seq,
+        status: "requested",
+        choice: checked.value.choice,
+        note: checked.value.note,
+        move: checked.value.move,
+        requestedAt: now,
+        decidedAt: null,
+        decisionNote: "",
+      };
+      await tx.query("update applications set end_choice = $2, end_choice_seq = $3, admin_attention = true, updated_at = $4 where id = $1", [
+        row.id,
+        JSON.stringify(choice),
+        seq,
+        now,
+      ]);
+      await this.log(tx, row.id, now, "customer", "rental_end_chosen", { seq, choice: choice.choice });
+      return { ok: true, id: row.id, choice };
+    });
+    if (!res.ok) return res;
+    this.changed(res.id);
+    return { ok: true, choice: res.choice };
+  }
+
+  /** 대표가 고객의 종료 선택을 확정하거나 되돌려 다시 고르게 한다 */
+  async decideRentalEnd(id: string, expectedVersion: number, decision: "approve" | "decline", note = ""): Promise<{ ok: true } | Fail> {
+    if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+    const now = this.clock.now();
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true } | Fail> => {
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where id = $1 for update`, [id]);
+      if (!row) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+      if (row.version !== expectedVersion) return fail("VERSION_CONFLICT", "보는 사이에 신청이 바뀌었습니다. 새로고침한 뒤 다시 해 주세요.");
+      const current = parseRentalEndChoice(row.end_choice);
+      if (!current || current.status !== "requested") return fail("INVALID", "확인할 종료 선택이 없습니다.");
+      const choice: RentalEndChoiceView = {
+        ...current,
+        status: decision === "approve" ? "approved" : "declined",
+        decidedAt: now,
+        decisionNote: stripControl(note, { multiline: true }).trim().slice(0, 500),
+      };
+      await tx.query("update applications set end_choice = $2, version = version + 1, admin_attention = false, updated_at = $3 where id = $1", [
+        row.id,
+        JSON.stringify(choice),
+        now,
+      ]);
+      await this.log(tx, row.id, now, "admin", decision === "approve" ? "rental_end_approved" : "rental_end_declined", { seq: current.seq, choice: current.choice, note: choice.decisionNote });
+      return { ok: true };
+    });
+    if (!res.ok) return res;
+    await this.syncCalendar(id);
+    this.changed(id);
+    return res;
+  }
+
+  /** 11개월 알림을 보냈다는 기록. 같은 버튼으로 지울 수도 있다 */
+  async markRentalEndContacted(id: string, expectedVersion: number, contacted: boolean): Promise<{ ok: true } | Fail> {
+    if (!UUID.test(id)) return fail("NOT_FOUND", "신청을 찾을 수 없습니다.");
+    return this.adminStep(
+      id,
+      expectedVersion,
+      contacted ? "rental_end_contacted" : "rental_end_contact_cleared",
+      () => null,
+      contacted ? "end_contacted_at = $2" : "end_contacted_at = null",
+    );
+  }
+
   async markRefunded(id: string, expectedVersion: number): Promise<{ ok: true } | Fail> {
     return this.adminStep(id, expectedVersion, "refunded", (row) => {
       if (row.payment_status !== "refund_pending") return fail("NOT_REFUND_PENDING", "환불 대기 중인 신청이 아닙니다.");
@@ -1602,9 +1693,12 @@ export class ApplicationService {
           // 한 번도 승인되지 않음 → 일정 없음
         } else if (removesEvent(view.status)) {
           await this.calendar.remove(view.id);
+          await this.calendar.remove(endEventKey(view.id));
           status = "synced";
         } else {
           await this.calendar.upsert(this.buildEvent(view));
+          if (view.pickup) await this.calendar.upsert(this.buildEndEvent(view));
+          else await this.calendar.remove(endEventKey(view.id));
           status = "synced";
         }
       } catch (e) {
@@ -1721,6 +1815,28 @@ export class ApplicationService {
       start: slot?.start ?? null,
       end: slot?.end ?? null,
       timeZone: o.delivery.timeZone,
+    };
+  }
+
+  /** 대표용 회수 준비 일정. 고객에게 보내는 배송 일정은 buildEvent() 그대로 둔다 */
+  buildEndEvent(view: ApplicationView): CalendarEvent {
+    const pickup = view.pickup!;
+    const no = view.id.slice(0, 8);
+    const choice = view.endChoice;
+    const lines = [
+      `■ 회수 예정: ${pickup.date}${pickup.manual ? "" : " 무렵"}`,
+      `■ 신청 ${view.refNo || `#${no}`} (관리 화면: ${(process.env.APP_BASE_URL ?? "").replace(/\/+$/, "")}/admin/${view.id})`,
+      choice ? `■ 고객 선택: ${choice.choice} (${choice.status})` : "■ 고객 선택: 아직 없음 — 30~45일 전에 알림 문구를 보내 주세요",
+      view.endContactedAt ? "■ 알림 문구를 보냈습니다" : "■ 알림 문구 아직",
+    ];
+    return {
+      key: endEventKey(view.id),
+      title: clip(`회수 준비 #${no} ${view.data.name}`, CALENDAR_TITLE_MAX),
+      description: lines.join("\n"),
+      date: addDays(pickup.date, -30),
+      start: null,
+      end: null,
+      timeZone: this.opts.delivery.timeZone,
     };
   }
 

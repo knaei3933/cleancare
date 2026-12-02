@@ -300,6 +300,14 @@ create table if not exists dev_calendar_events (
   payload jsonb not null,
   updated_at timestamptz not null default now()
 );
+
+-- v11 (feat/admin-ux): 렌탈 종료 선택. 기존 행은 모두 null 이고 회수 어림은 pickup_date 가 그대로 계산한다.
+--   end_choice: 고객이 고른 회수/연장/구매/운반 ({seq,status,choice,note,move,requestedAt,decidedAt,decisionNote}).
+--     status = requested 면 대표 확인 전, approved/declined 면 대표가 정한 상태. declined 뒤에 고객이 다시 고를 수 있다.
+--   end_contacted_at: 대표가 11개월 알림을 보냈다는 표시 (보낸 시각).
+alter table applications add column if not exists end_choice jsonb;
+alter table applications add column if not exists end_choice_seq integer not null default 0;
+alter table applications add column if not exists end_contacted_at timestamptz;
 `;
 
 /** 마이그레이션이 겹치지 않게 잡는 advisory lock 의 번호 (아무 수나 고정) */

@@ -224,7 +224,7 @@ describe("GoogleCalendarGateway (가짜 서버, 실제 Google 연결 없음)", (
     const res = await svc.submit(sampleForm());
     if (!res.ok) throw new Error();
     await svc.approve(res.id, approveInput({ timeSlotId: "am" }));
-    expect(g.live()).toHaveLength(1);
+    expect(g.live()).toHaveLength(2);
     const v = (await svc.getForCustomer(res.token))!.version;
     await svc.updateByCustomer(res.token, sampleForm({ roomNumber: "305" }), v);
     expect(String(g.events.get(googleEventId(res.id))!.summary).startsWith("[변경 요청")).toBe(true);
@@ -235,10 +235,14 @@ describe("GoogleCalendarGateway (가짜 서버, 실제 Google 연결 없음)", (
     await svc.approveCancel(res.id, app.version);
     expect((await svc.getForAdmin(res.id))!.calendarStatus).toBe("error");
     expect((await svc.getForAdmin(res.id))!.calendarError).toBe("GOOGLE_500");
-    expect(g.live()).toHaveLength(1);
+    expect(g.live()).toHaveLength(2);
     await svc.retryCalendar(res.id);
     expect((await svc.getForAdmin(res.id))!.calendarStatus).toBe("synced");
     expect(g.live()).toHaveLength(0);
+  });
+
+  it("uses a valid Google event id for the separate operator pickup-reminder event", () => {
+    expect(googleEventId(`${APP_ID}:end`)).toBe(`${googleEventId(APP_ID)}e`);
   });
 });
 

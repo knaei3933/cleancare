@@ -21,8 +21,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Fetch = typeof fetch;
 
 export function googleEventId(applicationId: string): string {
-  if (!UUID.test(applicationId)) throw new Error("calendar key must be an application UUID");
-  return `cc${applicationId.replace(/-/g, "").toLowerCase()}`;
+  const [id, suffix] = applicationId.split(":");
+  if (!id || !UUID.test(id) || (suffix !== undefined && suffix !== "end")) throw new Error("calendar key must be an application UUID");
+  return `cc${id.replace(/-/g, "").toLowerCase()}${suffix ? "e" : ""}`;
 }
 
 /**
