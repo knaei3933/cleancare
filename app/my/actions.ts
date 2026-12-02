@@ -82,6 +82,24 @@ export type MyView = {
   agreedCancelFee: null | { fee: number; taxExcluded: boolean; charged: number };
   /** 회수일 (대표가 넣은 날 = manual, 아니면 배송일 + 렌탈 기간의 어림). 확정된 신청만 */
   pickup: null | { date: string; manual: boolean };
+  /** 종료 선택 (회수/연장/구매/운반). 고객이 /my 에서 고르고 대표가 확정한다 */
+  endChoice: null | {
+    seq: number;
+    status: "requested" | "approved" | "declined";
+    choice: string;
+    note: string;
+    move: null | {
+      fromAddress: string;
+      fromBuilding: string;
+      fromRoom: string;
+      toAddress: string;
+      toBuilding: string;
+      toRoom: string;
+    };
+    requestedAt: string;
+    decidedAt: string | null;
+    decisionNote: string;
+  };
   /** 확정할 때 동의한 조건 (판·시각·문구). 고객이 다시 볼 수 있게 */
   agreedTerms: null | { version: string; at: string; items: string[] };
 };
@@ -156,6 +174,27 @@ export async function unlinkKakaoMine(token: string): Promise<{ ok: boolean; mes
   const done = await unlinkKakao(db, v.id);
   if (done) await svc.logEvent(v.id, "customer", "kakao_unlinked", {});
   return { ok: true, message: done ? "카카오톡 연결을 해제했습니다." : "연결된 카카오톡이 없습니다." };
+}
+
+/** /my 의 종료 선택. 대표 확정 전까지 고객이 다시 고를 수 있다 (view 링크에서는 받지 않는다) */
+export async function chooseRentalEndMine(
+  token: string,
+  input: {
+    choice: FormDataEntryValue | null;
+    note: FormDataEntryValue | null;
+    fromAddress: FormDataEntryValue | null;
+    fromBuilding: FormDataEntryValue | null;
+    fromRoom: FormDataEntryValue | null;
+    toAddress: FormDataEntryValue | null;
+    toBuilding: FormDataEntryValue | null;
+    toRoom: FormDataEntryValue | null;
+  },
+): Promise<{ ok: boolean; message: string }> {
+  const { svc } = await ctx();
+  const raw = Object.fromEntries(Object.entries(input).map(([k, v]) => [k, typeof v === "string" ? v : ""]));
+  const res = await svc.chooseRentalEnd(String(token), raw);
+  if (!res.ok) return { ok: false, message: res.message };
+  return { ok: true, message: "종료 선택을 보냈습니다. 대표가 확인하고 확정하면 카카오톡으로 알려 드립니다." };
 }
 
 async function toMyView(v: ApplicationView, mode: "full" | "view", inquiries: { at: Date; message: string }[]): Promise<MyView> {
@@ -239,6 +278,19 @@ async function toMyView(v: ApplicationView, mode: "full" | "view", inquiries: { 
         }
       : null,
     pickup: v.status === "approved" || v.status === "completed" ? v.pickup : null,
+    endChoice:
+      (v.status === "approved" || v.status === "completed") && v.endChoice
+        ? {
+            seq: v.endChoice.seq,
+            status: v.endChoice.status,
+            choice: v.endChoice.choice,
+            note: v.endChoice.note,
+            move: v.endChoice.move,
+            requestedAt: jst(v.endChoice.requestedAt),
+            decidedAt: v.endChoice.decidedAt ? jst(v.endChoice.decidedAt) : null,
+            decisionNote: v.endChoice.decisionNote,
+          }
+        : null,
     agreedTerms: v.confirmTerms ? { version: v.confirmTerms.version, at: jst(v.confirmTerms.at), items: v.confirmTerms.items } : null,
     // 고객에게는 날짜·시간대만 보여 준다 (대표 메모·할인 판단은 보이지 않음)
     approved: v.approved && v.status === "approved"

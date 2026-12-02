@@ -24,6 +24,7 @@ import {
   withdrawCancelMine,
   type MyView,
 } from "./actions";
+import { RentalEndCard } from "./RentalEndCard";
 import { yen } from "@/src/lib/estimate";
 import { OVERSEAS_NOTES, REMIT_PURPOSE, type OverseasRemit } from "@/src/lib/bank";
 
@@ -173,6 +174,10 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
           </div>
         )}
       </section>
+
+      {!isView && (view.stage === "delivered" || view.status === "completed") && view.pickup && (
+        <RentalEndCard token={token} view={view} pricing={pricing} onSaved={() => refresh(token)} />
+      )}
 
       {notice && (
         <p className="banner banner-ok" role="status">
