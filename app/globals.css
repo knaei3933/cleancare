@@ -524,3 +524,78 @@ button.big { width: 100%; min-height: 56px; font-size: 1.0625rem; }
 .site-info { margin: 8px 0 14px; padding: 12px; border: 1px dashed var(--line); border-radius: var(--radius-s); }
 .site-info .label { margin: 0 0 8px; font-weight: 700; }
 .site-info select { min-height: 44px; }
+
+/* feat/route-stage1: 配送ルート（代表・ドライバー・/my のめやす） */
+.route-admin { max-width: 1120px; margin: 0 auto; }
+.route-header h1 { margin: 4px 0 12px; font-size: 1.25rem; }
+.date-tabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; }
+.date-tabs a { flex: none; min-height: 40px; display: inline-flex; align-items: center; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); }
+.date-tabs a[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.route-date-form { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+.route-team-row { display: grid; gap: 8px; align-items: center; }
+.route-team-row select { min-height: 48px; }
+.team-add { margin-top: 6px; }
+.team-add summary { min-height: 44px; display: flex; align-items: center; color: var(--accent); cursor: pointer; }
+.team-add-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-top: 8px; }
+.route-travel { display: grid; grid-template-columns: 1fr 130px; gap: 8px; align-items: center; font-weight: 600; }
+.route-save { min-height: 56px; margin-top: 10px; }
+.route-toolbar .hint { margin: 10px 0 0; }
+.route-stops { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.route-stop { border: 1px solid var(--line); border-radius: var(--radius-m); padding: 12px; background: #fff; }
+.route-stop-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-size: 0.875rem; }
+.route-stop-head b { font-size: 1.125rem; }
+.slot-flag { color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); padding: 2px 8px; border-radius: 999px; }
+.route-stop-grid { display: grid; gap: 12px; }
+.route-stop-grid p { margin: 4px 0; overflow-wrap: anywhere; }
+.route-stop-tools { display: grid; grid-template-columns: auto minmax(90px, 1fr); gap: 4px 8px; align-items: center; }
+.route-stop-tools p, .route-stop-tools .muted { grid-column: 1 / -1; margin: 0; }
+.move-row { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.move-row button, .candidate-row button { min-height: 48px; }
+.candidate-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding: 10px 0; overflow-wrap: anywhere; }
+.driver-links ul { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
+.driver-links li { display: flex; gap: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 8px; }
+.route-notice { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.route-notice-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.route-notice-head .primary { margin-left: auto; }
+.route-notice textarea { width: 100%; min-height: 150px; font: inherit; line-height: 1.6; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-s); background: #fafcfb; }
+.route-estimate { margin: 10px 0 0; padding: 10px 12px; border: 1px dashed var(--accent); border-radius: var(--radius-s); background: var(--accent-soft); font-weight: 700; }
+
+/* ドライバーは 390px を基準に大きく */
+.driver-page { max-width: 390px; margin: 0 auto; padding: 16px; }
+.driver-head { text-align: center; }
+.driver-head h1 { margin: 2px 0; font-size: 1.75rem; }
+.driver-status { min-height: 48px; display: flex; align-items: center; padding: 10px 14px; border-radius: var(--radius-s); background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.driver-status.bad { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
+.driver-cards { list-style: none; margin: 16px 0; padding: 0; display: grid; gap: 18px; }
+.driver-card { border: 2px solid var(--line); border-radius: var(--radius-m); padding: 16px; background: #fff; }
+.driver-card.current { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.driver-card-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 0.95rem; }
+.driver-card-head b { font-size: 1.25rem; }
+.driver-card.current .driver-card-head b { color: var(--accent); }
+.driver-state { font-weight: 700; }
+.driver-card.visited { opacity: 0.68; }
+.driver-card.skipped { opacity: 0.72; background: #fafafa; }
+.driver-warn { width: 100%; color: var(--bad); font-weight: 700; }
+.driver-card h2 { margin: 8px 0; font-size: 1.5rem; line-height: 1.25; }
+.driver-address { margin: 0 0 12px; font-size: 1.15rem; line-height: 1.45; overflow-wrap: anywhere; }
+.driver-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 16px; }
+.driver-facts div { border-top: 1px solid var(--line); padding-top: 6px; }
+.driver-facts dt { font-size: 0.8rem; color: var(--muted); }
+.driver-facts dd { margin: 0; font-size: 1.1rem; font-weight: 700; overflow-wrap: anywhere; }
+.driver-actions { display: grid; gap: 10px; }
+.driver-nav { display: flex; justify-content: center; align-items: center; min-height: 64px; border-radius: var(--radius-m); background: #0b57d0; color: #fff; font-size: 1.25rem; font-weight: 800; text-decoration: none; }
+.driver-overview-link { display: flex; justify-content: center; align-items: center; min-height: 56px; border: 2px solid var(--accent); border-radius: var(--radius-m); color: var(--accent); font-weight: 700; text-decoration: none; }
+
+@media (max-width: 560px) {
+  .route-date-form { grid-template-columns: 1fr; }
+  .route-travel { grid-template-columns: 1fr 130px; }
+  .team-add-row { grid-template-columns: 1fr; }
+  .route-stop-tools { grid-template-columns: 1fr; }
+  .route-stop-tools input { width: 100%; min-height: 48px; }
+  .driver-facts { grid-template-columns: 1fr; }
+  .driver-actions .big { font-size: 1.2rem; font-weight: 800; }
+}
+
+.team-tabs { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 10px; }
+.team-tabs button { flex: none; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); }
+.team-tabs button.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }

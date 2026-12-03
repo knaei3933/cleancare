@@ -13,7 +13,9 @@ import { issueLinkCode, linkKeyFromEnv, parseViewToken, unlinkKakao, viewMacMatc
 import { loadTerms } from "@/src/lib/confirm-terms";
 import { taxIncludedFee } from "@/src/lib/cancel-fee";
 import { loadPrices } from "@/src/lib/estimate";
+import { todayIn } from "@/src/lib/dates";
 import type { CandidateFit } from "@/src/lib/applications";
+import { customerRouteEstimate } from "@/src/lib/delivery-routes/service";
 
 /** 일본 시간 YYYY-MM-DD HH:mm */
 const jst = (d: Date) => {
@@ -82,6 +84,8 @@ export type MyView = {
   agreedCancelFee: null | { fee: number; taxExcluded: boolean; charged: number };
   /** 회수일 (대표가 넣은 날 = manual, 아니면 배송일 + 렌탈 기간의 어림). 확정된 신청만 */
   pickup: null | { date: string; manual: boolean };
+  /** feat/route-stage1: 오늘 배송일 때만 도착 "めやす". 확정 날짜·시간대는 바꾸지 않는다 */
+  deliveryEstimate: null | { start: string; end: string };
   /** 종료 선택 (회수/연장/구매/운반). 고객이 /my 에서 고르고 대표가 확정한다 */
   endChoice: null | {
     seq: number;
@@ -206,6 +210,10 @@ async function toMyView(v: ApplicationView, mode: "full" | "view", inquiries: { 
   const showPay = p.status !== "none" && p.amount !== null;
   // 계좌는 입금 대기일 때만 (설정이 비면 "계좌는 별도 안내")
   const bank = showPay && v.stage === "payment_awaiting" ? await loadBank(db) : null;
+  const deliveryEstimate =
+    v.status === "approved" && v.approved
+      ? await customerRouteEstimate(db, v.id, v.approved.deliveryDate, todayIn(opts.delivery.timeZone, new Date()))
+      : null;
   return {
     mode,
     refNo: v.refNo,
@@ -278,6 +286,7 @@ async function toMyView(v: ApplicationView, mode: "full" | "view", inquiries: { 
         }
       : null,
     pickup: v.status === "approved" || v.status === "completed" ? v.pickup : null,
+    deliveryEstimate,
     endChoice:
       (v.status === "approved" || v.status === "completed") && v.endChoice
         ? {

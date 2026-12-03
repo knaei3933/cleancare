@@ -140,7 +140,13 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
             <span>{view.approved.deliveryDate}</span>
             {view.approved.timeSlot && <span className="slot">{view.approved.timeSlot}</span>}
           </p>
-        ) : (
+        ) : null}
+        {view.deliveryEstimate && (
+          <p className="route-estimate">
+            当日の到着のめやす: {view.deliveryEstimate.start}〜{view.deliveryEstimate.end}
+          </p>
+        )}
+        {!(view.approved && !view.cancelRequested && view.status !== "completed") && (
           <p>{status.body}</p>
         )}
         {view.cancelFee && (view.cancelRequested || view.status === "cancelled") && (
