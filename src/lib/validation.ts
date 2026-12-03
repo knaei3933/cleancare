@@ -349,7 +349,9 @@ export function validateApplication(
   const parkingNote = str(raw.parkingNote);
   if (parkingNote.length > MAX_SHORT) e.parkingNote = `${MAX_SHORT}자 이내로 적어 주세요.`;
   const addressJa = str(raw.addressJa);
-  if (!e.addressJa && !hasStreetNumber(addressJa)) {
+  // 예전 신청에서 이미 저장된 주소를 고객이 그대로 두면 새 규칙으로 막지 않는다 (다른 칸만 고치게).
+  const unchangedLegacyAddress = previous !== undefined && addressJa === previous.addressJa;
+  if (!e.addressJa && !hasStreetNumber(addressJa) && !unchangedLegacyAddress) {
     e.addressJa = "번지·건물 번호까지 입력해 주세요.";
   }
 

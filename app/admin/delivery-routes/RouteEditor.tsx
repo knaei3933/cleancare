@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { TimeSlot } from "@/src/lib/config";
-import { addressNeedsMapWarning, parkingText } from "@/src/lib/delivery-routes/display";
+import { addressNeedsMapWarning, parkingText, stopOrderLabel } from "@/src/lib/delivery-routes/display";
 import { plannedWindows } from "@/src/lib/delivery-routes/eta";
 import { stopNavigationUrl } from "@/src/lib/delivery-routes/maps";
 import { DriverLinkReveal } from "@/src/lib/delivery-routes/link-reveal";
@@ -202,7 +202,7 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
                   <b>{index + 1}</b>
                   <span>{app.refNo}</span>
                   <span>{timeSlots.find((s) => s.id === app.approvedTimeSlotId)?.short ?? "시간대 없음"}</span>
-                  {!saved?.eligibleForDriver && <strong className="slot-flag">기사에게 뺄 곳</strong>}
+                  {!saved?.eligibleForDriver && <strong className="slot-flag">기사 링크에서 빠질 곳</strong>}
                   {mismatch && <strong className="slot-flag">시간대에서 어긋남</strong>}
                 </div>
                 <div className="route-stop-grid">
@@ -269,7 +269,7 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
             />
           ))}
         {day.candidates.filter((a) => !order.includes(a.id) && !a.assignedElsewhere).length === 0 && (
-          <p className="muted">다른 곳에 배정된 신청은 없습니다.</p>
+          <p className="muted">추가할 신청이 없습니다.</p>
         )}
       </section>
 
@@ -303,9 +303,11 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
             <ul className="driver-link-list">
               {day.links.map((link) => (
                 <li key={link.id}>
-                  <span>
-                    {link.revokedAt ? "취소" : "활성"} / 끝 {link.expiresAt.toLocaleString("ja-JP")}
-                    {link.lastSeenAt ? ` / 연 ${link.lastSeenAt.toLocaleString("ja-JP")}` : ""}
+                  <span className="driver-link-meta">
+                    <span>
+                      {link.revokedAt ? "취소" : "활성"} / 만료 {link.expiresAt.toLocaleString("ja-JP")}
+                    </span>
+                    {link.lastSeenAt && <span>마지막 열람 {link.lastSeenAt.toLocaleString("ja-JP")}</span>}
                     {!link.revokedAt && <strong className="muted">URL 은 보안을 위해 다시 표시하지 않습니다</strong>}
                   </span>
                   {!link.revokedAt && (

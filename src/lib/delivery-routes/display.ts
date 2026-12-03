@@ -12,3 +12,8 @@ export function parkingText(value: ParkingFacts): string {
 export function addressNeedsMapWarning(addressJa: string): boolean {
   return !hasStreetNumber(addressJa);
 }
+
+/** 드라이버 화면의 차례. 첫 집은 '1곳째' 보다 '첫 번째' 가 자연스럽다. */
+export function stopOrderLabel(position: number): string {
+  return position === 1 ? "첫 번째" : `${position}번째`;
+}

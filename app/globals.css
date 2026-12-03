@@ -76,6 +76,8 @@ input:not([type="checkbox"]):not([type="radio"]), select, textarea {
 }
 textarea { min-height: 72px; resize: vertical; }
 input[type="date"] { appearance: none; }
+input[type="date"] { min-width: 0; }
+.date-row .field > label { white-space: nowrap; }
 .has-error input, .has-error select, .has-error textarea { border-color: var(--bad); }
 .hint { margin: 0; color: var(--muted); font-size: 0.875rem; }
 .error { margin: 0; color: var(--bad); font-size: 0.875rem; font-weight: 600; }
@@ -556,6 +558,9 @@ button.big { width: 100%; min-height: 56px; font-size: 1.0625rem; }
 .move-row button, .candidate-row button { min-height: 48px; }
 .driver-links ul { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
 .driver-links li { display: flex; gap: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 8px; }
+.driver-link-meta { display: grid; gap: 2px; min-width: 0; }
+.driver-link-meta strong { font-weight: 700; }
+.address-number-hint { color: var(--warn); font-weight: 600; }
 .route-notice { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
 .route-notice-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .route-notice-head .primary { margin-left: auto; }

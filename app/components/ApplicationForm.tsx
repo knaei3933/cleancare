@@ -4,7 +4,7 @@ import { useActionState, useEffect, useRef, useState, type ReactNode } from "rea
 import type { IntakeOptions, Option } from "@/src/lib/config";
 import type { FormState } from "@/src/lib/form";
 import type { ConsentDoc, ConsentDocs } from "@/src/lib/consent";
-import { CANDIDATE_FIELD, PARKING, PARKING_LABEL, PICK_DIRECT, PICK_OTHER, normalizePostalCode, parseCandidates, type FieldErrors, type LegacyOptional, type RawForm } from "@/src/lib/validation";
+import { CANDIDATE_FIELD, hasStreetNumber, PARKING, PARKING_LABEL, PICK_DIRECT, PICK_OTHER, normalizePostalCode, parseCandidates, type FieldErrors, type LegacyOptional, type RawForm } from "@/src/lib/validation";
 import { orderedErrors } from "@/src/lib/field-labels";
 import { baseTierOf } from "@/src/lib/partner-agencies";
 import { AGENCY_NAME_MAX, cleanAgencyName } from "@/src/lib/agencies";
@@ -133,8 +133,9 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
           postalError={err.postalCode}
           addressError={err.addressJa}
           postalOptional={legacy?.postalCode}
+          needsNumberHint={Boolean(legacy && !hasStreetNumber(s(values.addressJa)))}
         />
-        <div className="row">
+        <div className="row date-row">
           <Field label="맨션 이름 (일본어로)" name="buildingNameJa" error={err.buildingNameJa}>
             <input name="buildingNameJa" id="buildingNameJa" lang="ja" defaultValue={s(values.buildingNameJa)} required />
           </Field>
@@ -356,18 +357,21 @@ const joinAddr = (a: Addr) => `${a.prefecture}${a.city}${a.town}`;
  * 주소 칸이 비었거나 전에 자동으로 넣은 값이면 바꿔 넣는다 (뒤에 적은 번지는 남긴다). 고객이 직접 적은 주소는 덮지 않고 "넣기" 버튼을 보인다.
  * 못 찾거나 실패해도 주소는 직접 적을 수 있다.
  */
-function PostalAndAddress({
+export function PostalAndAddress({
   postal,
   address,
   postalError,
   addressError,
   postalOptional,
+  needsNumberHint,
 }: {
   postal: string;
   address: string;
   postalError?: string;
   addressError?: string;
   postalOptional?: boolean;
+  /** 예전 신청의 저장된 주소에 번지가 없을 때: 어디에 무엇을 더할지 고객에게 알린다 */
+  needsNumberHint?: boolean;
 }) {
   const addressRef = useRef<HTMLInputElement>(null);
   const lastAuto = useRef("");
@@ -473,6 +477,11 @@ function PostalAndAddress({
           </div>
         )}
       </div>
+      {needsNumberHint && !hasStreetNumber(address) && (
+        <p className="hint address-number-hint">
+          지금 저장된 주소에는 번지·건물 번호가 없습니다. 이 주소 칸 끝에 이어서 적어 주세요. 예: 大阪府大阪市北区梅田1-2-3
+        </p>
+      )}
       <Field label="주소 (일본어로)" name="addressJa" error={addressError} hint="도·시·동네 다음에 번지까지 적어 주세요. 예: 大阪府大阪市北区梅田1-2-3">
         <input name="addressJa" id="addressJa" lang="ja" defaultValue={address} required ref={addressRef} />
       </Field>
@@ -895,4 +904,3 @@ function AddonChecks({ group, picked, values, term, terms }: { group: AddonGroup
     </div>
   );
 }
-

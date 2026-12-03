@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { TimeSlot } from "@/src/lib/config";
-import { addressNeedsMapWarning, parkingText } from "@/src/lib/delivery-routes/display";
+import { addressNeedsMapWarning, parkingText, stopOrderLabel } from "@/src/lib/delivery-routes/display";
 import { plannedWindows } from "@/src/lib/delivery-routes/eta";
 import { displayAddress, routeOverviewUrl, stopNavigationUrl } from "@/src/lib/delivery-routes/maps";
 import type { DriverRoute } from "@/src/lib/delivery-routes/service";
@@ -49,7 +49,7 @@ export function DriverClient({ initial, token, timeSlots }: { initial: DriverRou
         <p className="muted">version {route.version}</p>
       </header>
       <p className={error ? "driver-status bad" : "driver-status"} role="status">
-        {message || (current ? `다음은 ${current.position}곳째 ${current.name}` : "모두 처리했습니다.")}
+        {message || (current ? `다음은 ${stopOrderLabel(current.position)} ${current.name}` : "모두 처리했습니다.")}
       </p>
       <ol className="driver-cards">
         {route.stops.map((stop) => {
@@ -58,7 +58,7 @@ export function DriverClient({ initial, token, timeSlots }: { initial: DriverRou
           return (
             <li key={stop.stopId} className={`driver-card ${isCurrent ? "current" : ""} ${stop.status}`}>
               <div className="driver-card-head">
-                <b>{stop.position}곳째</b>
+                <b>{stopOrderLabel(stop.position)}</b>
                 <span className="driver-slot">{timeSlots.find((s) => s.id === stop.approvedTimeSlotId)?.short ?? "-"}</span>
                 <span className="driver-state">{statusText(stop.status)}</span>
                 {p?.slotMismatch && <strong className="driver-warn">약속한 시간대에서 어긋남</strong>}
@@ -149,7 +149,7 @@ function statusText(status: DriverRoute["stops"][number]["status"]): string {
     case "en_route":
       return "이동 중";
     case "visited":
-      return "끝";
+      return "완료";
     case "skipped":
       return "들어갈 수 없음";
   }
