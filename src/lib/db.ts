@@ -336,6 +336,7 @@ create index if not exists delivery_routes_date_idx on delivery_routes (route_da
 create table if not exists route_stops (
   id uuid primary key default gen_random_uuid(),
   route_id uuid not null references delivery_routes (id) on delete cascade,
+  route_date date,
   application_id uuid not null references applications (id) on delete restrict,
   position integer not null check (position >= 1),
   status text not null default 'pending'
@@ -389,6 +390,14 @@ create table if not exists route_kakao_notices (
   updated_at timestamptz not null default now(),
   unique (route_stop_id)
 );
+
+-- review M1: 同じ日の同じ申込は、チームがちがっても 1 行だけ。
+--   まえの版にあった行は route の日でうめてから、空を止め、2 行目を作らなくする。
+alter table route_stops add column if not exists route_date date;
+update route_stops s set route_date = r.route_date
+  from delivery_routes r where r.id = s.route_id and s.route_date is null;
+alter table route_stops alter column route_date set not null;
+create unique index if not exists route_stops_application_date_uq on route_stops (application_id, route_date);
 `;
 
 /** 마이그레이션이 겹치지 않게 잡는 advisory lock 의 번호 (아무 수나 고정) */

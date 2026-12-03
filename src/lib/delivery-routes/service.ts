@@ -64,6 +64,8 @@ export type AdminRouteStop = RouteCandidate & {
   plannedWindowEnd: string | null;
   visitedAt: Date | null;
   skipReason: string | null;
+  /** review H1: 今の申込状態が driver に見せる条件を満たすか。false は代表画面だけに残す。 */
+  eligibleForDriver: boolean;
 };
 export type AdminRouteLink = { id: string; expiresAt: Date; revokedAt: Date | null; lastSeenAt: Date | null };
 export type RouteNotice = {
@@ -122,6 +124,12 @@ const appColumns = `
   coalesce((a.data->>'elevator') in ('yes', 'true'), false) as elevator, a.data->>'autoLock' as auto_lock,
   a.access_epoch`;
 
+/** review H1: 承認ずみ・その route の日・時間帯あり・取り消し/変更まちなし。これを満たす行だけ driver へ行く。 */
+const DRIVER_ELIGIBLE_SQL = `
+  a.status = 'approved' and a.cancel_requested = false and a.change_requested = false
+  and a.approved_delivery_date = s.route_date
+  and a.approved_time_slot is not null and a.approved_time_slot <> ''`;
+
 function appFromRow(r: Record<string, unknown>): Omit<RouteCandidate, "id"> & { id: string } {
   return {
     id: String(r.id),
@@ -172,12 +180,14 @@ function stopFromRow(r: Record<string, unknown>): AdminRouteStop {
     plannedWindowEnd: r.planned_window_end === null || r.planned_window_end === undefined ? null : String(r.planned_window_end).slice(0, 5),
     visitedAt,
     skipReason: r.skip_reason === null || r.skip_reason === undefined ? null : String(r.skip_reason),
+    eligibleForDriver: r.eligible_for_driver === true,
   };
 }
 
 const stopSelect = `
   select s.id as stop_id, s.route_id, s.position, s.status as stop_status, s.service_minutes,
          s.planned_window_start::text, s.planned_window_end::text, s.visited_at, s.skip_reason,
+         (${DRIVER_ELIGIBLE_SQL}) as eligible_for_driver,
          ${appColumns}
   from route_stops s join applications a on a.id = s.application_id`;
 
@@ -186,7 +196,14 @@ const candidateSelect = `select ${appColumns} from applications a`;
 const CANDIDATE_WHERE = `
   where a.status = 'approved' and a.approved_delivery_date = $1::date
     and a.cancel_requested = false and a.change_requested = false
+    and a.approved_time_slot is not null and a.approved_time_slot <> ''
   order by a.approved_time_slot, a.ref_no`;
+
+class RouteSaveError extends Error {
+  constructor(readonly code: RouteFailCode, message: string) {
+    super(message);
+  }
+}
 
 function cleanTime(x: string | null): string | null {
   return x === null ? null : x.slice(0, 5);
@@ -259,7 +276,7 @@ export class DeliveryRouteService {
              from route_kakao_notices n
              join route_stops s on s.id = n.route_stop_id
              join applications a on a.id = s.application_id
-             where n.route_id = $1 order by n.id`,
+             where n.route_id = $1 and (${DRIVER_ELIGIBLE_SQL}) order by n.id`,
             [routeId],
           )
         : Promise.resolve([] as Record<string, unknown>[]),
@@ -323,6 +340,30 @@ export class DeliveryRouteService {
     return changed;
   }
 
+  /** review H1/M1: 保存の直前に、今の申込と同じ日の他チームを確かめる。新規 route は、この检查を通るまで作らない。 */
+  private async validateStopInputs(tx: Db, ids: string[], date: string, routeId: string | null): Promise<void> {
+    const eligible = await tx.query<{ id: string }>(
+      `${candidateSelect} where a.id = any($1::uuid[])
+         and a.status = 'approved' and a.approved_delivery_date = $2::date
+         and a.cancel_requested = false and a.change_requested = false
+         and a.approved_time_slot is not null and a.approved_time_slot <> ''`,
+      [ids, date],
+    );
+    if (eligible.length !== ids.length) throw new RouteSaveError("INVALID", "外れた・取り消しになった・時間帯がない申込があります。読みなおして保存してください。");
+    const duplicates = await tx.query<{ id: string }>(
+      `select distinct a.id
+       from applications a
+       where a.id = any($1::uuid[])
+         and exists (
+           select 1 from route_stops s join delivery_routes r on r.id = s.route_id
+           where s.application_id = a.id and r.route_date = $2::date
+             and ($3::uuid is null or r.id <> $3::uuid)
+         )`,
+      [ids, date, routeId],
+    );
+    if (duplicates.length > 0) throw new RouteSaveError("INVALID", "ほかのチームのルートに入っている申込があります。読みなおしてください。");
+  }
+
   async saveRoute(input: {
     date: string;
     teamId: string;
@@ -335,6 +376,7 @@ export class DeliveryRouteService {
     if (!isIsoDate(input.date)) return fail("INVALID", "日付が正しくありません。");
     if (!UUID_RE.test(input.teamId)) return fail("INVALID", "チームが正しくありません。");
     const ids = Array.from(new Set(input.applicationIds));
+    if (ids.length === 0) return fail("INVALID", "ルートに入れる申込を 1 軒以上選んでください。");
     if (ids.some((x) => !UUID_RE.test(x))) return fail("INVALID", "申込が正しくありません。");
     const travel = Math.round(Number(input.travelMinutes));
     if (!Number.isFinite(travel) || travel < 0 || travel > 240) return fail("INVALID", "移動のめやすは 0〜240 分で入れてください。");
@@ -350,6 +392,7 @@ export class DeliveryRouteService {
         let route: DeliveryRoute;
         let before: AdminRouteStop[] = [];
         if (input.routeVersion === null) {
+          await this.validateStopInputs(tx, ids, input.date, null);
           const [created] = await tx.query<Record<string, unknown>>(
             `insert into delivery_routes (route_date, team_id, travel_minutes) values ($1::date, $2, $3) returning *`,
             [input.date, input.teamId, travel],
@@ -366,6 +409,7 @@ export class DeliveryRouteService {
           route = routeFromRow(found);
           if (route.version !== expected) return fail("VERSION_CONFLICT", "ほかの保存でルートが新しくなっています。読みなおしてください。");
           before = (await tx.query<Record<string, unknown>>(`${stopSelect} where s.route_id = $1 order by s.position`, [route.id])).map(stopFromRow);
+          await this.validateStopInputs(tx, ids, input.date, route.id);
           const [updated] = await tx.query<Record<string, unknown>>(
             "update delivery_routes set version = version + 1, travel_minutes = $2, updated_at = $3 where id = $1 and version = $4 returning *",
             [route.id, travel, now, expected],
@@ -373,33 +417,17 @@ export class DeliveryRouteService {
           if (!updated) return fail("VERSION_CONFLICT", "ほかの保存でルートが新しくなっています。読みなおしてください。");
           route = routeFromRow(updated);
         }
-        const eligible = await tx.query<{ id: string }>(
-          `${candidateSelect} where a.id = any($1::uuid[]) and a.status = 'approved' and a.approved_delivery_date = $2::date
-             and a.cancel_requested = false and a.change_requested = false`,
-          [ids, input.date],
-        );
-        if (eligible.length !== ids.length) return fail("INVALID", "外れた・取り消しになった申込があります。読みなおして保存してください。");
-        const duplicates = await tx.query<{ id: string }>(
-          `select a.id from applications a
-           where a.id = any($1::uuid[])
-             and exists (
-               select 1 from route_stops s join delivery_routes r on r.id = s.route_id
-               where s.application_id = a.id and r.route_date = $2::date and r.id <> $3::uuid
-             )`,
-          [ids, input.date, route.id],
-        );
-        if (duplicates.length > 0) return fail("INVALID", "ほかのチームのルートに入っている申込があります。読みなおしてください。");
         await tx.query("delete from route_stops where route_id = $1 and application_id <> all($2::uuid[])", [route.id, ids]);
         let position = 1;
         let after: AdminRouteStop[];
         for (const applicationId of ids) {
           const [row] = await tx.query<{ stop_id: string }>(
-            `insert into route_stops (route_id, application_id, position, service_minutes)
-             values ($1, $2, $3, $4)
+            `insert into route_stops (route_id, route_date, application_id, position, service_minutes)
+             values ($1, $2::date, $3, $4, $5)
              on conflict (route_id, application_id) do update set
                position = excluded.position, service_minutes = excluded.service_minutes, updated_at = now()
              returning id as stop_id`,
-            [route.id, applicationId, position, cleanService[applicationId]],
+            [route.id, input.date, applicationId, position, cleanService[applicationId]],
           );
           position += 1;
           void row;
@@ -426,8 +454,12 @@ export class DeliveryRouteService {
         return { ok: true, routeId: route.id, version: route.version, noticesChanged };
       });
     } catch (e) {
+      if (e instanceof RouteSaveError) return fail(e.code, e.message);
       if (e instanceof Error && /delivery_routes_route_date_team_id|delivery_teams_display_name/.test(e.message)) {
         return fail("DUPLICATE", "同じ日・チームのルートがすでにあります。読みなおしてください。");
+      }
+      if (e instanceof Error && /route_stops_application_date_uq/.test(e.message)) {
+        return fail("INVALID", "同時にほかのチームのルートに入った申込があります。読みなおしてください。");
       }
       throw e;
     }
@@ -444,6 +476,14 @@ export class DeliveryRouteService {
         const r = routeFromRow(route);
         const expiresAt = new Date(`${r.routeDate}T14:59:59.999Z`);
         if (expiresAt <= now) return fail("INVALID", "過去の日のリンクは出せません。");
+        const counts = await tx.query<{ total: string; eligible: string }>(
+          `select count(*)::text as total, count(*) filter (where eligible_for_driver)::text as eligible
+           from (${stopSelect}) x where x.route_id = $1`,
+          [routeId],
+        );
+        const total = Number(counts[0]?.total ?? 0);
+        const eligible = Number(counts[0]?.eligible ?? 0);
+        if (total === 0 || eligible !== total) return fail("INVALID", "外すべき軒があります。ルートを読みなおして保存してください。");
         const [row] = await tx.query<{ id: string; expires_at: Date }>(
           `insert into driver_route_links (route_id, token_hash, label, expires_at)
            values ($1, $2, $3, $4) returning id, expires_at`,
@@ -506,7 +546,10 @@ export class DeliveryRouteService {
       [link.route_id],
     );
     if (!route) return null;
-    const rows = await this.db.query<Record<string, unknown>>(`${stopSelect} where s.route_id = $1 order by s.position`, [link.route_id]);
+    const rows = await this.db.query<Record<string, unknown>>(
+      `${stopSelect} where s.route_id = $1 and (${DRIVER_ELIGIBLE_SQL}) order by s.position`,
+      [link.route_id],
+    );
     return {
       routeId: String(route.id),
       routeDate: route.route_date instanceof Date ? route.route_date.toISOString().slice(0, 10) : String(route.route_date).slice(0, 10),
@@ -545,7 +588,10 @@ export class DeliveryRouteService {
         const route = routeFromRow(routeRow ?? {});
         if (!routeRow) return fail("NOT_FOUND", "ルートがありません。");
         if (route.version !== Math.round(Number(input.routeVersion))) return fail("VERSION_CONFLICT", "ルートが新しくなっています。読みなおしてください。");
-        const stops = await tx.query<Record<string, unknown>>(`${stopSelect} where s.route_id = $1 order by s.position`, [route.id]);
+        const stops = await tx.query<Record<string, unknown>>(
+          `${stopSelect} where s.route_id = $1 and (${DRIVER_ELIGIBLE_SQL}) order by s.position`,
+          [route.id],
+        );
         const all = stops.map(stopFromRow);
         const current = all.find((s) => s.stopId === input.stopId);
         if (!current || (current.status !== "pending" && current.status !== "en_route")) return fail("INVALID", "この停止はもう処理されています。読みなおしてください。");
@@ -587,7 +633,10 @@ export class DeliveryRouteService {
           [route.id],
         );
         const out = routeFromRow(refreshed[0]!);
-        const rows = await tx.query<Record<string, unknown>>(`${stopSelect} where s.route_id = $1 order by s.position`, [route.id]);
+        const rows = await tx.query<Record<string, unknown>>(
+          `${stopSelect} where s.route_id = $1 and (${DRIVER_ELIGIBLE_SQL}) order by s.position`,
+          [route.id],
+        );
         return {
           ok: true,
           route: {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { approveInput, FIXED_NOW, sampleForm, setup } from "./helpers";
 import { createTestDb } from "./db-helper";
+import { createPgDb } from "../src/lib/db";
 import { loadOptions } from "../src/lib/config";
 import { hashToken } from "../src/lib/crypto";
 import { routeKakaoText } from "../src/lib/delivery-routes/kakao";
@@ -52,6 +53,73 @@ describe("route stage 1", () => {
     expect(day.candidates.map((x) => x.id)).toEqual([included]);
     expect(day.candidates.map((x) => x.id)).not.toContain(otherDate);
     expect(day.candidates.map((x) => x.id)).not.toContain(cancelled);
+  });
+
+  it("marks a stale route stop for the rep but hides it and its data from the driver", async () => {
+    const env = await routeEnv();
+    const id = await makeApproved(env, "テスト外れる");
+    const team = await env.routes.createTeam("外れるチーム");
+    if (!team.ok) throw new Error();
+    const saved = await env.routes.saveRoute({
+      date: DAY,
+      teamId: team.teamId,
+      routeVersion: null,
+      applicationIds: [id],
+      serviceMinutes: {},
+      travelMinutes: 30,
+      actor: "admin",
+    });
+    if (!saved.ok) throw new Error();
+    const link = await env.routes.issueDriverLink(saved.routeId);
+    if (!link.ok) throw new Error();
+    const [stop] = await env.db.query<{ id: string }>("select id from route_stops");
+    await env.db.query("update applications set cancel_requested = true where id = $1", [id]);
+    let day = await env.routes.getDay(DAY);
+    expect(day.stops).toHaveLength(1);
+    expect(day.stops[0].eligibleForDriver).toBe(false);
+    let driver = await env.routes.getDriverRoute(link.token);
+    expect(driver).not.toBeNull();
+    expect(driver?.stops).toHaveLength(0);
+    expect(JSON.stringify(driver)).not.toContain("テスト外れる");
+    expect(JSON.stringify(driver)).not.toContain("玄関番号");
+    const action = await env.routes.driverStopAction({ token: link.token, stopId: stop.id, action: "arrived", routeVersion: 1 });
+    expect(action).toMatchObject({ ok: false, code: "INVALID" });
+    expect(await env.routes.issueDriverLink(saved.routeId)).toMatchObject({ ok: false, code: "INVALID" });
+    expect(await env.db.query("select 1 from route_stops where id = $1", [stop.id])).toHaveLength(1);
+    await env.db.query("update applications set status = 'cancelled', cancelled_at = now() where id = $1", [id]);
+    driver = await env.routes.getDriverRoute(link.token);
+    expect(driver?.stops).toHaveLength(0);
+    expect(JSON.stringify(driver)).not.toContain("テスト外れる");
+    day = await env.routes.getDay(DAY);
+    expect(day.stops[0].eligibleForDriver).toBe(false);
+  });
+
+  it("rejects an invalid new route without leaving an empty route row", async () => {
+    const env = await routeEnv();
+    const id = await makeApproved(env, "テスト外す前");
+    const team = await env.routes.createTeam("空を作らない");
+    if (!team.ok) throw new Error();
+    await env.db.query("update applications set cancel_requested = true where id = $1", [id]);
+    const bad = await env.routes.saveRoute({
+      date: DAY,
+      teamId: team.teamId,
+      routeVersion: null,
+      applicationIds: [id],
+      serviceMinutes: {},
+      travelMinutes: 30,
+      actor: "admin",
+    });
+    expect(bad).toMatchObject({ ok: false, code: "INVALID" });
+    expect(await env.db.query("select 1 from delivery_routes")).toHaveLength(0);
+  });
+
+  it("excludes an approved application with no time slot", async () => {
+    const env = await routeEnv();
+    const withSlot = await makeApproved(env, "テスト時間あり");
+    const noSlot = await makeApproved(env, "テスト時間なし");
+    await env.db.query("update applications set approved_time_slot = null where id = $1", [noSlot]);
+    const day = await env.routes.getDay(DAY);
+    expect(day.candidates.map((x) => x.id)).toEqual([withSlot]);
   });
 
   it("saves order, increments version, records events, and rejects a stale version", async () => {
@@ -229,6 +297,7 @@ describe("route stage 1", () => {
       viewUrl: "https://example.test/my#v=test",
     });
     expect(text).toContain("14시~15시경에 찾아갑니다.");
+    expect(text).toContain("신청 번호: CCTEST00");
     expect(text).toContain("오후");
     expect(text).toContain("https://example.test/my#v=test");
     const slots = loadOptions().timeSlots;
@@ -246,5 +315,48 @@ describe("route stage 1", () => {
     await expect(requireAdminActor(auth, "")).rejects.toBeInstanceOf(AdminRouteError);
     await expect(requireAdminActor(auth, "session")).resolves.toBe("admin");
     await expect(requireAdminActor({ check: async () => null }, "x")).rejects.toBeInstanceOf(AdminRouteError);
+  });
+});
+
+describe("review M1: same-day concurrent team saves", () => {
+  const concurrent = process.env.ROUTE_M1_DATABASE_URL ? it : it.skip;
+
+  concurrent("keeps only one route_stops row when two teams race", { timeout: 30_000 }, async () => {
+    const url = process.env.ROUTE_M1_DATABASE_URL!;
+    const schema = `route_m1_${Date.now().toString(36)}`;
+    const db = await createPgDb(url, { schema, max: 4 });
+    try {
+      const [app] = await db.query<{ id: string }>(
+        `insert into applications
+           (token_hash, status, data, range_start, range_end, approved_delivery_date, approved_time_slot, created_at, updated_at)
+         values ($1, 'approved', $2::jsonb, $3::date, $3::date, $3::date, 'am', $4, $4) returning id`,
+        [`m1-${schema}`, JSON.stringify({ name: "テスト同時", addressJa: "東京都架空区サンプル町1-1-1" }), DAY, FIXED_NOW],
+      );
+      const first = new DeliveryRouteService(db, loadOptions().timeSlots, { now: () => FIXED_NOW });
+      const second = new DeliveryRouteService(db, loadOptions().timeSlots, { now: () => FIXED_NOW });
+      const teamA = await first.createTeam("M1 A");
+      const teamB = await second.createTeam("M1 B");
+      if (!teamA.ok || !teamB.ok) throw new Error();
+      const input = {
+        date: DAY,
+        routeVersion: null,
+        applicationIds: [app.id],
+        serviceMinutes: { [app.id]: 60 },
+        travelMinutes: 30,
+        actor: "admin",
+      };
+      const [a, b] = await Promise.all([
+        first.saveRoute({ ...input, teamId: teamA.teamId }),
+        second.saveRoute({ ...input, teamId: teamB.teamId }),
+      ]);
+      const okCount = [a, b].filter((x) => x.ok).length;
+      expect(okCount).toBe(1);
+      expect(a.ok || b.ok).toBe(true);
+      const rows = await db.query<{ count: string }>("select count(*)::text as count from route_stops where application_id = $1", [app.id]);
+      expect(rows[0].count).toBe("1");
+    } finally {
+      await db.query(`drop schema if exists ${schema} cascade`);
+      await db.close();
+    }
   });
 });

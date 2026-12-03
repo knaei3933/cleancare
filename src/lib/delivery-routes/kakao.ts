@@ -27,6 +27,7 @@ export function routeKakaoText(input: KakaoNoticeInput): string {
   const window = `${hourOf(input.windowStart)}~${hourOf(input.windowEnd)}경`;
   const lines = [
     "안녕하세요, 클린케어입니다.",
+    `신청 번호: ${input.refNo}`,
     `${dateOf(input.routeDate)} ${slot} ${window}에 찾아갑니다.`,
     "미리 일정을 확인해 주시고, 그때 자리에 계시면 감사하겠습니다.",
     `자세히 보기: ${input.viewUrl}`,
