@@ -13,7 +13,7 @@ import {
  * 기대 값의 출처 = 대표의 결정 (TASK): 손님의 길 /apply · /my · /api/kakao(skill) · 그 정적 파일만, 나머지(/admin 등)는 404.
  */
 const HOST = "apply.example.jp";
-const ALLOWED = new Set(["a-apply", "a-my"]);
+const ALLOWED = new Set(["a-apply", "a-my", "a-driver"]);
 const gate = (method: string, url: string, extra: { host?: string; action?: string } = {}) =>
   publicGate({ method, url, host: extra.host ?? HOST, nextAction: extra.action }, { hostname: HOST, actionIds: ALLOWED });
 
@@ -32,14 +32,20 @@ describe("공개 호스트 이름", () => {
 
 describe("손님의 길", () => {
   it("열리는 길", () => {
-    for (const p of ["/", "/apply", "/my", "/api/kakao/skill", "/_next/static/chunks/app.js", "/_next/static/css/a.css", "/apply?_rsc=1"]) {
+    const token = "a".repeat(43);
+    for (const p of [
+      "/", "/apply", "/my", "/api/kakao/skill", "/_next/static/chunks/app.js", "/_next/static/css/a.css", "/apply?_rsc=1",
+      `/driver/r/${token}`, "/_next/static/chunks/app/driver/r/%5Btoken%5D/page-0123abcd.js",
+    ]) {
       expect(isPublicPath(p), p).toBe(true);
     }
   });
   it("닫히는 길 (관리 화면·그 밖)", () => {
+    const token = "a".repeat(43);
     for (const p of [
       "/admin", "/admin/", "/admin/login", "/admin/calendar", "/admin/reply-draft", "/admin/0b5c",
       "/applyx", "/my/x", "/api/kakao", "/api/kakao/skill/x", "/api/other", "/_next/image", "/_next/static",
+      `/driver/r/${token}x`, "/driver/r/short", "/driver/r/%61".repeat(43), "/driver/r", "/driver/r/",
       "/_next/static/../../admin", "/%61dmin", "//admin", "/apply/../admin", "/favicon.ico", "/robots.txt",
     ]) {
       expect(isPublicPath(p), p).toBe(false);
@@ -48,6 +54,7 @@ describe("손님의 길", () => {
 });
 
 describe("문지기 (publicGate)", () => {
+  const token = "a".repeat(43);
   it("손님의 길은 통과", () => {
     expect(gate("GET", "/apply")).toBe(true);
     expect(gate("HEAD", "/my")).toBe(true);
@@ -77,6 +84,9 @@ describe("문지기 (publicGate)", () => {
     expect(gate("POST", "/apply", { action: "a-admin-login" })).toBe(false);
     expect(gate("POST", "/api/kakao/skill", { action: "a-apply" })).toBe(false);
     expect(gate("GET", "/apply", { action: "a-admin-login" })).toBe(false);
+    expect(gate("POST", `/driver/r/${token}`, { action: "a-driver" })).toBe(true);
+    expect(gate("POST", `/driver/r/${token}`, { action: "a-admin" })).toBe(false);
+    expect(gate("POST", `/driver/r/${token}`)).toBe(false);
   });
   it("손님 화면의 POST 는 액션 헤더가 있어야 한다 (본문의 $ACTION_ID 로 관리 액션을 부르지 못하게)", () => {
     expect(gate("POST", "/apply")).toBe(false);
@@ -86,18 +96,20 @@ describe("문지기 (publicGate)", () => {
 });
 
 describe("손님 액션 목록 (server-reference-manifest)", () => {
-  it("모든 사용처가 손님 화면인 액션만 고른다", () => {
+  it("모든 사용처가 손님·driver 화면인 액션만 고른다", () => {
     const manifest = {
       node: {
         "a-apply": { workers: { "app/apply/page": {} } },
         "a-my": { workers: { "app/my/page": {}, "app/apply/page": {} } },
+        "a-driver": { workers: { "app/driver/r/[token]/page": {} } },
         "a-admin-login": { workers: { "app/admin/login/page": {} } },
+        "a-driver-admin": { workers: { "app/driver/r/[token]/page": {}, "app/admin/[id]/page": {} } },
         "a-shared": { workers: { "app/my/page": {}, "app/admin/[id]/page": {} } },
         "a-none": { workers: {} },
       },
       edge: { "a-edge": { workers: { "app/apply/page": {} } } },
     };
-    expect([...customerActionIds(manifest)].sort()).toEqual(["a-apply", "a-my"]);
+    expect([...customerActionIds(manifest)].sort()).toEqual(["a-apply", "a-driver", "a-my"]);
   });
 });
 
@@ -114,6 +126,8 @@ describe("앱 안의 두 번째 문 (middleware 가 쓰는 publicPathAllowed: �
     expect(ok("POST", "/api/kakao/skill", "x")).toBe(false);
     expect(ok("POST", "/apply")).toBe(false);
     expect(ok("PUT", "/apply")).toBe(false);
+    expect(ok("GET", `/driver/r/${"a".repeat(43)}`)).toBe(true);
+    expect(ok("POST", `/driver/r/${"a".repeat(43)}`, "a-driver")).toBe(true);
   });
 });
 
@@ -129,6 +143,17 @@ describe("middleware.ts (앱 안의 두 번째 문)", () => {
     expect(middleware(req("/admin/login", "internal")).headers.get("x-middleware-next")).toBe("1");
     // 표시가 없으면 (server.mjs 없이 next start) 사내로 본다: 지금까지와 같음
     expect(middleware(req("/admin/login")).headers.get("x-middleware-next")).toBe("1");
+  });
+
+  it("review M2: driver 画面は noindex・no-referrer・no-store をつける", async () => {
+    const { middleware } = await import("../middleware");
+    const { NextRequest } = await import("next/server");
+    const req = new NextRequest(`http://${HOST}/driver/r/${"a".repeat(43)}`, { headers: { "x-intake-entry": "public" } });
+    const res = middleware(req);
+    expect(res.headers.get("x-middleware-next")).toBe("1");
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    expect(res.headers.get("x-robots-tag")).toContain("noindex");
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
   });
 });
 

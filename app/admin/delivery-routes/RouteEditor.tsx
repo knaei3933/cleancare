@@ -16,7 +16,7 @@ import {
 
 type NoticeItem = RouteNotice & { text: string; slotMismatch: boolean };
 
-export function RouteEditor({ day, timeSlots, noticeItems }: { day: RouteDay; timeSlots: TimeSlot[]; noticeItems: NoticeItem[] }) {
+export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day: RouteDay; timeSlots: TimeSlot[]; noticeItems: NoticeItem[]; publicOrigin: string | null }) {
   const router = useRouter();
   const [routeVersion, setRouteVersion] = useState<number | null>(day.route?.version ?? null);
   const [routeId, setRouteId] = useState<string | null>(day.route?.id ?? null);
@@ -87,7 +87,7 @@ export function RouteEditor({ day, timeSlots, noticeItems }: { day: RouteDay; ti
     setError(!r.ok);
     setMessage(r.message);
     if (r.ok && r.token) {
-      setDriverUrl(`${window.location.origin}/driver/r/${r.token}`);
+      setDriverUrl(`${publicOrigin}/driver/r/${r.token}`);
       router.refresh();
     }
   };
@@ -186,6 +186,7 @@ export function RouteEditor({ day, timeSlots, noticeItems }: { day: RouteDay; ti
                   <b>{index + 1}</b>
                   <span>{app.refNo}</span>
                   <span>{timeSlots.find((s) => s.id === app.approvedTimeSlotId)?.short ?? "時間帯なし"}</span>
+                  {!saved?.eligibleForDriver && <strong className="slot-flag">外すべき軒</strong>}
                   {mismatch && <strong className="slot-flag">時間帯からずれる</strong>}
                 </div>
                 <div className="route-stop-grid">
@@ -264,9 +265,10 @@ export function RouteEditor({ day, timeSlots, noticeItems }: { day: RouteDay; ti
         <h2 id="driver-link-title">ドライバー用リンク</h2>
         {routeId ? (
           <>
-            <button type="button" onClick={issueLink}>
+            <button type="button" onClick={issueLink} disabled={!publicOrigin}>
               リンクを出す
             </button>
+            {!publicOrigin && <p className="hint warn">PUBLIC_BASE_URL がないので、外で開くリンクは出しません。</p>}
             {driverUrl && (
               <p>
                 <a href={driverUrl}>{driverUrl}</a>

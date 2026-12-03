@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ctx, customerOrigin, requireAdminOrRedirect } from "@/src/lib/server";
 import { loadOptions } from "@/src/lib/config";
+import { customerLinkOrigin } from "@/src/lib/public-entry.mjs";
 import { isIsoDate, todayIn } from "@/src/lib/dates";
 import { linkKeyFromEnv, signViewToken } from "@/src/lib/kakao-link";
 import { plannedWindows } from "@/src/lib/delivery-routes/eta";
@@ -74,7 +75,13 @@ export default async function DeliveryRoutesPage({ searchParams }: { searchParam
           <button type="submit">見る</button>
         </form>
       </header>
-      <RouteEditor key={day.route?.id ?? day.selectedTeamId ?? "new"} day={day} timeSlots={options.timeSlots} noticeItems={noticeItems} />
+      <RouteEditor
+        key={day.route?.id ?? day.selectedTeamId ?? "new"}
+        day={day}
+        timeSlots={options.timeSlots}
+        noticeItems={noticeItems}
+        publicOrigin={customerLinkOrigin(process.env)}
+      />
     </main>
   );
 }

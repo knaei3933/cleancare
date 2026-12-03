@@ -8,6 +8,14 @@ import { publicPathAllowed } from "./src/lib/public-entry.mjs";
  * 표시가 없으면(사내 입구, 또는 server.mjs 없이 next start) 지금까지와 같다.
  */
 export function middleware(req: NextRequest) {
+  // review M2: driver 用 URL は、入口の種類に関係なく検索・共有 cache に残さない。
+  if (/^\/driver\/r\/[A-Za-z0-9_-]{43}$/.test(req.nextUrl.pathname)) {
+    const secure = NextResponse.next();
+    secure.headers.set("cache-control", "private, no-store, max-age=0, must-revalidate");
+    secure.headers.set("x-robots-tag", "noindex, nofollow");
+    secure.headers.set("referrer-policy", "no-referrer");
+    return secure;
+  }
   if (req.headers.get("x-intake-entry") !== "public") return NextResponse.next();
   const ok = publicPathAllowed({
     method: req.method,

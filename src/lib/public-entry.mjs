@@ -1,6 +1,7 @@
 // 공개 입구 (Cloudflare Tunnel → cloudflared → app 의 공개 포트) 의 문지기. server.mjs·middleware.ts·테스트가 함께 쓰므로 순수 JS.
 //
-// 대표의 결정: 밖에서는 손님의 길만 연다. /apply · /my · /api/kakao/skill · /api/kakao/account(카카오 전용 블록, feat/kakao-flow) · 그 화면이 쓰는 정적 파일(/_next/static/).
+// 대표의 결정: 밖에서는 손님의 길과当日 token 만 있는 driver 画面 (/driver/r/<token>) 만 연다.
+//   driver 는 256 bit token · DB hash · 当日終わりの期限 · 取り消しだけで入る。管理者画面とほかの道は 404。
 //   관리 화면(/admin…)과 그 밖은 모두 404. 관리 화면은 사내(10.10.10.3:3330)에서만.
 // Next 의 서버 액션은 어느 경로로 와도 ID 만 맞으면 불린다 (예: /apply 에 로그인 액션). 그래서 공개 입구에서는
 //   - /apply · /my 의 POST 는 Next-Action 헤더가 있고, 그 ID 가 손님 화면만 쓰는 액션일 때만 통과
@@ -10,6 +11,9 @@ const METHODS = new Set(["GET", "HEAD", "POST"]);
 const PAGES = new Set(["/", "/apply", "/my"]);
 const ACTION_PAGES = new Set(["/apply", "/my"]);
 const API = new Set(["/api/kakao/skill", "/api/kakao/account"]);
+// review M2: driver 画面だけを別に許す。token の形が正しい path だけ（43 文字 = 256 bit base64url）。
+const DRIVER_PATH_RE = /^\/driver\/r\/[A-Za-z0-9_-]{43}$/;
+const DRIVER_CHUNK_RE = /^\/_next\/static\/chunks\/app\/driver\/r\/%5Btoken%5D\/(?:page|[^/]+)-[A-Za-z0-9_~-]+\.js$/;
 // 정적 파일 (/_next/static/ 뒤). 이름 한 마디(SEG)는 영문·숫자·_~- 로 시작 (점으로 시작하는 .. 없음, % 없음).
 // 관리 화면의 chunk(chunks/app/admin/…: 관리 액션 ID 가 들어 있다, REVIEW-public L5)는 열지 않는다. app 의 chunk 는 손님 화면 것만:
 //   chunks/<파일>              Next·React 의 공용 chunk
@@ -20,7 +24,7 @@ const SEG = "[A-Za-z0-9_~-][A-Za-z0-9_~.-]*";
 export const STATIC_PATTERN =
   `_next/static/(chunks/${SEG}|chunks/app/(apply|my|_not-found)(/${SEG})+|chunks/app/(layout|page)-${SEG}|(css|media)(/${SEG})+|${SEG}/_(build|ssg)Manifest\\.js)`;
 const STATIC_RE = new RegExp(`^/${STATIC_PATTERN}$`);
-const CUSTOMER_WORKERS = new Set(["app/apply/page", "app/my/page"]);
+const PUBLIC_WORKERS = new Set(["app/apply/page", "app/my/page", "app/driver/r/[token]/page", "app/driver/r/[token]/actions"]);
 const HOST_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 /** PUBLIC_HOSTNAME: 이름만 (예 apply.example.jp). 비면 null. 다른 모양은 시작을 멈춘다 (값은 메시지에 넣지 않는다) */
@@ -78,10 +82,16 @@ function pathOf(/** @type {string} */ url) {
   return q >= 0 ? url.slice(0, q) : url;
 }
 
+function isDriverPath(p) {
+  return DRIVER_PATH_RE.test(p);
+}
+
 /** 손님의 길인가 (쿼리는 보지 않는다) */
 export function isPublicPath(/** @type {string} */ url) {
   const p = pathOf(url);
   if (PAGES.has(p) || API.has(p)) return true;
+  if (isDriverPath(p)) return true;
+  if (DRIVER_CHUNK_RE.test(p)) return true;
   return STATIC_RE.test(p) && !p.includes("..") && !p.includes("//");
 }
 
@@ -113,7 +123,7 @@ export function publicPathAllowed(req) {
   if (!METHODS.has(method)) return false;
   if (!isPublicPath(url)) return false;
   const p = pathOf(url);
-  if (actionOf(req.nextAction) !== undefined) return method === "POST" && ACTION_PAGES.has(p);
+  if (actionOf(req.nextAction) !== undefined) return method === "POST" && (ACTION_PAGES.has(p) || isDriverPath(p));
   if (method === "POST") return API.has(p);
   return true;
 }
@@ -128,7 +138,7 @@ export function customerActionIds(manifest) {
   const ids = new Set();
   for (const [id, v] of Object.entries(manifest.node ?? {})) {
     const w = Object.keys(v.workers ?? {});
-    if (w.length > 0 && w.every((x) => CUSTOMER_WORKERS.has(x))) ids.add(id);
+    if (w.length > 0 && w.every((x) => PUBLIC_WORKERS.has(x))) ids.add(id);
   }
   return ids;
 }
