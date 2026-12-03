@@ -308,6 +308,87 @@ create table if not exists dev_calendar_events (
 alter table applications add column if not exists end_choice jsonb;
 alter table applications add column if not exists end_choice_seq integer not null default 0;
 alter table applications add column if not exists end_contacted_at timestamptz;
+
+-- feat/route-stage1: 配送ルート。既存の applications の行は変えず、当日運用だけを別の表に足す。
+--   チームはこれから増えるので、ルートは「日付 × チーム」で 1 本。
+create table if not exists delivery_teams (
+  id uuid primary key default gen_random_uuid(),
+  display_name text not null unique check (char_length(display_name) between 1 and 80),
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists delivery_routes (
+  id uuid primary key default gen_random_uuid(),
+  route_date date not null,
+  team_id uuid not null references delivery_teams (id) on delete restrict,
+  status text not null default 'draft'
+    check (status in ('draft', 'published', 'in_progress', 'completed', 'cancelled')),
+  version integer not null default 1,
+  travel_minutes integer not null default 30 check (travel_minutes between 0 and 240),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (route_date, team_id)
+);
+create index if not exists delivery_routes_date_idx on delivery_routes (route_date);
+
+create table if not exists route_stops (
+  id uuid primary key default gen_random_uuid(),
+  route_id uuid not null references delivery_routes (id) on delete cascade,
+  application_id uuid not null references applications (id) on delete restrict,
+  position integer not null check (position >= 1),
+  status text not null default 'pending'
+    check (status in ('pending', 'en_route', 'visited', 'skipped')),
+  service_minutes integer not null default 60 check (service_minutes between 1 and 240),
+  planned_window_start time,
+  planned_window_end time,
+  visited_at timestamptz,
+  skip_reason text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (route_id, application_id),
+  constraint route_stops_position_unique unique (route_id, position) deferrable initially deferred
+);
+create index if not exists route_stops_application_idx on route_stops (application_id);
+
+-- ドライバー用の当日リンク。元の token は返すだけで保存せず、sha256 のみ。
+create table if not exists driver_route_links (
+  id uuid primary key default gen_random_uuid(),
+  route_id uuid not null references delivery_routes (id) on delete cascade,
+  token_hash text not null unique,
+  label text not null,
+  expires_at timestamptz not null,
+  revoked_at timestamptz,
+  last_seen_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists driver_route_links_route_idx on driver_route_links (route_id);
+
+-- 追加・削除・順番・ドライバーの状態変更の記録。
+create table if not exists route_events (
+  id bigserial primary key,
+  route_id uuid not null references delivery_routes (id) on delete cascade,
+  at timestamptz not null,
+  actor text not null,
+  action text not null,
+  route_version integer not null,
+  detail jsonb not null default '{}'::jsonb
+);
+create index if not exists route_events_route_idx on route_events (route_id, id);
+
+-- ルート保存で到着めやすが変わったお客だけに作る。自動送信はしない。
+create table if not exists route_kakao_notices (
+  id bigserial primary key,
+  route_id uuid not null references delivery_routes (id) on delete cascade,
+  route_stop_id uuid not null references route_stops (id) on delete cascade,
+  planned_window_start time,
+  planned_window_end time,
+  status text not null default 'pending'
+    check (status in ('pending', 'sent_manually', 'skipped')),
+  updated_at timestamptz not null default now(),
+  unique (route_stop_id)
+);
 `;
 
 /** 마이그레이션이 겹치지 않게 잡는 advisory lock 의 번호 (아무 수나 고정) */
