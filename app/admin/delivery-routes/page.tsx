@@ -7,6 +7,7 @@ import { linkKeyFromEnv, signViewToken } from "@/src/lib/kakao-link";
 import { plannedWindows } from "@/src/lib/delivery-routes/eta";
 import { routeKakaoText } from "@/src/lib/delivery-routes/kakao";
 import { DeliveryRouteService } from "@/src/lib/delivery-routes/service";
+import { AdminShell } from "../AdminShell";
 import { RouteEditor } from "./RouteEditor";
 
 export const dynamic = "force-dynamic";
@@ -56,32 +57,31 @@ export default async function DeliveryRoutesPage({ searchParams }: { searchParam
   const quick = [-7, -3, -1, 0, 1].map((n) => addDays(today, n));
 
   return (
-    <main className="route-admin">
-      <header className="sheet route-header">
-        <p className="muted">
-          <Link href="/admin">申込一覧</Link> / 配送ルート
-        </p>
-        <h1>{date} のルート</h1>
-        <nav className="date-tabs" aria-label="日付を短く移動">
-          {quick.map((d) => (
-            <Link key={d} href={`/admin/delivery-routes?date=${d}`} aria-current={d === date ? "page" : undefined}>
-              {d === today ? `今日 ${d}` : d}
-            </Link>
-          ))}
-        </nav>
-        <form action="/admin/delivery-routes" className="route-date-form">
-          <label htmlFor="route-date">日付</label>
-          <input id="route-date" name="date" type="date" defaultValue={date} />
-          <button type="submit">見る</button>
-        </form>
-      </header>
-      <RouteEditor
-        key={day.route?.id ?? day.selectedTeamId ?? "new"}
-        day={day}
-        timeSlots={options.timeSlots}
-        noticeItems={noticeItems}
-        publicOrigin={customerLinkOrigin(process.env)}
-      />
-    </main>
+    <AdminShell current="route">
+      <div className="route-admin">
+        <header className="sheet route-header">
+          <h1>{date} のルート</h1>
+          <nav className="date-tabs" aria-label="日付を短く移動">
+            {quick.map((d) => (
+              <Link key={d} href={`/admin/delivery-routes?date=${d}`} aria-current={d === date ? "page" : undefined}>
+                {d === today ? `今日 ${d}` : d}
+              </Link>
+            ))}
+          </nav>
+          <form action="/admin/delivery-routes" className="route-date-form">
+            <label htmlFor="route-date">日付</label>
+            <input id="route-date" name="date" type="date" defaultValue={date} />
+            <button type="submit">見る</button>
+          </form>
+        </header>
+        <RouteEditor
+          key={day.route?.id ?? day.selectedTeamId ?? "new"}
+          day={day}
+          timeSlots={options.timeSlots}
+          noticeItems={noticeItems}
+          publicOrigin={customerLinkOrigin(process.env)}
+        />
+      </div>
+    </AdminShell>
   );
 }

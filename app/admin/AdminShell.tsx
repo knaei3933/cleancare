@@ -10,7 +10,7 @@ export function AdminShell({ children, current }: { children: React.ReactNode; c
           신청 목록
         </Link>
         <Link href="/admin/delivery-routes" aria-current={current === "route" ? "page" : undefined}>
-          配送ルート
+          배송 루트
         </Link>
         <Link href="/admin/rental-end" aria-current={current === "rental-end" ? "page" : undefined}>
           끝이 가까움
