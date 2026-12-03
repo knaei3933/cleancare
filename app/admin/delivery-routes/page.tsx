@@ -8,7 +8,7 @@ import { routeKakaoText } from "@/src/lib/delivery-routes/kakao";
 import { DeliveryRouteService } from "@/src/lib/delivery-routes/service";
 import { AdminShell } from "../AdminShell";
 import { RouteEditor } from "./RouteEditor";
-import { RouteDateTabs } from "./RouteDateTabs";
+import { RouteDateForm, RouteDateTabs } from "./RouteDateTabs";
 
 export const dynamic = "force-dynamic";
 
@@ -62,11 +62,7 @@ export default async function DeliveryRoutesPage({ searchParams }: { searchParam
         <header className="sheet route-header">
           <h1>{date} 루트</h1>
           <RouteDateTabs quick={quick} today={today} date={date} />
-          <form action="/admin/delivery-routes" className="route-date-form">
-            <label htmlFor="route-date">날짜</label>
-            <input id="route-date" name="date" type="date" defaultValue={date} />
-            <button type="submit">보기</button>
-          </form>
+          <RouteDateForm date={date} />
         </header>
         <RouteEditor
           key={day.route?.id ?? day.selectedTeamId ?? "new"}

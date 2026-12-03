@@ -135,7 +135,7 @@ export function ApplicationForm({ options: o, consent, earliest, action, initial
           postalOptional={legacy?.postalCode}
           needsNumberHint={Boolean(legacy && !hasStreetNumber(s(values.addressJa)))}
         />
-        <div className="row date-row">
+        <div className="row">
           <Field label="맨션 이름 (일본어로)" name="buildingNameJa" error={err.buildingNameJa}>
             <input name="buildingNameJa" id="buildingNameJa" lang="ja" defaultValue={s(values.buildingNameJa)} required />
           </Field>

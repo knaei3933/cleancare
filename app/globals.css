@@ -76,8 +76,6 @@ input:not([type="checkbox"]):not([type="radio"]), select, textarea {
 }
 textarea { min-height: 72px; resize: vertical; }
 input[type="date"] { appearance: none; }
-input[type="date"] { min-width: 0; }
-.date-row .field > label { white-space: nowrap; }
 .has-error input, .has-error select, .has-error textarea { border-color: var(--bad); }
 .hint { margin: 0; color: var(--muted); font-size: 0.875rem; }
 .error { margin: 0; color: var(--bad); font-size: 0.875rem; font-weight: 600; }
@@ -536,6 +534,9 @@ button.big { width: 100%; min-height: 56px; font-size: 1.0625rem; }
 .date-tabs-wrap { position: relative; }
 .date-tabs-hint { display: none; position: absolute; right: 4px; top: 4px; width: 32px; height: 32px; align-items: center; justify-content: center; border-radius: 50%; background: color-mix(in srgb, var(--paper) 88%, transparent); color: var(--accent); font: 800 1.25rem/1 system-ui; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14); pointer-events: none; }
 .route-date-form { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+.route-date-form label,
+.route-date-form button { white-space: nowrap; flex: none; }
+.route-date-form input { flex: 1; min-width: 0; }
 .route-team-row { display: grid; gap: 8px; align-items: center; }
 .route-team-row select { min-height: 48px; }
 .team-add { margin-top: 6px; }

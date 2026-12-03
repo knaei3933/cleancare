@@ -17,3 +17,14 @@ export function RouteDateTabs({ quick, today, date }: { quick: string[]; today: 
     </div>
   );
 }
+
+/** 검수 M1: 좁은 화면에서도 날짜 label 과 보기 button 을 한 줄로 유지한다. */
+export function RouteDateForm({ date }: { date: string }) {
+  return (
+    <form action="/admin/delivery-routes" className="route-date-form">
+      <label htmlFor="route-date">날짜</label>
+      <input id="route-date" name="date" type="date" defaultValue={date} />
+      <button type="submit">보기</button>
+    </form>
+  );
+}

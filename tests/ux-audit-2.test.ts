@@ -7,6 +7,7 @@ import { validateApplication } from "../src/lib/validation";
 import { stopOrderLabel } from "../src/lib/delivery-routes/display";
 import { loadOptions } from "../src/lib/config";
 import { PostalAndAddress } from "../app/components/ApplicationForm";
+import { RouteDateForm } from "../app/admin/delivery-routes/RouteDateTabs";
 import { FIXED_NOW, sampleForm, savedData } from "./helpers";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -94,11 +95,16 @@ describe("L3: 드라이버 링크 목록의 줄", () => {
 });
 
 describe("L4: 날짜 칸의 낱말 잘림", () => {
-  it("날짜 두 칸은 줄을 유지하고 입력 칸은 줄어들 수 있다", () => {
+  it("루트 화면의 날짜 form 은 label 과 보기 button 을 한 줄로 둔다", () => {
+    const html = renderToStaticMarkup(createElement(RouteDateForm, { date: "2026-12-08" }));
+    expect(html).toContain('class="route-date-form"');
+    expect(html).toContain('<label for="route-date">날짜</label>');
+    expect(html).toMatch(/<input[^>]*id="route-date"[^>]*type="date"[^>]*>/);
+    expect(html).toContain('<button type="submit">보기</button>');
     const css = readFileSync(path.join(root, "app/globals.css"), "utf8");
-    expect(css).toContain("input[type=\"date\"] { min-width: 0; }");
-    expect(css).toContain(".date-row .field > label { white-space: nowrap; }");
-    const form = readFileSync(path.join(root, "app/components/ApplicationForm.tsx"), "utf8");
-    expect(form).toContain('<div className="row date-row">');
+    expect(css).toMatch(/\.route-date-form label,\s*\.route-date-form button\s*\{[^}]*white-space:\s*nowrap;[^}]*flex:\s*none;[^}]*\}/);
+    expect(css).toMatch(/\.route-date-form input\s*\{[^}]*flex:\s*1;[^}]*min-width:\s*0;[^}]*\}/);
+    const customerForm = readFileSync(path.join(root, "app/components/ApplicationForm.tsx"), "utf8");
+    expect(customerForm).not.toContain("date-row");
   });
 });
