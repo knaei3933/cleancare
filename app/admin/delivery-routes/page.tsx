@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { ctx, customerOrigin, requireAdminOrRedirect } from "@/src/lib/server";
 import { loadOptions } from "@/src/lib/config";
 import { customerLinkOrigin } from "@/src/lib/public-entry.mjs";
@@ -9,6 +8,7 @@ import { routeKakaoText } from "@/src/lib/delivery-routes/kakao";
 import { DeliveryRouteService } from "@/src/lib/delivery-routes/service";
 import { AdminShell } from "../AdminShell";
 import { RouteEditor } from "./RouteEditor";
+import { RouteDateTabs } from "./RouteDateTabs";
 
 export const dynamic = "force-dynamic";
 
@@ -60,18 +60,12 @@ export default async function DeliveryRoutesPage({ searchParams }: { searchParam
     <AdminShell current="route">
       <div className="route-admin">
         <header className="sheet route-header">
-          <h1>{date} のルート</h1>
-          <nav className="date-tabs" aria-label="日付を短く移動">
-            {quick.map((d) => (
-              <Link key={d} href={`/admin/delivery-routes?date=${d}`} aria-current={d === date ? "page" : undefined}>
-                {d === today ? `今日 ${d}` : d}
-              </Link>
-            ))}
-          </nav>
+          <h1>{date} 루트</h1>
+          <RouteDateTabs quick={quick} today={today} date={date} />
           <form action="/admin/delivery-routes" className="route-date-form">
-            <label htmlFor="route-date">日付</label>
+            <label htmlFor="route-date">날짜</label>
             <input id="route-date" name="date" type="date" defaultValue={date} />
-            <button type="submit">見る</button>
+            <button type="submit">보기</button>
           </form>
         </header>
         <RouteEditor

@@ -15,5 +15,5 @@ export async function updateDriverStop(input: {
   const { db } = await ctx();
   const svc = new DeliveryRouteService(db, loadOptions().timeSlots);
   const r = await svc.driverStopAction(input);
-  return r.ok ? { ok: true, message: "保存しました。", version: r.route.version, route: r.route } : { ok: false, message: r.message };
+  return r.ok ? { ok: true, message: "저장했습니다.", version: r.route.version, route: r.route } : { ok: false, message: r.message };
 }

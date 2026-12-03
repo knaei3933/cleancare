@@ -76,11 +76,11 @@ describe("제어 문자", () => {
   });
 
   it("폼의 글자 칸에 적용된다", () => {
-    const r = check({ name: "테스트\u0000 홍\n길동", addressJa: "東京都\u001b架空区", otherExtras: "냉장고\r\n시트\u0008" });
+    const r = check({ name: "테스트\u0000 홍\n길동", addressJa: "東京都\u001b架空区サンプル町1-2-3", otherExtras: "냉장고\r\n시트\u0008" });
     expect(r.ok).toBe(true);
     if (r.ok) {
       expect(r.value.name).toBe("테스트 홍길동");
-      expect(r.value.addressJa).toBe("東京都架空区");
+      expect(r.value.addressJa).toBe("東京都架空区サンプル町1-2-3");
       expect(r.value.otherExtras).toBe("냉장고\n시트");
     }
   });

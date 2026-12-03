@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { TimeSlot } from "@/src/lib/config";
+import { addressNeedsMapWarning, parkingText } from "@/src/lib/delivery-routes/display";
 import { plannedWindows } from "@/src/lib/delivery-routes/eta";
 import { displayAddress, routeOverviewUrl, stopNavigationUrl } from "@/src/lib/delivery-routes/maps";
 import type { DriverRoute } from "@/src/lib/delivery-routes/service";
@@ -25,8 +26,8 @@ export function DriverClient({ initial, token, timeSlots }: { initial: DriverRou
     const am = route.stops.filter((s) => s.approvedTimeSlotId === "am");
     const pm = route.stops.filter((s) => s.approvedTimeSlotId === "pm");
     return [
-      { id: "am", label: "午前", stops: am },
-      { id: "pm", label: "午後", stops: pm },
+      { id: "am", label: "오전", stops: am },
+      { id: "pm", label: "오후", stops: pm },
     ].filter((g) => g.stops.length > 0);
   }, [route.stops]);
 
@@ -48,7 +49,7 @@ export function DriverClient({ initial, token, timeSlots }: { initial: DriverRou
         <p className="muted">version {route.version}</p>
       </header>
       <p className={error ? "driver-status bad" : "driver-status"} role="status">
-        {message || (current ? `つぎは ${current.position} 軒目 ${current.name}` : "すべて処理しました。")}
+        {message || (current ? `다음은 ${current.position}곳째 ${current.name}` : "모두 처리했습니다.")}
       </p>
       <ol className="driver-cards">
         {route.stops.map((stop) => {
@@ -57,40 +58,41 @@ export function DriverClient({ initial, token, timeSlots }: { initial: DriverRou
           return (
             <li key={stop.stopId} className={`driver-card ${isCurrent ? "current" : ""} ${stop.status}`}>
               <div className="driver-card-head">
-                <b>{stop.position} 軒目</b>
+                <b>{stop.position}곳째</b>
                 <span className="driver-slot">{timeSlots.find((s) => s.id === stop.approvedTimeSlotId)?.short ?? "-"}</span>
                 <span className="driver-state">{statusText(stop.status)}</span>
-                {p?.slotMismatch && <strong className="driver-warn">約束の時間帯からずれる</strong>}
+                {p?.slotMismatch && <strong className="driver-warn">약속한 시간대에서 어긋남</strong>}
               </div>
               <h2>{stop.name}</h2>
-              <p className="driver-address">{displayAddress(stop)}</p>
+              <p className="driver-address" lang="ja">{displayAddress(stop)}</p>
+              {addressNeedsMapWarning(stop.addressJa) && <strong className="driver-warn">지도에서 못 찾을 수 있음</strong>}
               <dl className="driver-facts">
                 <div>
-                  <dt>電話</dt>
-                  <dd>{stop.phone || "なし"}</dd>
+                  <dt>전화</dt>
+                  <dd>{stop.phone || "없음"}</dd>
                 </div>
                 <div>
-                  <dt>玄関番号</dt>
-                  <dd>{stop.doorCode || "なし"}</dd>
+                  <dt>현관 비밀번호</dt>
+                  <dd>{stop.doorCode || "없음"}</dd>
                 </div>
                 <div>
-                  <dt>部屋・階</dt>
+                  <dt>호실·층</dt>
                   <dd>{[stop.roomNumber, stop.floor].filter(Boolean).join(" / ") || "-"}</dd>
                 </div>
                 <div>
-                  <dt>エレベーター</dt>
-                  <dd>{stop.elevator ? "あり" : "なし"}</dd>
+                  <dt>엘리베이터</dt>
+                  <dd>{stop.elevator ? "있음" : "없음"}</dd>
                 </div>
                 <div>
-                  <dt>オートロック</dt>
-                  <dd>{stop.autoLock === "yes" ? "あり" : stop.autoLock === "no" ? "なし" : "不明"}</dd>
+                  <dt>오토록</dt>
+                  <dd>{stop.autoLock === "yes" ? "있음" : stop.autoLock === "no" ? "없음" : "모름"}</dd>
                 </div>
                 <div>
-                  <dt>駐車</dt>
-                  <dd>{[stop.parking, stop.parkingNote].filter(Boolean).join(" / ") || "不明"}</dd>
+                  <dt>주차</dt>
+                  <dd>{parkingText(stop)}</dd>
                 </div>
                 <div>
-                  <dt>めやす</dt>
+                  <dt>도착 예정</dt>
                   <dd>
                     {p?.start}〜{p?.end}
                   </dd>
@@ -99,16 +101,16 @@ export function DriverClient({ initial, token, timeSlots }: { initial: DriverRou
               {isCurrent && (
                 <div className="driver-actions">
                   <a className="big driver-nav" href={stopNavigationUrl(stop)} target="_blank" rel="noreferrer">
-                    Google ナビ
+                    Google 내비
                   </a>
                   <button className="big" type="button" onClick={() => act(stop.stopId, "arrived")}>
-                    着いた
+                    도착
                   </button>
                   <button className="big primary" type="button" onClick={() => act(stop.stopId, "advance")}>
-                    つぎへ
+                    다음
                   </button>
                   <button className="big bad" type="button" onClick={() => act(stop.stopId, "unavailable")}>
-                    不在・入れない
+                    부재·들어갈 수 없음
                   </button>
                 </div>
               )}
@@ -117,20 +119,20 @@ export function DriverClient({ initial, token, timeSlots }: { initial: DriverRou
         })}
       </ol>
       <section className="driver-overview">
-        <h2>午前・午後の全ルート</h2>
+        <h2>오전·오후 전체 루트</h2>
         {groups.map((group) => {
           const url = routeOverviewUrl(group.stops);
           return (
             <div key={group.id}>
               <p>
-                {group.label} {group.stops.length} 軒
+                {group.label} {group.stops.length}곳
               </p>
               {url ? (
                 <a className="big driver-overview-link" href={url} target="_blank" rel="noreferrer">
-                  {group.label}のルートを開く
+                  {group.label} 루트 열기
                 </a>
               ) : (
-                <p className="muted">中間地が 3 を超えるので、1 軒ずつ Google ナビを使ってください。</p>
+                <p className="muted">중간 지점이 3곳을 넘어서, 한 곳씩 Google 내비를 사용해 주세요.</p>
               )}
             </div>
           );
@@ -143,12 +145,12 @@ export function DriverClient({ initial, token, timeSlots }: { initial: DriverRou
 function statusText(status: DriverRoute["stops"][number]["status"]): string {
   switch (status) {
     case "pending":
-      return "まち";
+      return "대기";
     case "en_route":
-      return "いる";
+      return "이동 중";
     case "visited":
-      return "終わり";
+      return "끝";
     case "skipped":
-      return "入れない";
+      return "들어갈 수 없음";
   }
 }

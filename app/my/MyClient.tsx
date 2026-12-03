@@ -25,17 +25,9 @@ import {
   type MyView,
 } from "./actions";
 import { RentalEndCard } from "./RentalEndCard";
+import { bindMyHashChanges } from "./my-link";
 import { yen } from "@/src/lib/estimate";
 import { OVERSEAS_NOTES, REMIT_PURPOSE, type OverseasRemit } from "@/src/lib/bank";
-
-/** #t=<원래 링크> 또는 #v=<보기 링크 (카카오·안내 문구)> */
-function keyFromHash(): { kind: "t" | "v"; value: string } {
-  const h = window.location.hash;
-  const t = /(?:^|[#&])t=([A-Za-z0-9_-]+)/.exec(h);
-  if (t) return { kind: "t", value: t[1] };
-  const v = /(?:^|[#&])v=([A-Za-z0-9_.-]+)/.exec(h);
-  return v ? { kind: "v", value: v[1] } : { kind: "t", value: "" };
-}
 
 export function MyClient({ options, consent, earliest, agencies, pricing }: { options: IntakeOptions; consent: ConsentDocs; earliest: string; agencies: string[]; pricing: FormPricing }) {
   const [token, setToken] = useState("");
@@ -56,14 +48,16 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
   }, []);
 
   useEffect(() => {
-    const k = keyFromHash();
-    if (k.kind === "v") {
-      setViewLink(k.value);
-      void refreshView(k.value);
-    } else {
-      setToken(k.value);
-      void refresh(k.value);
-    }
+    const stop = bindMyHashChanges(window, (k) => {
+      if (k.kind === "v") {
+        setViewLink(k.value);
+        void refreshView(k.value);
+      } else {
+        setToken(k.value);
+        void refresh(k.value);
+      }
+    });
+    return stop;
   }, [refresh, refreshView]);
 
   if (view === undefined) return <p className="muted">불러오는 중…</p>;

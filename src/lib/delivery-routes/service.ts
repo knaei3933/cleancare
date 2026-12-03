@@ -233,12 +233,12 @@ export class DeliveryRouteService {
       );
       return { ok: true, teamId: row.id };
     } catch {
-      return fail("DUPLICATE", "同じチーム名があります。");
+      return fail("DUPLICATE", "같은 팀 이름이 있습니다.");
     }
   }
 
   async getDay(rawDate: string, requestedTeamId?: string): Promise<RouteDay> {
-    if (!isIsoDate(rawDate)) throw new Error("日付の形が正しくありません");
+    if (!isIsoDate(rawDate)) throw new Error("날짜 모양이 올바르지 않습니다");
     const teams = await this.listTeams();
     const teamFilter = requestedTeamId && UUID_RE.test(requestedTeamId) ? requestedTeamId : null;
     const [route] = await this.db.query<Record<string, unknown>>(
@@ -349,7 +349,7 @@ export class DeliveryRouteService {
          and a.approved_time_slot is not null and a.approved_time_slot <> ''`,
       [ids, date],
     );
-    if (eligible.length !== ids.length) throw new RouteSaveError("INVALID", "外れた・取り消しになった・時間帯がない申込があります。読みなおして保存してください。");
+    if (eligible.length !== ids.length) throw new RouteSaveError("INVALID", "루트에서 빠졌거나 취소되었거나 시간대가 없는 신청이 있습니다. 다시 읽고 저장해 주세요.");
     const duplicates = await tx.query<{ id: string }>(
       `select distinct a.id
        from applications a
@@ -361,7 +361,7 @@ export class DeliveryRouteService {
          )`,
       [ids, date, routeId],
     );
-    if (duplicates.length > 0) throw new RouteSaveError("INVALID", "ほかのチームのルートに入っている申込があります。読みなおしてください。");
+    if (duplicates.length > 0) throw new RouteSaveError("INVALID", "다른 팀 루트에 들어간 신청이 있습니다. 다시 읽어 주세요.");
   }
 
   async saveRoute(input: {
@@ -373,17 +373,17 @@ export class DeliveryRouteService {
     travelMinutes: number;
     actor: string;
   }): Promise<RouteResult<{ routeId: string; version: number; noticesChanged: number }>> {
-    if (!isIsoDate(input.date)) return fail("INVALID", "日付が正しくありません。");
-    if (!UUID_RE.test(input.teamId)) return fail("INVALID", "チームが正しくありません。");
+    if (!isIsoDate(input.date)) return fail("INVALID", "날짜가 올바르지 않습니다.");
+    if (!UUID_RE.test(input.teamId)) return fail("INVALID", "팀이 올바르지 않습니다.");
     const ids = Array.from(new Set(input.applicationIds));
-    if (ids.length === 0) return fail("INVALID", "ルートに入れる申込を 1 軒以上選んでください。");
-    if (ids.some((x) => !UUID_RE.test(x))) return fail("INVALID", "申込が正しくありません。");
+    if (ids.length === 0) return fail("INVALID", "루트에 넣을 신청을 1곳 이상 골라 주세요.");
+    if (ids.some((x) => !UUID_RE.test(x))) return fail("INVALID", "신청이 올바르지 않습니다.");
     const travel = Math.round(Number(input.travelMinutes));
-    if (!Number.isFinite(travel) || travel < 0 || travel > 240) return fail("INVALID", "移動のめやすは 0〜240 分で入れてください。");
+    if (!Number.isFinite(travel) || travel < 0 || travel > 240) return fail("INVALID", "이동 예상 시간은 0~240분으로 넣어 주세요.");
     const cleanService: Record<string, number> = {};
     for (const id of ids) {
       const n = Math.round(Number(input.serviceMinutes[id] ?? 60));
-      if (!Number.isFinite(n) || n < 1 || n > 240) return fail("INVALID", "作業時間は 1〜240 分で入れてください。");
+      if (!Number.isFinite(n) || n < 1 || n > 240) return fail("INVALID", "작업 시간은 1~240분으로 넣어 주세요.");
       cleanService[id] = n;
     }
     const now = this.clock.now();
@@ -397,7 +397,7 @@ export class DeliveryRouteService {
             `insert into delivery_routes (route_date, team_id, travel_minutes) values ($1::date, $2, $3) returning *`,
             [input.date, input.teamId, travel],
           );
-          if (!created) return fail("DUPLICATE", "この日とチームのルートがすでにあります。読みなおしてください。");
+          if (!created) return fail("DUPLICATE", "이 날·이 팀 루트가 이미 있습니다. 다시 읽어 주세요.");
           route = routeFromRow(created);
         } else {
           const expected = Math.round(Number(input.routeVersion));
@@ -405,16 +405,16 @@ export class DeliveryRouteService {
             "select * from delivery_routes where route_date = $1::date and team_id = $2 for update",
             [input.date, input.teamId],
           );
-          if (!found) return fail("NOT_FOUND", "ルートがありません。読みなおしてください。");
+          if (!found) return fail("NOT_FOUND", "루트가 없습니다. 다시 읽어 주세요.");
           route = routeFromRow(found);
-          if (route.version !== expected) return fail("VERSION_CONFLICT", "ほかの保存でルートが新しくなっています。読みなおしてください。");
+          if (route.version !== expected) return fail("VERSION_CONFLICT", "다른 저장에서 루트가 새로 바뀌었습니다. 다시 읽어 주세요.");
           before = (await tx.query<Record<string, unknown>>(`${stopSelect} where s.route_id = $1 order by s.position`, [route.id])).map(stopFromRow);
           await this.validateStopInputs(tx, ids, input.date, route.id);
           const [updated] = await tx.query<Record<string, unknown>>(
             "update delivery_routes set version = version + 1, travel_minutes = $2, updated_at = $3 where id = $1 and version = $4 returning *",
             [route.id, travel, now, expected],
           );
-          if (!updated) return fail("VERSION_CONFLICT", "ほかの保存でルートが新しくなっています。読みなおしてください。");
+          if (!updated) return fail("VERSION_CONFLICT", "다른 저장에서 루트가 새로 바뀌었습니다. 다시 읽어 주세요.");
           route = routeFromRow(updated);
         }
         await tx.query("delete from route_stops where route_id = $1 and application_id <> all($2::uuid[])", [route.id, ids]);
@@ -456,26 +456,26 @@ export class DeliveryRouteService {
     } catch (e) {
       if (e instanceof RouteSaveError) return fail(e.code, e.message);
       if (e instanceof Error && /delivery_routes_route_date_team_id|delivery_teams_display_name/.test(e.message)) {
-        return fail("DUPLICATE", "同じ日・チームのルートがすでにあります。読みなおしてください。");
+        return fail("DUPLICATE", "같은 날·같은 팀 루트가 이미 있습니다. 다시 읽어 주세요.");
       }
       if (e instanceof Error && /route_stops_application_date_uq/.test(e.message)) {
-        return fail("INVALID", "同時にほかのチームのルートに入った申込があります。読みなおしてください。");
+        return fail("INVALID", "동시에 다른 팀 루트에 들어간 신청이 있습니다. 다시 읽어 주세요.");
       }
       throw e;
     }
   }
 
-  async issueDriverLink(routeId: string, actor = "admin"): Promise<RouteResult<DriverLink>> {
-    if (!UUID_RE.test(routeId)) return fail("INVALID", "ルートが正しくありません。");
+  async issueDriverLink(routeId: string, actor = "admin", options: { revokeExisting?: boolean } = {}): Promise<RouteResult<DriverLink>> {
+    if (!UUID_RE.test(routeId)) return fail("INVALID", "루트가 올바르지 않습니다.");
     const now = this.clock.now();
     const token = newToken();
     try {
       return await this.db.transaction(async (tx): Promise<RouteResult<DriverLink>> => {
         const [route] = await tx.query<Record<string, unknown>>("select * from delivery_routes where id = $1 for update", [routeId]);
-        if (!route) return fail("NOT_FOUND", "ルートがありません。");
+        if (!route) return fail("NOT_FOUND", "루트가 없습니다.");
         const r = routeFromRow(route);
         const expiresAt = new Date(`${r.routeDate}T14:59:59.999Z`);
-        if (expiresAt <= now) return fail("INVALID", "過去の日のリンクは出せません。");
+        if (expiresAt <= now) return fail("INVALID", "지난 날의 링크는 만들 수 없습니다.");
         const counts = await tx.query<{ total: string; eligible: string }>(
           `select count(*)::text as total, count(*) filter (where eligible_for_driver)::text as eligible
            from (${stopSelect}) x where x.route_id = $1`,
@@ -483,7 +483,15 @@ export class DeliveryRouteService {
         );
         const total = Number(counts[0]?.total ?? 0);
         const eligible = Number(counts[0]?.eligible ?? 0);
-        if (total === 0 || eligible !== total) return fail("INVALID", "外すべき軒があります。ルートを読みなおして保存してください。");
+        if (total === 0 || eligible !== total) return fail("INVALID", "기사에게 보내지 않을 곳이 있습니다. 루트를 다시 읽고 저장해 주세요.");
+        let revokedExisting = 0;
+        if (options.revokeExisting) {
+          const revoked = await tx.query<{ id: string }>(
+            "update driver_route_links set revoked_at = $2 where route_id = $1 and revoked_at is null returning id",
+            [routeId, now],
+          );
+          revokedExisting = revoked.length;
+        }
         const [row] = await tx.query<{ id: string; expires_at: Date }>(
           `insert into driver_route_links (route_id, token_hash, label, expires_at)
            values ($1, $2, $3, $4) returning id, expires_at`,
@@ -492,25 +500,25 @@ export class DeliveryRouteService {
         if (r.status === "draft") await tx.query("update delivery_routes set status = 'published', updated_at = $2 where id = $1", [routeId, now]);
         await tx.query(
           `insert into route_events (route_id, at, actor, action, route_version, detail)
-           values ($1, $2, $3, 'driver_link_issued', $4, '{}'::jsonb)`,
-          [routeId, now, actor, r.version],
+           values ($1, $2, $3, 'driver_link_issued', $4, $5::jsonb)`,
+          [routeId, now, actor, r.version, JSON.stringify({ revokedExisting })],
         );
         return { ok: true, token, expiresAt: row.expires_at };
       });
     } catch {
-      return fail("NOT_FOUND", "ルートがありません。");
+      return fail("NOT_FOUND", "루트가 없습니다.");
     }
   }
 
   async revokeDriverLink(linkId: string, actor = "admin"): Promise<RouteResult<{ revoked: true }>> {
-    if (!UUID_RE.test(linkId)) return fail("INVALID", "リンクが正しくありません。");
+    if (!UUID_RE.test(linkId)) return fail("INVALID", "링크가 올바르지 않습니다.");
     const now = this.clock.now();
     return this.db.transaction(async (tx): Promise<RouteResult<{ revoked: true }>> => {
       const [row] = await tx.query<{ route_id: string; revoked_at: Date | null }>(
         "update driver_route_links set revoked_at = $2 where id = $1 and revoked_at is null returning route_id, revoked_at",
         [linkId, now],
       );
-      if (!row) return fail("NOT_FOUND", "取り消せるリンクがありません。");
+      if (!row) return fail("NOT_FOUND", "취소할 수 있는 링크가 없습니다.");
       const [route] = await tx.query<{ version: number }>("select version from delivery_routes where id = $1", [row.route_id]);
       await tx.query(
         `insert into route_events (route_id, at, actor, action, route_version, detail)
@@ -522,12 +530,12 @@ export class DeliveryRouteService {
   }
 
   async markNoticeSent(routeId: string, noticeId: number): Promise<RouteResult<{ sent: true }>> {
-    if (!UUID_RE.test(routeId) || !Number.isInteger(noticeId) || noticeId <= 0) return fail("INVALID", "文が正しくありません。");
+    if (!UUID_RE.test(routeId) || !Number.isInteger(noticeId) || noticeId <= 0) return fail("INVALID", "문구가 올바르지 않습니다.");
     const rows = await this.db.query(
       "update route_kakao_notices set status = 'sent_manually', updated_at = now() where id = $1 and route_id = $2",
       [noticeId, routeId],
     );
-    return rows.length > 0 ? { ok: true, sent: true } : fail("NOT_FOUND", "文がありません。");
+    return rows.length > 0 ? { ok: true, sent: true } : fail("NOT_FOUND", "문구가 없습니다.");
   }
 
   async getDriverRoute(rawToken: string): Promise<DriverRoute | null> {
@@ -571,7 +579,7 @@ export class DeliveryRouteService {
     routeVersion: number;
     skipReason?: string;
   }): Promise<RouteResult<{ route: DriverRoute }>> {
-    if (!looksLikeToken(input.token) || !UUID_RE.test(input.stopId)) return fail("INVALID", "リンクが正しくありません。");
+    if (!looksLikeToken(input.token) || !UUID_RE.test(input.stopId)) return fail("INVALID", "링크가 올바르지 않습니다.");
     const now = this.clock.now();
     try {
       const result = await this.db.transaction(async (tx): Promise<RouteResult<{ route: DriverRoute }>> => {
@@ -580,21 +588,21 @@ export class DeliveryRouteService {
            where token_hash = $1 and revoked_at is null and expires_at > $2 for update`,
           [hashToken(input.token), now],
         );
-        if (!link) return fail("NOT_FOUND", "リンクの期間が終わったか、取り消されました。読みなおしてください。");
+        if (!link) return fail("NOT_FOUND", "링크 기한이 끝났거나 취소되었습니다. 다시 읽어 주세요.");
         const [routeRow] = await tx.query<Record<string, unknown>>(
           `select r.*, t.display_name from delivery_routes r join delivery_teams t on t.id = r.team_id where r.id = $1 for update`,
           [link.route_id],
         );
         const route = routeFromRow(routeRow ?? {});
-        if (!routeRow) return fail("NOT_FOUND", "ルートがありません。");
-        if (route.version !== Math.round(Number(input.routeVersion))) return fail("VERSION_CONFLICT", "ルートが新しくなっています。読みなおしてください。");
+        if (!routeRow) return fail("NOT_FOUND", "루트가 없습니다.");
+        if (route.version !== Math.round(Number(input.routeVersion))) return fail("VERSION_CONFLICT", "루트가 새로 바뀌었습니다. 다시 읽어 주세요.");
         const stops = await tx.query<Record<string, unknown>>(
           `${stopSelect} where s.route_id = $1 and (${DRIVER_ELIGIBLE_SQL}) order by s.position`,
           [route.id],
         );
         const all = stops.map(stopFromRow);
         const current = all.find((s) => s.stopId === input.stopId);
-        if (!current || (current.status !== "pending" && current.status !== "en_route")) return fail("INVALID", "この停止はもう処理されています。読みなおしてください。");
+        if (!current || (current.status !== "pending" && current.status !== "en_route")) return fail("INVALID", "이 곳은 이미 처리했습니다. 다시 읽어 주세요.");
         let newStatus: AdminRouteStop["status"] = "visited";
         let visitedAt: Date | null = now;
         let skipReason: string | null = null;
@@ -655,7 +663,7 @@ export class DeliveryRouteService {
       });
       return result;
     } catch (e) {
-      if (e instanceof Error && /route_stops_position_unique/.test(e.message)) return fail("VERSION_CONFLICT", "処理が重なっています。読みなおしてください。");
+      if (e instanceof Error && /route_stops_position_unique/.test(e.message)) return fail("VERSION_CONFLICT", "처리가 겹쳤습니다. 다시 읽어 주세요.");
       throw e;
     }
   }

@@ -105,6 +105,16 @@ export const AUTO_LOCK = ["yes", "no", "unknown"] as const;
 export const PARKING = ["yes", "paid_nearby", "no", "unknown"] as const;
 export type Parking = (typeof PARKING)[number];
 export const PARKING_LABEL: Record<Parking, string> = { yes: "건물에 세울 수 있음", paid_nearby: "근처 유료 주차장", no: "세울 곳 없음", unknown: "잘 모름" };
+/** 번지·건물 번호로 인정하는 숫자 (반각·전각). 유료 geocoding 없이 입력에서만 확인한다. */
+const STREET_NUMBER_RE = /[0-9０-９]/;
+/** 한자 숫자는 지명의 千·六 같은 글자와 구별하기 위해 丁目·番·番地·号 앞에서만 번지로 본다. */
+const KANJI_STREET_NUMBER_RE = /[〇一二三四五六七八九十百千]+(?:丁目|番地?|号)/;
+
+/** 일본 주소의 번지·건물 번호가 있을 가능성을 입력 값만으로 본다. */
+export function hasStreetNumber(address: string): boolean {
+  const value = address.replace(/\s+/g, "");
+  return STREET_NUMBER_RE.test(value) || KANJI_STREET_NUMBER_RE.test(value);
+}
 /** 현관 비밀번호를 기록·변경 내역에 남길 때의 표시 */
 export const SECRET_MASK = "***";
 export type AutoLock = (typeof AUTO_LOCK)[number];
@@ -338,6 +348,10 @@ export function validateApplication(
   if (parkingRaw && !parking) e.parking = "주차를 목록에서 골라 주세요.";
   const parkingNote = str(raw.parkingNote);
   if (parkingNote.length > MAX_SHORT) e.parkingNote = `${MAX_SHORT}자 이내로 적어 주세요.`;
+  const addressJa = str(raw.addressJa);
+  if (!e.addressJa && !hasStreetNumber(addressJa)) {
+    e.addressJa = "번지·건물 번호까지 입력해 주세요.";
+  }
 
   const value: ApplicationData = {
     moveInDate,

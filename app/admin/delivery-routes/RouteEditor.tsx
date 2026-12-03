@@ -3,9 +3,12 @@
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { TimeSlot } from "@/src/lib/config";
+import { addressNeedsMapWarning, parkingText } from "@/src/lib/delivery-routes/display";
 import { plannedWindows } from "@/src/lib/delivery-routes/eta";
 import { stopNavigationUrl } from "@/src/lib/delivery-routes/maps";
+import { DriverLinkReveal } from "@/src/lib/delivery-routes/link-reveal";
 import type { RouteCandidate, RouteDay, RouteNotice } from "@/src/lib/delivery-routes/service";
+import { CandidateRow } from "./CandidateRow";
 import {
   createDeliveryTeam,
   issueRouteDriverLink,
@@ -29,6 +32,8 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
   const [driverUrl, setDriverUrl] = useState<string | null>(null);
+  const [confirmReissue, setConfirmReissue] = useState(false);
+  const [issuing, setIssuing] = useState(false);
 
   const apps = useMemo(() => {
     const map = new Map<string, RouteCandidate>();
@@ -81,15 +86,26 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
   };
   void busy;
 
-  const issueLink = async () => {
+  const issueLink = async (revokeExisting = false) => {
     if (!routeId) return;
-    const r = await issueRouteDriverLink(routeId);
-    setError(!r.ok);
-    setMessage(r.message);
-    if (r.ok && r.token) {
-      setDriverUrl(`${publicOrigin}/driver/r/${r.token}`);
-      router.refresh();
+    setConfirmReissue(false);
+    setIssuing(true);
+    try {
+      const r = await issueRouteDriverLink(routeId, revokeExisting);
+      setError(!r.ok);
+      setMessage(r.message);
+      if (r.ok && r.token) {
+        setDriverUrl(`${publicOrigin}/driver/r/${r.token}`);
+        router.refresh();
+      }
+    } finally {
+      setIssuing(false);
     }
+  };
+
+  const requestIssueLink = () => {
+    if (day.links.some((link) => !link.revokedAt)) setConfirmReissue(true);
+    else void issueLink(false);
   };
 
   const stopById = new Map(day.stops.map((s) => [s.id, s]));
@@ -97,7 +113,7 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
   return (
     <>
       <section className="sheet route-toolbar" aria-labelledby="route-toolbar-title">
-        <h2 id="route-toolbar-title">ルート作成</h2>
+        <h2 id="route-toolbar-title">루트 만들기</h2>
         {day.teams.length > 0 && (
           <div className="team-tabs">
             {day.teams.map((team) => (
@@ -114,9 +130,9 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
         )}
         {!routeId && (
           <div className="route-team-row">
-            <label htmlFor="route-team">チーム</label>
+            <label htmlFor="route-team">팀</label>
             <select id="route-team" value={teamId} onChange={(e) => setTeamId(e.target.value)}>
-              {day.teams.length === 0 && <option value="">チームなし</option>}
+              {day.teams.length === 0 && <option value="">팀 없음</option>}
               {day.teams.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.displayName}
@@ -124,14 +140,14 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
               ))}
             </select>
             <details className="team-add">
-              <summary>チームを足す</summary>
+              <summary>팀 추가</summary>
               <div className="team-add-row">
                 <input
                   value={teamName}
                   onChange={(e) => setTeamName(e.target.value)}
-                  placeholder="例: チームA"
+                  placeholder="예: A팀"
                   maxLength={80}
-                  aria-label="新しいチームの名前"
+                  aria-label="새 팀 이름"
                 />
                 <button
                   type="button"
@@ -145,14 +161,14 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
                     }
                   }}
                 >
-                  足す
+                  추가
                 </button>
               </div>
             </details>
           </div>
         )}
         <label className="route-travel" htmlFor="travel-minutes">
-          移動のめやす（分）
+          이동 예상 시간 (분)
           <input
             id="travel-minutes"
             type="number"
@@ -163,16 +179,16 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
           />
         </label>
         <button className="primary route-save" type="button" onClick={save} disabled={!teamId || busy}>
-          保存（version {routeVersion ?? "新規"} → {routeVersion === null ? 1 : routeVersion + 1}）
+          저장 (버전 {routeVersion ?? "새 루트"} → {routeVersion === null ? 1 : routeVersion + 1})
         </button>
         <p className={error ? "hint warn" : "hint"} role="status">
-          {message || "上下ボタンで順番を変え、保存すると version が上がります。確定日・時間帯は自動で変えません。"}
+          {message || "위·아래 버튼으로 순서를 바꾸고 저장하면 버전이 올라갑니다. 확정일과 시간대는 자동으로 바꾸지 않습니다."}
         </p>
       </section>
 
       <section className="sheet route-board" aria-labelledby="route-board-title">
-        <h2 id="route-board-title">ルートの中 {order.length} 軒</h2>
-        {order.length === 0 && <p className="muted">下の「この日の申込」から足してください。</p>}
+        <h2 id="route-board-title">루트 안 {order.length}곳</h2>
+        {order.length === 0 && <p className="muted">아래 [이날 신청] 에서 추가해 주세요.</p>}
         <ol className="route-stops">
           {order.map((id, index) => {
             const app = apps.get(id);
@@ -185,21 +201,22 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
                 <div className="route-stop-head">
                   <b>{index + 1}</b>
                   <span>{app.refNo}</span>
-                  <span>{timeSlots.find((s) => s.id === app.approvedTimeSlotId)?.short ?? "時間帯なし"}</span>
-                  {!saved?.eligibleForDriver && <strong className="slot-flag">外すべき軒</strong>}
-                  {mismatch && <strong className="slot-flag">時間帯からずれる</strong>}
+                  <span>{timeSlots.find((s) => s.id === app.approvedTimeSlotId)?.short ?? "시간대 없음"}</span>
+                  {!saved?.eligibleForDriver && <strong className="slot-flag">기사에게 뺄 곳</strong>}
+                  {mismatch && <strong className="slot-flag">시간대에서 어긋남</strong>}
                 </div>
                 <div className="route-stop-grid">
                   <div>
                     <b>{app.name}</b>
-                    <p>{[app.postalCode, app.addressJa, app.buildingNameJa, app.roomNumber].filter(Boolean).join(" ")}</p>
-                    <p>電話 {app.phone || "なし"} / 카톡 {app.kakaoId || "なし"}</p>
-                    <p>玄関番号 {app.doorCode || "なし"} / 部屋 {app.floor || "-"}</p>
-                    <p>エレベーター {app.elevator ? "あり" : "なし"} / オートロック {app.autoLock === "yes" ? "あり" : app.autoLock === "no" ? "なし" : "不明"}</p>
-                    <p>駐車 {app.parking || "不明"} {app.parkingNote}</p>
+                    <p lang="ja">{[app.postalCode, app.addressJa, app.buildingNameJa, app.roomNumber].filter(Boolean).join(" ")}</p>
+                    {addressNeedsMapWarning(app.addressJa) && <strong className="slot-flag">지도에서 못 찾을 수 있음</strong>}
+                    <p>전화 {app.phone || "없음"} / 카톡 {app.kakaoId || "없음"}</p>
+                    <p>현관 비밀번호 {app.doorCode || "없음"} / 호실·층 {[app.roomNumber, app.floor].filter(Boolean).join(" / ") || "-"}</p>
+                    <p>엘리베이터 {app.elevator ? "있음" : "없음"} / 오토록 {app.autoLock === "yes" ? "있음" : app.autoLock === "no" ? "없음" : "모름"}</p>
+                    <p>주차 {parkingText(app)}</p>
                   </div>
                   <div className="route-stop-tools">
-                    <label htmlFor={`service-${id}`}>作業時間</label>
+                    <label htmlFor={`service-${id}`}>작업 시간</label>
                     <input
                       id={`service-${id}`}
                       type="number"
@@ -209,9 +226,9 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
                       onChange={(e) => setService((prev) => ({ ...prev, [id]: Number(e.target.value) }))}
                     />
                     <p>
-                      めやす {p?.start}〜{p?.end}
+                      도착 예정 {p?.start}~{p?.end}
                     </p>
-                    {saved && <span className="muted">保存時 {saved.plannedWindowStart}〜{saved.plannedWindowEnd}</span>}
+                    {saved && <span className="muted">저장할 때 {saved.plannedWindowStart}~{saved.plannedWindowEnd}</span>}
                     <div className="move-row">
                       <button type="button" onClick={() => move(index, -1)} disabled={index === 0}>
                         ↑
@@ -224,7 +241,7 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
                         className="danger"
                         onClick={() => setOrder((prev) => prev.filter((x) => x !== id))}
                       >
-                        外す
+                        빼기
                       </button>
                     </div>
                   </div>
@@ -236,50 +253,60 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
       </section>
 
       <section className="sheet route-candidates" aria-labelledby="candidate-title">
-        <h2 id="candidate-title">この日の申込</h2>
-        <p className="muted">確定した申込だけ。取り消し・ことわり・変更まちの行は出ません。</p>
+        <h2 id="candidate-title">이날 신청</h2>
+        <p className="muted">확정된 신청만 나옵니다. 취소·거절·변경 대기 중인 신청은 나오지 않습니다.</p>
         {day.candidates
           .filter((a) => !order.includes(a.id) && !a.assignedElsewhere)
           .map((a) => (
-            <div key={a.id} className="candidate-row">
-              <span>
-                {a.refNo} {a.name} / {timeSlots.find((s) => s.id === a.approvedTimeSlotId)?.short ?? "時間帯なし"}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setOrder((prev) => [...prev, a.id]);
-                  setService((prev) => ({ ...prev, [a.id]: prev[a.id] ?? 60 }));
-                }}
-              >
-                入れる
-              </button>
-            </div>
+            <CandidateRow
+              key={a.id}
+              candidate={a}
+              timeSlots={timeSlots}
+              onAdd={() => {
+                setOrder((prev) => [...prev, a.id]);
+                setService((prev) => ({ ...prev, [a.id]: prev[a.id] ?? 60 }));
+              }}
+            />
           ))}
         {day.candidates.filter((a) => !order.includes(a.id) && !a.assignedElsewhere).length === 0 && (
-          <p className="muted">外にある申込はありません。</p>
+          <p className="muted">다른 곳에 배정된 신청은 없습니다.</p>
         )}
       </section>
 
       <section className="sheet driver-links" aria-labelledby="driver-link-title">
-        <h2 id="driver-link-title">ドライバー用リンク</h2>
+        <h2 id="driver-link-title">드라이버 링크</h2>
         {routeId ? (
           <>
-            <button type="button" onClick={issueLink} disabled={!publicOrigin}>
-              リンクを出す
+            <button type="button" onClick={requestIssueLink} disabled={!publicOrigin || issuing}>
+              링크 만들기
             </button>
-            {!publicOrigin && <p className="hint warn">PUBLIC_BASE_URL がないので、外で開くリンクは出しません。</p>}
-            {driverUrl && (
-              <p>
-                <a href={driverUrl}>{driverUrl}</a>
-              </p>
+            {!publicOrigin && <p className="hint warn">PUBLIC_BASE_URL 이 없어서 밖에서 열 링크를 만들지 않습니다.</p>}
+            {confirmReissue && (
+              <div className="driver-link-confirm" role="alertdialog" aria-modal="true" aria-labelledby="driver-link-confirm-title">
+                <div className="driver-link-confirm-card">
+                  <p id="driver-link-confirm-title" className="driver-link-confirm-title">
+                    활성 링크를 취소하고 새 링크를 만들까요?
+                  </p>
+                  <p>지금 열려 있는 링크는 취소되고, 새 링크로 바뀝니다.</p>
+                  <div className="driver-link-confirm-actions">
+                    <button className="danger" type="button" onClick={() => void issueLink(true)}>
+                      취소하고 새 링크 만들기
+                    </button>
+                    <button type="button" onClick={() => setConfirmReissue(false)}>
+                      그만두기
+                    </button>
+                  </div>
+                </div>
+              </div>
             )}
+            {driverUrl && <DriverLinkReveal url={driverUrl} />}
             <ul className="driver-link-list">
               {day.links.map((link) => (
                 <li key={link.id}>
                   <span>
-                    {link.revokedAt ? "取り消し" : "有効"} / 終わり {link.expiresAt.toLocaleString("ja-JP")}
-                    {link.lastSeenAt ? ` / 開いた ${link.lastSeenAt.toLocaleString("ja-JP")}` : ""}
+                    {link.revokedAt ? "취소" : "활성"} / 끝 {link.expiresAt.toLocaleString("ja-JP")}
+                    {link.lastSeenAt ? ` / 연 ${link.lastSeenAt.toLocaleString("ja-JP")}` : ""}
+                    {!link.revokedAt && <strong className="muted">URL 은 보안을 위해 다시 표시하지 않습니다</strong>}
                   </span>
                   {!link.revokedAt && (
                     <button
@@ -294,7 +321,7 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
                         }
                       }}
                     >
-                      取り消す
+                      취소
                     </button>
                   )}
                 </li>
@@ -302,7 +329,7 @@ export function RouteEditor({ day, timeSlots, noticeItems, publicOrigin }: { day
             </ul>
           </>
         ) : (
-          <p className="muted">ルートを保存してから出せます。</p>
+          <p className="muted">루트를 저장한 뒤에 만들 수 있습니다.</p>
         )}
       </section>
 
@@ -316,8 +343,8 @@ function KakaoNotices({ routeId, notices }: { routeId: string | null; notices: N
   if (!routeId || notices.length === 0) return null;
   return (
     <section className="sheet route-notices" aria-labelledby="route-notice-title">
-      <h2 id="route-notice-title">Kakao 文</h2>
-      <p className="muted">順番・めやすが変わったお客だけ出ます。コピーして送ったら「보냄」を押してください。</p>
+      <h2 id="route-notice-title">카카오 문구</h2>
+      <p className="muted">순서나 도착 예정이 바뀐 고객만 나옵니다. 복사해서 보낸 뒤 [보냄] 을 눌러 주세요.</p>
       {notices.map((n) => (
         <NoticeRow key={n.id} routeId={routeId} notice={n} onDone={() => router.refresh()} />
       ))}
@@ -356,9 +383,9 @@ function NoticeRow({ routeId, notice, onDone }: { routeId: string; notice: Notic
         <b>
           {notice.refNo} {notice.name}
         </b>
-        {notice.slotMismatch && <strong className="slot-flag">時間帯からずれる</strong>}
+        {notice.slotMismatch && <strong className="slot-flag">시간대에서 어긋남</strong>}
         <button type="button" className="primary" onClick={copy}>
-          {copied ? "コピーしました ✓" : "コピー"}
+          {copied ? "복사했습니다 ✓" : "복사"}
         </button>
         <button
           type="button"
