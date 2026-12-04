@@ -41,7 +41,13 @@ export function ApplyClient({ options, consent, earliest, agencies, pricing }: {
                 신청 번호 <b>{st.refNo}</b>
               </p>
             )}
-            {st.kakaoLinked && <p className="banner banner-ok">이 신청을 카카오톡과 이었습니다. 채널의 [내 신청] 에서 진행 상황을 볼 수 있습니다.</p>}
+            {st.kakaoLinked ? (
+              <p className="banner banner-ok">이 신청을 카카오톡과 이었습니다. 채널의 [내 신청] 에서 진행 상황을 볼 수 있습니다.</p>
+            ) : kakaoEntry ? (
+              <p className="banner banner-warn" role="status">
+                신청은 정상적으로 받았습니다. 연결 토큰을 지금 쓸 수 없어 자동 연결하지 못했습니다. 대표가 확인하거나 채널의 [내 신청] 에서 다시 연결할 수 있습니다.
+              </p>
+            ) : null}
             <p>아직 배송일이 정해진 것은 아닙니다. 대표가 확인하고 견적을 보내 드립니다. 진행은 카카오톡으로 알려 드립니다.</p>
             <SecretLink token={st.token} />
           </section>

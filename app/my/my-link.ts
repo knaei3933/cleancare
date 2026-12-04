@@ -15,6 +15,11 @@ export function parseMyKey(hash: string): MyLinkKey {
   return { kind: "t", value: "", ...(e ? { entry: e[1] } : {}) };
 }
 
+/** #e= 만 왔을 때는 목록을 부를 수 없다. 곧바로 로그인 카드를 보여 주는 조건 */
+export function isEntryOnly(key: MyLinkKey, viewLink = ""): boolean {
+  return Boolean(key.entry) && key.value === "" && viewLink === "";
+}
+
 /** 지금 hash 를 바로 읽고, #t=·#v= 이 바뀌면 다시 읽는다. */
 export function bindMyHashChanges(
   win: HashWindow,

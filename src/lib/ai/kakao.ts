@@ -11,7 +11,8 @@ import { AI_FIRST_NOTE, type ReplyDeps, type ReplyResult } from "./reply";
  * - 오픈빌더의 스킬 설정에서 헤더 SECRET_HEADER 에 KAKAO_SKILL_SECRET 과 같은 값을 넣는다.
  * - 스킬의 제한 시간은 5초 (고정). deadlineMs(기본 4초) 안에 답이 나오면 그대로,
  *   늦으면 useCallback:true 를 돌려주고 뒤에서 callbackUrl 로 답을 보낸다 (블록의 Callback 설정을 켠 경우).
- * - 손님 글·답·사용자 키는 저장하지도, 로그에 찍지도 않는다.
+ * - 기본 답은 손님 글·답·사용자 키를 저장하지도, 로그에 찍지도 않는다.
+ *   contactLink 는 연결되지 않은 상담만 마스크한 최소 모형을 저장할 수 있다 (원문은 저장하지 않는다).
  */
 export const SECRET_HEADER = "x-cleancare-skill-secret";
 export const CALLBACK_WAIT_TEXT = "답변을 준비하고 있어요. 잠시만 기다려 주세요.";
@@ -397,6 +398,11 @@ export type KakaoDeps = {
    * AI 의 답 자체는 바꾸지 않는다. 늦으면(EXTRAS_WAIT_MS) 붙이지 않고, 실패해도 답은 그대로.
    */
   extras?: (userId: unknown) => Promise<((json: unknown) => unknown) | null>;
+  /**
+   * feat/kakao-autolink-2: 아직 연결되지 않은 손님이 신청번호·전화·이름 같은 연결 단서를 보낼 때 먼저 답한다.
+   * null 이면 기존 AI 답을 그대로 쓴다. 실패를 AI 흐름이 막지 않게 여기서 잡는다.
+   */
+  contactLink?: (userId: unknown, utterance: string) => Promise<unknown | null>;
 };
 /** 상태 카드를 기다리는 최대 시간 (DB 만 본다) */
 export const EXTRAS_WAIT_MS = 800;
@@ -550,6 +556,14 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   if (deps.totalLimiter && !deps.totalLimiter.take("all").ok) {
     logReject("rate_limited_total", 200);
     return { status: 200, json: skillText(RATE_LIMITED_TEXT) };
+  }
+  if (deps.contactLink) {
+    try {
+      const direct = await deps.contactLink(userId, utterance);
+      if (direct) return { status: 200, json: direct };
+    } catch {
+      console.error("kakao skill: contact link check failed");
+    }
   }
   // 횟수 제한에 걸린 글로는 DB 를 건드리지 않는다 (소식은 같은 신청에 12시간에 한 번)
   if (humanRequested && deps.onHumanRequested) {

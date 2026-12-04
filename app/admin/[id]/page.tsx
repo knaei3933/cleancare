@@ -13,6 +13,7 @@ import { loadTerms } from "@/src/lib/confirm-terms";
 import { AdminShell } from "../AdminShell";
 import { CalendarBadge, StatusBadge } from "../StatusBadge";
 import { ApprovePanel } from "./ApprovePanel";
+import { KakaoLinkPanel, type KakaoLinkCandidateView } from "./KakaoLinkPanel";
 import { ReissueLink } from "./ReissueLink";
 import { customerLinkOrigin } from "@/src/lib/public-entry.mjs";
 import { CancelRequestPanel, RejectPanel } from "./ClosePanel";
@@ -29,6 +30,7 @@ import { customerOrigin } from "@/src/lib/server";
 import { FLOW_LABEL } from "@/src/lib/flow";
 import { todayIn } from "@/src/lib/dates";
 import { kakaoMatchHint, nextActionFor } from "@/src/lib/admin-actions";
+import { recentKakaoCandidates } from "@/src/lib/kakao-candidates";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +73,13 @@ const ACTION_LABELS: Record<string, string> = {
   rental_end_contact_cleared: "대표가 종료 알림 기록을 지움",
 };
 
+const LINK_VIA_LABELS: Record<string, string> = {
+  apply_link: "신청 링크",
+  link_code: "6자리 코드",
+  signed_entry: "서명 자동연결",
+  admin: "대표 연결",
+};
+
 /** 안내 문구의 보기 링크의 기한: 오늘(UTC)의 시작 + 8일 → 같은 날에 다시 열어도 같은 링크 (복사한 뒤 새로고침해도 그대로) */
 function noticeExpiry(now: Date): Date {
   const day = 24 * 3600_000;
@@ -93,13 +102,14 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
   const { svc, db } = await ctx();
   const app = await svc.getForAdmin(id);
   if (!app) notFound();
-  const [draft, prices, inquiries, bank, terms, linkRows] = await Promise.all([
+  const [draft, prices, inquiries, bank, terms, linkRows, sightingRows] = await Promise.all([
     svc.draftEstimateFor(id),
     loadPrices(db),
     svc.estimateInquiries(id),
     loadBank(db),
     loadTerms(db),
     db.query<{ linked_at: Date; linked_via: string }>("select linked_at, linked_via from kakao_links where application_id = $1", [id]),
+    recentKakaoCandidates(db, id, new Date()),
   ]);
   const stage = estimateStage(app);
   const history = await svc.history(id);
@@ -143,6 +153,11 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
   };
   const lastChange = [...history].reverse().find((h) => h.action === "changed");
   const linked = linkRows[0] ?? null;
+  const kakaoCandidates: KakaoLinkCandidateView[] = sightingRows.map((v) => ({
+    displayToken: v.displayToken,
+    summary: v.summary,
+    lastSeenLabel: fmt(v.lastSeenAt),
+  }));
   const nextAction = nextActionFor({ ...app, overdue });
 
   return (
@@ -169,7 +184,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
           <dd>
             {app.kakaoLinked ? (
               <span className="cal cal-ok">
-                연결됨{linked ? ` · ${linked.linked_via === "apply_link" ? "신청 링크" : "6자리 코드"} ${fmt(linked.linked_at)}` : ""}
+                연결됨{linked ? ` · ${LINK_VIA_LABELS[linked.linked_via] ?? linked.linked_via} ${fmt(linked.linked_at)}` : ""}
               </span>
             ) : (
               <span className="cal cal-warn">연결되어 있지 않음</span>
@@ -349,8 +364,8 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
             </dd>
           </dl>
         </section>
-
         <aside className="side">
+          <KakaoLinkPanel id={app.id} linked={app.kakaoLinked} available={linkKey !== null} candidates={kakaoCandidates} />
           {app.cancelRequested && app.cancelRequestedAt && (
             <CancelRequestPanel
               id={app.id}

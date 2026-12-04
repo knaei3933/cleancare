@@ -7,6 +7,7 @@ import { botIdMatches, botIdShape, logReject, type KakaoConfig } from "./ai/kaka
 import type { RateLimiter } from "./ai/rate-limit";
 import {
   botUserKeyOf,
+  ENTRY_TTL_MS,
   issueEntryToken,
   kakaoUserHash,
   redeemLinkCode,
@@ -50,7 +51,7 @@ type Button = { label: string; action: "webLink" | "message"; webLinkUrl?: strin
 // 카카오 바로연결(quickReplies)의 action 은 message·block 뿐 (webLink 는 카드 버튼에만 쓸 수 있다)
 type QuickReply = { label: string; action: "message"; messageText: string; extra?: Record<string, unknown> };
 type TextCard = { title: string; description: string; buttons?: Button[] };
-type Output = { simpleText: { text: string } } | { textCard: TextCard } | { carousel: { type: "textCard"; items: TextCard[] } };
+export type Output = { simpleText: { text: string } } | { textCard: TextCard } | { carousel: { type: "textCard"; items: TextCard[] } };
 export type SkillResponse = { version: "2.0"; template: { outputs: Output[]; quickReplies?: QuickReply[] } };
 
 const clip = (s: string, n: number) => (Array.from(s).length <= n ? s : `${Array.from(s).slice(0, n - 1).join("")}…`);
@@ -74,7 +75,7 @@ function reply(outputs: Output[], quick: QuickReply[] = []): SkillResponse {
 }
 
 const text = (t: string): Output => ({ simpleText: { text: clip(t, KAKAO_LIMITS.simpleText) } });
-const q = (label: string, extra?: Record<string, unknown>): QuickReply => ({ label, action: "message", messageText: label, ...(extra ? { extra } : {}) });
+export const q = (label: string, extra?: Record<string, unknown>): QuickReply => ({ label, action: "message", messageText: label, ...(extra ? { extra } : {}) });
 const Q_MY = q("내 신청");
 const Q_APPLY = q("신청하기");
 const Q_LINK = q("신청 연결");
@@ -175,7 +176,7 @@ async function route(op: AccountOp | null, p: Parsed, userHash: string, now: Dat
  * 아직 이어지지 않은 사람에게: 서명 자동연결 토큰 2개를 단 카드 (/my#e=·/apply#e=, 30분, 한 번).
  * 토큰은 URL hash 에만 넣는다 (서버 로그·Referer 에 남지 않는다). 바로연결은 webLink 를 받지 않으므로 카드 버튼에만 단다
  */
-async function entryCard(userHash: string, now: Date, deps: AccountDeps): Promise<Output> {
+export async function entryCard(userHash: string, now: Date, deps: Pick<AccountDeps, "db" | "linkKey" | "origin">): Promise<Output> {
   if (!deps.origin) return text(TEXT.noOrigin);
   const myToken = await issueEntryToken(deps.db, deps.linkKey, userHash, now);
   const applyToken = await issueEntryToken(deps.db, deps.linkKey, userHash, now);
@@ -193,7 +194,7 @@ async function autoLinkReply(userHash: string, now: Date, deps: AccountDeps): Pr
 
 async function applyReply(userHash: string, now: Date, deps: AccountDeps): Promise<SkillResponse> {
   if (!deps.origin) return reply([text(TEXT.noOrigin)], [Q_MY]);
-  const token = await issueEntryToken(deps.db, deps.linkKey, userHash, now);
+  const token = await issueEntryToken(deps.db, deps.linkKey, userHash, now, ENTRY_TTL_MS, "apply");
   return reply(
     [
       {

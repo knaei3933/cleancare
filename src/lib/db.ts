@@ -407,6 +407,26 @@ update route_stops s set route_date = r.route_date
   from delivery_routes r where r.id = s.route_id and s.route_date is null;
 alter table route_stops alter column route_date set not null;
 create unique index if not exists route_stops_application_date_uq on route_stops (application_id, route_date);
+
+-- v13 (feat/kakao-autolink-2): 아직 연결되지 않은 최근 카카오 상담만 대표가 고를 수 있게 하는 표.
+--   원래 botUserKey 는 저장하지 않고 HMAC user_hash 만 저장한다. 마지막 문도 원문 대신
+--   연결 확인에 필요한 최소 모양(종류·마스크·글자 수)만 남긴다.
+create table if not exists kakao_skill_sightings (
+  user_hash text primary key,
+  display_token text not null unique,
+  last_message text not null,
+  message_chars integer not null check (message_chars between 0 and 2000),
+  first_seen_at timestamptz not null,
+  last_seen_at timestamptz not null
+);
+create index if not exists kakao_skill_sightings_recent_idx on kakao_skill_sightings (last_seen_at desc);
+
+-- 대표가 고른 연결도 고객의 연결과 같은 규칙(한 신청에 한 카카오)으로 남긴다.
+alter table kakao_links drop constraint if exists kakao_links_linked_via_check;
+alter table kakao_links add constraint kakao_links_linked_via_check
+  check (linked_via in ('apply_link', 'link_code', 'signed_entry', 'admin'));
+-- entry 안의 목적: entry=[내 신청] 등, apply=[신청서 작성]. 자동연결 증거는 apply 만 본다.
+alter table kakao_link_codes add column if not exists purpose text not null default 'entry';
 `;
 
 /** 마이그레이션이 겹치지 않게 잡는 advisory lock 의 번호 (아무 수나 고정) */

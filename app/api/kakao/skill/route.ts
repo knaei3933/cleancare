@@ -1,13 +1,15 @@
 import { handleKakaoSkill, KAKAO_BODY_READ_TIMEOUT_MS, logAuthFailLocked, logReject, MAX_BODY_BYTES, readBodyLimited, SECRET_HEADER, secretMatches } from "@/src/lib/ai/kakao";
 import { aiPrices } from "@/src/lib/ai/prices";
 import { aiRuntime } from "@/src/lib/ai/runtime";
-import { statusExtras, withExtras } from "@/src/lib/kakao-account";
+import { entryCard, q, statusExtras, withExtras, type Output } from "@/src/lib/kakao-account";
+import { handleUnlinkedContactMessage } from "@/src/lib/kakao-candidates";
 import { botUserKeyOf, kakaoUserHash, linkKeyFromEnv } from "@/src/lib/kakao-link";
 import { ctx, customerOrigin } from "@/src/lib/server";
 
 /**
  * 카카오 i 오픈빌더 스킬 서버. KAKAO_SKILL_ENABLED=true 일 때만 (기본은 404).
- * 손님 글·답은 저장하지도, 로그에 찍지도 않는다.
+ * 기본 AI 답은 손님 글·답을 저장하지 않는다. 예외는 아직 연결되지 않은 상담의 최소 연결 표시뿐이다:
+ * user_hash 지문·마스크한 마지막 문 모양·시각 (원문·botUserKey 는 저장하지 않는다).
  * 순서 (REVIEW-ai M1): 켜짐 확인 → 헤더의 비밀 확인 (틀리면 401, 같은 곳에서 너무 많이 틀리면 429. 맞으면 잠금과 상관없이 통과)
  *   → 몸을 64KiB 까지만, 3초 안에 읽기 (넘으면 413, 늦으면 408. chunked 도 같다) → 답 (카카오의 5초 안. 몸을 읽은 시간을 뺀 나머지만 AI 를 기다린다).
  * 공개(Tunnel)로 오는 요청도 같다. 보낸 곳(IP)은 server.mjs 가 정한 x-intake-client (손님이 보낸 같은 이름의 헤더는 지운다).
@@ -64,6 +66,28 @@ export async function POST(req: Request): Promise<Response> {
         const { svc } = await ctx();
         const ex = await statusExtras(userId, { linkKey, svc, origin: customerOrigin() });
         return ex ? (json: unknown) => withExtras(json, ex) : null;
+      },
+      // 아직 연결되지 않은 손님이 신청번호 같은 단서를 보내면 AI 보다 먼저 연결을 시도한다.
+      // 실패해도 카드로 로그인·새 신청을 열어 주고, null 이면 기존 AI 상담을 그대로 쓴다.
+      contactLink: async (userId, utterance) => {
+        const linkKey = linkKeyFromEnv(process.env).key;
+        const key = botUserKeyOf(userId);
+        if (!linkKey || !key) return null;
+        const userHash = kakaoUserHash(linkKey, key);
+        const { svc, db } = await ctx();
+        const r = await handleUnlinkedContactMessage(db, svc, linkKey, key, utterance, svc.consentDocs().privacy.version, new Date());
+        if (!r) return null;
+        const message =
+          r.ok
+            ? "신청 번호를 확인했습니다. 이 카카오톡과 신청을 연결했습니다."
+            : r.reason === "TAKEN"
+              ? "이 신청은 다른 카카오톡과 연결되어 있습니다. 담당자가 확인 후 안내드리겠습니다."
+              : r.reason === "NEED_CONSENT"
+                ? "연결 전에 개인정보 동의가 필요합니다. [내 신청 연결] 에서 원래 링크로 로그인해 주세요."
+                : "바로 연결할 수 없습니다. [내 신청 연결] 에서 원래 링크로 로그인하거나 [신청서 작성] 으로 이어서 신청해 주세요.";
+        const outputs: Output[] = [{ simpleText: { text: message } }];
+        if (!r.ok) outputs.push(await entryCard(userHash, new Date(), { linkKey, db, origin: customerOrigin() }));
+        return { version: "2.0", template: { outputs, quickReplies: [q("내 신청"), q("신청하기")] } };
       },
       onHumanRequested: async (userId) => {
         const linkKey = linkKeyFromEnv(process.env).key;

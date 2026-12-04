@@ -437,6 +437,15 @@ button.big { width: 100%; min-height: 56px; font-size: 1.0625rem; }
 .my-ref { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
 .link-code { font-size: 2rem; font-weight: 800; letter-spacing: 0.25em; font-variant-numeric: tabular-nums; margin: 4px 0 8px; }
 .detail-head .ref-chip { font-size: 0.9375rem; }
+.kakao-candidates { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 10px; }
+.kakao-candidates li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; border-top: 1px solid var(--line); padding-top: 10px; }
+.kakao-candidates b { display: block; font-variant-numeric: tabular-nums; }
+.kakao-candidates span { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.kakao-candidates button { min-height: 48px; min-width: 88px; }
+@media (max-width: 400px) {
+  .kakao-candidates li { grid-template-columns: 1fr; }
+  .kakao-candidates button { width: 100%; }
+}
 
 /* 스마트폰 (375px): 옆으로 밀리지 않게, 손가락으로 누르기 쉽게 */
 @media (max-width: 560px) {

@@ -7,6 +7,8 @@ import { ADMIN_COOKIE, clientSource, ctx, requireAdminOrRedirect } from "@/src/l
 import { adminCookieOptions } from "@/src/lib/cookie";
 import { BANK_FIELDS, saveBank } from "@/src/lib/bank";
 import { saveTerms } from "@/src/lib/confirm-terms";
+import { unlinkKakao } from "@/src/lib/kakao-link";
+import { linkByAdminSelectedSighting } from "@/src/lib/kakao-candidates";
 
 export async function login(_prev: { error?: string }, fd: FormData): Promise<{ error?: string }> {
   const { auth } = await ctx();
@@ -74,6 +76,39 @@ export async function reissueLink(id: string): Promise<{ token: string | null }>
   const token = await svc.reissueToken(String(id));
   revalidatePath(`/admin/${id}`);
   return { token };
+}
+
+/** 상세 화면의 '카카오 연결'. 대표 로그인이 먼저고, 목록에는 user_hash 지문만 전달된다. */
+export async function linkKakaoFromSighting(id: string, displayToken: string): Promise<{ ok: boolean; message: string }> {
+  await requireAdminOrRedirect();
+  const { svc, db, consent } = await ctx();
+  const r = await linkByAdminSelectedSighting(db, String(displayToken), String(id), consent.privacy.version, new Date());
+  revalidatePath(`/admin/${id}`);
+  revalidatePath("/admin");
+  if (r.ok) {
+    if (!r.already) await svc.logEvent(r.applicationId, "admin", "kakao_linked", { via: "admin" });
+    return { ok: true, message: r.already ? "이미 연결되어 있습니다." : "카카오톡을 연결했습니다." };
+  }
+  const message =
+    r.reason === "NO_SIGHTING"
+      ? "최근 상담 목록이 오래되었거나 없습니다. 새로고침해 주세요."
+      : r.reason === "TAKEN"
+        ? "다른 카카오톡이 먼저 연결했습니다. 새로고침해 주세요."
+        : r.reason === "NEED_CONSENT"
+          ? "고객이 새 개인정보 동의를 먼저 해야 연결할 수 있습니다."
+          : "연결할 수 없습니다. 새로고침해 주세요.";
+  return { ok: false, message };
+}
+
+/** 대표가 잘못 고른 연결을 되돌린다. 고객의 '연결 해제' 와 같은 한 행 삭제 경로를 쓴다 */
+export async function unlinkKakaoAsAdmin(id: string): Promise<{ ok: boolean; message: string }> {
+  await requireAdminOrRedirect();
+  const { svc, db } = await ctx();
+  const done = await unlinkKakao(db, String(id));
+  revalidatePath(`/admin/${id}`);
+  revalidatePath("/admin");
+  if (done) await svc.logEvent(String(id), "admin", "kakao_unlinked", { via: "admin" });
+  return { ok: true, message: done ? "카카오톡 연결을 해제했습니다." : "연결된 카카오톡이 없습니다." };
 }
 
 export type CloseState = { seq: number; ok: boolean; message?: string };

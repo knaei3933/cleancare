@@ -27,6 +27,7 @@ import {
 } from "./actions";
 import { RentalEndCard } from "./RentalEndCard";
 import { bindMyHashChanges } from "./my-link";
+import { isEntryOnly } from "./my-link";
 import { yen } from "@/src/lib/estimate";
 import { OVERSEAS_NOTES, REMIT_PURPOSE, type OverseasRemit } from "@/src/lib/bank";
 
@@ -34,6 +35,7 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
   const [token, setToken] = useState("");
   const [viewLink, setViewLink] = useState("");
   const [entryToken, setEntryToken] = useState("");
+  const [entryOnly, setEntryOnly] = useState(false);
   const [expired, setExpired] = useState(false);
   const [view, setView] = useState<MyView | null | undefined>(undefined);
   const [editing, setEditing] = useState(false);
@@ -52,6 +54,7 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
   useEffect(() => {
     const stop = bindMyHashChanges(window, (k) => {
       setEntryToken(k.entry ?? "");
+      setEntryOnly(isEntryOnly(k));
       if (k.kind === "v") {
         setViewLink(k.value);
         void refreshView(k.value);
@@ -69,6 +72,24 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
     return stop;
   }, [refresh, refreshView]);
 
+  // /my#e= 만 왔을 때는 불러올 신청 링크가 없다. 여기서 멈추지 않고 로그인 카드를 보여 준다.
+  if (view === undefined && entryOnly && entryToken) {
+    return (
+      <KakaoEntryLoginCard
+        entryToken={entryToken}
+        privacyDoc={consent.privacy}
+        onLogin={async (token, agreedPrivacyVersion) => {
+          const r = await linkMineByEntry(token, entryToken, agreedPrivacyVersion);
+          if (r.ok) {
+            setToken(token);
+            window.history.replaceState(null, "", window.location.pathname + window.location.search);
+            await refresh(token);
+          }
+          return r;
+        }}
+      />
+    );
+  }
   if (view === undefined) return <p className="muted">불러오는 중…</p>;
   if (view === null && expired) {
     return (
@@ -617,6 +638,10 @@ function KakaoEntryLoginCard({
     <section className="estimate-card kakao-link" aria-labelledby="kakao-entry-title">
       <h2 id="kakao-entry-title">카카오톡 연결</h2>
       <p>채널의 [내 신청] 을 눌렀습니다. 신청할 때 받은 내 신청 링크(#t=…)를 넣고 로그인하면 자동으로 연결돼요.</p>
+      <p>
+        아직 신청서를 쓰지 않았다면{" "}
+        <a href={`/apply#e=${encodeURIComponent(entryToken)}`}>신청서 작성</a> 으로 이어서 신청할 수 있어요.
+      </p>
       {msg && <p className="muted">{msg}</p>}
       {needConsent && (
         <div className="consent-item kakao-consent">

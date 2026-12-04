@@ -67,15 +67,20 @@ export async function issueApplyCode(db: Db, userHash: string, now: Date): Promi
  * URL 에는 카카오 id·user_hash 도 넣지 않고, nonce 로만 DB 의 user_hash 를 찾는다.
  * 서명 = HMAC-SHA256(KAKAO_LINK_KEY, "entry|nonce|기한") 의 24바이트. DB 에는 토큰 전체의 sha256 만 남긴다.
  */
-export async function issueEntryToken(db: Db, key: string, userHash: string, now: Date, ttlMs = ENTRY_TTL_MS): Promise<string> {
+/**
+ * purpose: entry = [내 신청] 등 일반 연결, apply = [신청서 작성] 전용. 신청 후 채팅 자동연결은
+ * apply 목적의 미사용 토큰 증거만 본다 (다른 버튼을 누른 사람이 번호만으로 잇는 일을 줄인다).
+ */
+export async function issueEntryToken(db: Db, key: string, userHash: string, now: Date, ttlMs = ENTRY_TTL_MS, purpose: "entry" | "apply" = "entry"): Promise<string> {
   const nonce = randomBytes(24).toString("base64url");
   const exp = Math.floor((now.getTime() + ttlMs) / 1000).toString(36);
   const token = `e.${nonce}.${exp}.${entryMac(key, nonce, exp)}`;
   await db.query("delete from kakao_link_codes where kind = 'entry' and expires_at < $1", [new Date(now.getTime() - 24 * 3600_000)]);
-  await db.query("insert into kakao_link_codes (code_hash, kind, user_hash, expires_at) values ($1, 'entry', $2, $3)", [
+  await db.query("insert into kakao_link_codes (code_hash, kind, user_hash, expires_at, purpose) values ($1, 'entry', $2, $3, $4)", [
     hashToken(`entry:${token}`),
     userHash,
     new Date(now.getTime() + ttlMs),
+    purpose,
   ]);
   return token;
 }
