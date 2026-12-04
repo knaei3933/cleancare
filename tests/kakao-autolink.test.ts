@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CONSENT, FIXED_NOW, sampleForm, setup } from "./helpers";
-import { handleKakaoAccount, statusOrEntryExtras, TEXT, withExtras, type AccountDeps, type SkillResponse } from "../src/lib/kakao-account";
+import { handleKakaoAccount, TEXT, type AccountDeps, type SkillResponse } from "../src/lib/kakao-account";
 import { ENTRY_TOKEN_RE, issueEntryToken, kakaoUserHash, redeemEntryToken, redeemEntryTokenForApplication, verifyEntryToken } from "../src/lib/kakao-link";
 import { RateLimiter } from "../src/lib/ai/rate-limit";
 import type { Db } from "../src/lib/db";
@@ -124,40 +124,41 @@ describe("카카오 버튼 → /apply·/my 자동연결", () => {
   });
 });
 
+type Card = { textCard: { title: string; buttons: { label: string; action: string; webLinkUrl?: string }[] } };
+const cardsOf = (j: SkillResponse) => j.template.outputs.flatMap((o) => ("textCard" in o ? [o as Card] : []));
+const allQuick = (j: SkillResponse) => j.template.quickReplies ?? [];
+
 describe("잘못 입력한 신청 번호와 봇 버튼", () => {
-  it("CC56ZNR5 같은 신청 번호에는 6자리 연결 코드임을 알리고 자동연결 [내 신청] 을 낸다", async () => {
+  it("CC56ZNR5 같은 신청 번호에는 6자리 연결 코드임을 알리고 서명 자동연결 카드를 낸다", async () => {
     const w = await setup(NOW);
     const r = await handleKakaoAccount(accountBody("u-wrong", "CC56ZNR5"), "link", deps(w));
     expect(r.status).toBe(200);
-    const j = r.json! as SkillResponse & { template: { quickReplies: NonNullable<SkillResponse["template"]["quickReplies"]> } };
+    const j = r.json! as SkillResponse;
     const texts = j.template.outputs.flatMap((o) => ("simpleText" in o ? [o.simpleText.text] : []));
     expect(texts.join("\n")).toContain(TEXT.linkWrong.slice(0, 20));
-    expect(texts.join("\n")).toContain(TEXT.autoLink.slice(0, 20));
-    const my = j.template.quickReplies.find((q) => q.label === "내 신청");
-    expect(my?.action).toBe("webLink");
-    expect(my?.webLinkUrl).toMatch(/^https:\/\/apply\.example\.jp\/my#e=e\./);
+    const [c] = cardsOf(j);
+    expect(c.textCard.buttons.map((b) => b.label)).toEqual(["내 신청 연결", "신청서 작성"]);
+    expect(c.textCard.buttons[0].webLinkUrl).toMatch(/^https:\/\/apply\.example\.jp\/my#e=e\./);
+    expect(c.textCard.buttons[1].webLinkUrl).toMatch(/^https:\/\/apply\.example\.jp\/apply#e=e\./);
+    expect(JSON.stringify(j)).not.toContain("u-wrong");
     expect(JSON.stringify(j)).not.toContain("상담원 연결");
     expect(JSON.stringify(j)).not.toContain('"action":"operator"');
   });
 
-  it("AI 답의 같은 이름 message 버튼을 서명 webLink 로 바꾼다", async () => {
+  it("바로연결(quickReplies)은 어느 답에서도 message 뿐이다 (카카오는 webLink 바로연결을 받지 않는다)", async () => {
     const w = await setup(NOW);
     const d = deps(w);
-    const extras = await statusOrEntryExtras("u-extras", { linkKey: KEY, svc: w.svc, db: w.db, origin: d.origin, now: () => NOW });
-    expect(extras?.outputs).toEqual([]);
-    expect(extras?.quickReplies.map((q) => q.label)).toEqual(["내 신청", "신청하기"]);
-    const ai = {
-      version: "2.0" as const,
-      template: {
-        outputs: [{ simpleText: { text: "안내입니다" } }],
-        quickReplies: [
-          { label: "내 신청", action: "message" as const, messageText: "내 신청" },
-          { label: "가격", action: "message" as const, messageText: "가격" },
-        ],
-      },
-    };
-    const merged = withExtras(ai, extras) as typeof ai;
-    expect(merged.template.quickReplies.find((q) => q.label === "내 신청")?.action).toBe("webLink");
-    expect(merged.template.quickReplies.find((q) => q.label === "가격")?.action).toBe("message");
+    const linked = await newApp(w);
+    const tok = await issueEntryToken(w.db, KEY, kakaoUserHash(KEY, "u-linked"), NOW);
+    expect((await redeemEntryTokenForApplication(w.db, tok, KEY, linked.id, DEFAULT_CONSENT.privacy.version, NOW, DEFAULT_CONSENT.privacy.version)).ok).toBe(true);
+    for (const user of ["u-new", "u-linked"]) {
+      for (const [op, utt] of [["my", "내 신청"], ["apply", "신청하기"], ["estimate", "견적 확인"], ["agree", "동의합니다"], ["link", "CC56ZNR5"], ["link", "123456"], ["nope", "?"]] as const) {
+        const r = await handleKakaoAccount(accountBody(user, utt), op, d);
+        expect(r.status).toBe(200);
+        for (const q of allQuick(r.json as SkillResponse)) expect(q.action, `${user} ${op} ${q.label}`).toBe("message");
+      }
+    }
+    const notLinked = (await handleKakaoAccount(accountBody("u-new", "내 신청"), "my", d)).json as SkillResponse;
+    expect(cardsOf(notLinked)[0].textCard.buttons[0].webLinkUrl).toMatch(/\/my#e=e\./);
   });
 });
