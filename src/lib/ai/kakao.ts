@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { HANDOFF_TEXT, isHumanRequestedInput, MAX_ANSWER_CHARS } from "./policy";
+import { HANDOFF_TEXT, isHumanRequestedInput, isPureHumanRequestInput, MAX_ANSWER_CHARS } from "./policy";
 import type { RateLimiter } from "./rate-limit";
 import type { FaqPick } from "./faq-select";
 import { KAKAO_REPLY_BUDGET_MS, kakaoReply, type KakaoStep } from "./kakao-reply";
@@ -265,6 +265,27 @@ export async function readBodyLimited(
 
 export function skillText(text: string) {
   return { version: "2.0", template: { outputs: [{ simpleText: { text } }] } };
+}
+type SkillQuickReply = { label: string; action: "message"; messageText: string };
+
+/**
+ * 내용 없이 사람만 찾는 글의 정해진 답. 담당자 응답으로 넘어간다는 약속(HANDOFF_TEXT)은 하지 않는다.
+ * 바로연결은 카카오 전용 블록에 이미 있는 [신청하기]·[내 신청] 과 같은 모양으로 둔다.
+ */
+export const BOT_FIRST_REPLY_TEXT =
+  "AI 상담봇이 먼저 안내해 드려요. 궁금한 내용(가격·신청 방법·일정 등)을 말씀해 주시면 바로 답변드릴게요. 필요한 경우 담당자가 이어서 답변드립니다.";
+export const BOT_FIRST_QUICK_REPLIES: readonly SkillQuickReply[] = [
+  { label: "신청하기", action: "message", messageText: "신청하기" },
+  { label: "내 신청", action: "message", messageText: "내 신청" },
+];
+export function botFirstSkillText() {
+  return {
+    version: "2.0" as const,
+    template: {
+      outputs: [{ simpleText: { text: BOT_FIRST_REPLY_TEXT } }],
+      quickReplies: BOT_FIRST_QUICK_REPLIES,
+    },
+  };
 }
 function callbackAck() {
   return { version: "2.0", useCallback: true, data: { text: CALLBACK_WAIT_TEXT } };
@@ -535,6 +556,11 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
     void deps.onHumanRequested(userId).catch(() => {
       console.error("kakao skill: human request notice failed");
     });
+  }
+  if (isPureHumanRequestInput(utterance)) {
+    logKakaoReply({ kind: "answer", reason: "BOT_FIRST", path: "sync", ms: elapsed() });
+    markBotFirstSeen(who, now());
+    return { status: 200, json: await decorate(botFirstSkillText()) };
   }
 
   const ac = new AbortController();

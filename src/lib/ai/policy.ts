@@ -113,6 +113,17 @@ export function isHumanRequestedInput(text: string): boolean {
   return screen.kind === "handoff" && screen.reason === "HUMAN_REQUESTED";
 }
 
+/**
+ * 내용 없이 사람·상담원만 찾는 문장. "가격이 얼마예요? 상담원 연결해 주세요" 처럼
+ * 실제 질문이 함께 오면 잡지 않는다. 짧은 앞말("영업시간인데")은 받는다.
+ */
+const PURE_HUMAN_RE =
+  /^(?:안녕하세요|여보세요|저기요|영업시간인데)?(?:상담(?:원|사)?|사람|인간|직원|담당자|관리자|책임자|매니저|사장님|대표님)(?:이랑|랑|과|와)?(?:직접)?(?:얘기|이야기|대화|말)?(?:하고싶어요|하고싶습니다|할래요|원해요|부탁드려요|부탁드립니다|연결|연결해주세요|연결해주실래요|연결해주시겠어요|연결해줘|연결해|바꿔주세요|바꿔주실래요|바꿔줘|불러주세요|불러줘|주세요|해주세요)?$/;
+
+export function isPureHumanRequestInput(text: string): boolean {
+  return PURE_HUMAN_RE.test(compactKey(text));
+}
+
 export type AnswerCheck =
   | { ok: true; text: string }
   | { ok: false; text: string; reason: "EMPTY" | "TOO_LONG" | "PLACEHOLDER" | "PROMISE" | "PERSONAL_INFO" | "LINK" | "AMOUNT" | "RISK" | "NOT_KOREAN" | "LEAK"; sentences?: string[] };

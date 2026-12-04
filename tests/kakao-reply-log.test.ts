@@ -102,10 +102,10 @@ describe("kakao skill: reply 의 한 줄 로그", () => {
     expect(out.join("\n")).not.toMatch(NEVER);
   });
 
-  it("사람을 찾는 글은 AI 를 부르고 보통 답의 로그를 남긴다", async () => {
+  it("내용이 있는 사람 찾기는 AI 를 부르고 보통 답의 로그를 남긴다", async () => {
     const read = logs();
     const { d, count } = await setup({ content: "2" });
-    await run(d, "상담원 연결해 주세요");
+    await run(d, "영업시간이 언제인데 상담원 연결해 주세요");
     expect(count()).toBeGreaterThan(0);
     expect(read().join("\n")).toMatch(/reply kind=answer reason=(OFF_TOPIC|FREE|FAQ_FALLBACK) path=sync ms=/);
   });

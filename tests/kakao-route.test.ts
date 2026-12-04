@@ -4,8 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { faqEntries, SELECT_MARKER } from "../src/lib/ai/faq-select";
 import { SECRET_HEADER } from "../src/lib/ai/kakao";
-import { AI_FIRST_NOTE } from "../src/lib/ai/reply";
-import { HANDOFF_TEXT } from "../src/lib/ai/policy";
+import { BOT_FIRST_REPLY_TEXT } from "../src/lib/ai/kakao";
 import { resetBotFirstSeen } from "../src/lib/ai/kakao";
 import { startFakeLlm } from "./fake-llm";
 
@@ -46,7 +45,13 @@ describe("/api/kakao/skill (route)", () => {
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({
       version: "2.0",
-      template: { outputs: [{ simpleText: { text: `${AI_FIRST_NOTE} ${first}` } }] },
+      template: {
+        outputs: [{ simpleText: { text: BOT_FIRST_REPLY_TEXT } }],
+        quickReplies: [
+          { label: "신청하기", action: "message", messageText: "신청하기" },
+          { label: "내 신청", action: "message", messageText: "내 신청" },
+        ],
+      },
     });
     const ai = await POST(req(utter("서비스 지역이 어디예요?"), SECRET));
     expect(await ai.json()).toEqual({ version: "2.0", template: { outputs: [{ simpleText: { text: first } }] } });
@@ -105,7 +110,9 @@ describe("/api/kakao/skill (route)", () => {
     const { r } = streamReq(SECRET, 1024, 3, JSON.stringify(utter("상담원 연결")));
     const res = await POST(r);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ version: "2.0", template: { outputs: [{ simpleText: { text: HANDOFF_TEXT } }] } });
+    const json = (await res.json()) as { template: { outputs: { simpleText: { text: string } }[]; quickReplies?: { label: string; action: string }[] } };
+    expect(json.template.outputs[0].simpleText.text).toBe(BOT_FIRST_REPLY_TEXT);
+    expect(json.template.quickReplies?.map((q) => q.action)).toEqual(["message", "message"]);
   });
 
   it("R3: KAKAO_REPLY_MODE 를 적지 않아도 같은 길 (AI 의 답이 검사에 걸리면 고른 FAQ 의 문장 그대로)", async () => {

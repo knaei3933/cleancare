@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FIXED_NOW, DEFAULT_CONSENT, sampleForm, setup } from "./helpers";
 import { handleKakaoAccount, type AccountDeps, type SkillResponse } from "../src/lib/kakao-account";
-import { handleKakaoSkill, resetBotFirstSeen, type KakaoDeps } from "../src/lib/ai/kakao";
+import { BOT_FIRST_REPLY_TEXT, handleKakaoSkill, resetBotFirstSeen, type KakaoDeps } from "../src/lib/ai/kakao";
 import { AI_FIRST_NOTE } from "../src/lib/ai/reply";
 import { RateLimiter } from "../src/lib/ai/rate-limit";
 import { issueLinkCode, kakaoUserHash } from "../src/lib/kakao-link";
 import { draftForAdmin } from "../src/lib/ai/draft";
 import { startFakeLlm, type FakeRequest } from "./fake-llm";
-import { JUDGE_MARKER } from "../src/lib/ai/policy";
+import { HANDOFF_TEXT, JUDGE_MARKER } from "../src/lib/ai/policy";
 import { SELECT_MARKER } from "../src/lib/ai/faq-select";
 
 const LINK_KEY = "test-link-key-0123456789abcdef";
@@ -108,9 +108,9 @@ const skillBody = (utterance: string, userId: string) =>
 
 describe("사람을 찾아도 AI 먼저", () => {
   it.each([
-    ["상담원 연결해줘", "user-a"],
-    ["영업시간인데 사람 바꿔줘", "user-b"],
-    ["대표님 바꿔주세요", "user-c"],
+    ["영업시간이 언제인데 상담원 연결해줘", "user-a"],
+    ["가구 렌탈 얼마인지 상담원 연결해줘", "user-b"],
+    ["대표님 바꿔줘, 기본 청소는 얼마예요?", "user-c"],
   ])("「%s」 → AI 답 앞에 안내 한마디 + 대표 새 소식", async (utterance, userId) => {
     const w = await setup(FIXED_NOW, { requireEstimate: true });
     const app = await w.svc.submit(sampleForm());
@@ -160,5 +160,67 @@ describe("사람을 찾아도 AI 먼저", () => {
     });
     expect(state).toMatchObject({ ok: true, note: "손님이 사람을 찾고 있습니다" });
     if (state.ok) expect(state.draft.startsWith(`${AI_FIRST_NOTE} `)).toBe(true);
+  });
+});
+
+describe("내용 없이 사람만 찾으면 봇이 먼저", () => {
+  it.each([
+    ["상담연결해주세요", "pure-a"],
+    ["상담원 연결", "pure-b"],
+    ["사람이랑 얘기하고 싶어요", "pure-c"],
+    ["대표님 바꿔주세요", "pure-d"],
+    ["영업시간인데 상담원 연결해", "pure-e"],
+  ])("「%s」 → 봇 안내 + 바로연결 + 대표 새 소식", async (utterance, userId) => {
+    const fake = await startFakeLlm(() => ({ content: HANDOFF_TEXT }));
+    closers.push(fake.close);
+    const notices: string[] = [];
+    const deps: KakaoDeps = {
+      config: { enabled: true, secret: SKILL_SECRET, callbackHosts: ["bot-api.kakao.com"] },
+      reply: { llm: { baseUrl: fake.baseUrl, model: "test-model", apiKey: null, timeoutMs: 2_000 }, faq: () => FAQ },
+      limiter: new RateLimiter(10, 60_000),
+      deadlineMs: 1_000,
+      postCallback: async () => {},
+      onHumanRequested: async (userId) => {
+        notices.push(String(userId));
+      },
+    };
+    const result = await handleKakaoSkill({ secretHeader: SKILL_SECRET, body: skillBody(utterance, userId) }, deps);
+    expect(result.status).toBe(200);
+    const json = result.json as SkillResponse;
+    assertNoOperatorReply(json);
+    expect(json.template.outputs).toEqual([{ simpleText: { text: BOT_FIRST_REPLY_TEXT } }]);
+    expect(json.template.quickReplies?.map((q) => q.label)).toEqual(["신청하기", "내 신청"]);
+    expect(JSON.stringify(json)).not.toContain(HANDOFF_TEXT);
+    expect(fake.requests).toHaveLength(0);
+    expect(notices).toEqual([userId]);
+  });
+
+  it("질문 내용이 함께 있으면 봇 전용 답으로 바꾸지 않는다", async () => {
+    const fake = await startFakeLlm((request: FakeRequest) =>
+      String(request.body?.messages?.[0]?.content ?? "").startsWith(SELECT_MARKER) ? { content: "1" } : { content: HANDOFF_TEXT },
+    );
+    closers.push(fake.close);
+    const notices: string[] = [];
+    const deps: KakaoDeps = {
+      config: { enabled: true, secret: SKILL_SECRET, callbackHosts: ["bot-api.kakao.com"] },
+      reply: { llm: { baseUrl: fake.baseUrl, model: "test-model", apiKey: null, timeoutMs: 2_000 }, faq: () => FAQ },
+      limiter: new RateLimiter(10, 60_000),
+      deadlineMs: 1_000,
+      postCallback: async () => {},
+      onHumanRequested: async (userId) => {
+        notices.push(String(userId));
+      },
+    };
+    const result = await handleKakaoSkill(
+      { secretHeader: SKILL_SECRET, body: skillBody("가구 렌탈 얼마인지 상담원 연결해 주세요", "mixed-user") },
+      deps,
+    );
+    const json = result.json as SkillResponse;
+    const output = json.template.outputs[0];
+    if (!("simpleText" in output)) throw new Error("simpleText 이 없습니다");
+    expect(output.simpleText.text).toBe(`${AI_FIRST_NOTE} 기본 청소는 15,000엔입니다.`);
+    expect(output.simpleText.text).not.toBe(BOT_FIRST_REPLY_TEXT);
+    expect(notices).toEqual(["mixed-user"]);
+    expect(fake.requests.length).toBeGreaterThan(0);
   });
 });
