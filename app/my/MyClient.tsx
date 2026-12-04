@@ -37,6 +37,8 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
   const [entryToken, setEntryToken] = useState("");
   const [entryOnly, setEntryOnly] = useState(false);
   const [expired, setExpired] = useState(false);
+  // 서버 액션이 실패(네트워크·카카오 인앱 브라우저)해도 '불러오는 중…' 에 멈추지 않게
+  const [loadFailed, setLoadFailed] = useState(false);
   const [view, setView] = useState<MyView | null | undefined>(undefined);
   const [editing, setEditing] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -57,15 +59,24 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
       setEntryOnly(isEntryOnly(k));
       if (k.kind === "v") {
         setViewLink(k.value);
-        void refreshView(k.value);
+        void refreshView(k.value).catch(() => {
+          setLoadFailed(true);
+          setView(null);
+        });
       } else {
         setToken(k.value);
         void (async () => {
-          if (k.entry && k.value) {
-            const r = await linkMineByEntry(k.value, k.entry);
-            if (r.ok) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+          try {
+            if (k.entry && k.value) {
+              // 연결이 실패해도 로그인(내 신청 보기)은 그대로 이어 간다
+              const r = await linkMineByEntry(k.value, k.entry).catch(() => null);
+              if (r?.ok) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+            }
+            await refresh(k.value);
+          } catch {
+            setLoadFailed(true);
+            setView(null);
           }
-          await refresh(k.value);
         })();
       }
     });
@@ -91,6 +102,17 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
     );
   }
   if (view === undefined) return <p className="muted">불러오는 중…</p>;
+  if (view === null && loadFailed && !entryToken) {
+    return (
+      <section className="done">
+        <h2>지금은 불러오지 못했습니다</h2>
+        <p>통신이 잠시 끊겼을 수 있습니다. 다시 시도하거나, 카카오톡 채널의 [내 신청] 을 다시 눌러 주세요.</p>
+        <button type="button" onClick={() => window.location.reload()}>
+          다시 시도
+        </button>
+      </section>
+    );
+  }
   if (view === null && expired) {
     return (
       <section className="done">
@@ -658,10 +680,16 @@ function KakaoEntryLoginCard({
           e.preventDefault();
           if (!token.trim() || busy) return;
           setBusy(true);
-          const r = await onLogin(token.trim(), needConsent && agreed ? privacyDoc.version : undefined);
-          setNeedConsent(Boolean(r.needConsent));
-          setMsg(r.message);
-          setBusy(false);
+          try {
+            const r = await onLogin(token.trim(), needConsent && agreed ? privacyDoc.version : undefined);
+            setNeedConsent(Boolean(r.needConsent));
+            setMsg(r.message);
+          } catch {
+            // '연결하는 중…' 에서 멈추지 않게: 실패를 알리고 다시 누를 수 있게 한다
+            setMsg("지금은 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요. 계속 안 되면 채널의 [내 신청] 을 다시 눌러 주세요.");
+          } finally {
+            setBusy(false);
+          }
         }}
       >
         <label htmlFor="kakao-entry-token">신청할 때 받은 내 신청 링크 (#t= 뒤의 값만 넣어도 됩니다)</label>

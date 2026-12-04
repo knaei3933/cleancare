@@ -179,7 +179,8 @@ async function route(op: AccountOp | null, p: Parsed, userHash: string, now: Dat
 export async function entryCard(userHash: string, now: Date, deps: Pick<AccountDeps, "db" | "linkKey" | "origin">): Promise<Output> {
   if (!deps.origin) return text(TEXT.noOrigin);
   const myToken = await issueEntryToken(deps.db, deps.linkKey, userHash, now);
-  const applyToken = await issueEntryToken(deps.db, deps.linkKey, userHash, now);
+  // [신청서 작성] 은 apply 목적: 신청 뒤 채팅의 신청번호 자동연결 증거가 된다 (redeem 은 목적을 보지 않는다)
+  const applyToken = await issueEntryToken(deps.db, deps.linkKey, userHash, now, ENTRY_TTL_MS, "apply");
   return {
     textCard: card("카카오톡 연결", [TEXT.autoLink, "링크는 30분 동안 한 번만 쓸 수 있어요. 다른 사람에게 보내지 마세요."], [
       { label: "내 신청 연결", action: "webLink", webLinkUrl: `${deps.origin}/my#e=${myToken}` },

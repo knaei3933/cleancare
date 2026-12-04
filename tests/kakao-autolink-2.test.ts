@@ -101,6 +101,18 @@ describe("신청 후 카카오 채팅의 연결 단서", () => {
     expect(await w.db.query("select 1 from kakao_links")).toHaveLength(0);
   });
 
+  it("신청 뒤 24시간이 지난 번호로는 채팅 자동연결을 하지 않는다 (대표 확인으로만)", async () => {
+    const w = await setup(NOW);
+    const rawKey = "late-ref-user";
+    const userHash = kakaoUserHash(KEY, rawKey);
+    await issueEntryToken(w.db, KEY, userHash, NOW, 30 * 60_000, "apply");
+    w.setNow(new Date(NOW.getTime() + 5 * 60_000));
+    const app = await newApp(w);
+    const r = await handleUnlinkedContactMessage(w.db, w.svc, KEY, rawKey, app.refNo, privacy, new Date(NOW.getTime() + 5 * 60_000 + 25 * 3600_000));
+    expect(r).toMatchObject({ ok: false, reason: "NO_EVIDENCE" });
+    expect(await w.db.query("select 1 from kakao_links")).toHaveLength(0);
+  });
+
   it("[내 신청] 용 토큰만으로는 신청 후 채팅 자동연결을 하지 않는다", async () => {
     const w = await setup(NOW);
     const rawKey = "my-entry-only";

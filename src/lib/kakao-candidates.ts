@@ -13,6 +13,11 @@ import { kakaoUserHash } from "./kakao-link";
  */
 
 export const SIGHTING_WINDOW_MS = 14 * 24 * 3600_000;
+/**
+ * 채팅의 신청번호로 자동 연결하는 것은 신청 직후(24시간 안)만. 신청번호는 비밀이 아니므로
+ * (배송 화면·안내문 등에 보인다) 시간이 지난 신청은 대표 확인(관리 화면)으로만 잇는다.
+ */
+export const AUTO_LINK_MAX_AGE_MS = 24 * 3600_000;
 const SUMMARY_MAX_CHARS = 80;
 
 export type KakaoContactIntent = { ref?: string; phone?: string; name?: string };
@@ -135,8 +140,9 @@ export async function autoLinkByApplyEvidence(
        where c.kind = 'entry' and c.user_hash = $1 and c.used_at is null
          and c.purpose = 'apply'
          and c.expires_at > a.created_at and c.expires_at < a.created_at + interval '31 minutes'
+         and a.created_at > $3
        limit 1`,
-      [userHash, applicationId],
+      [userHash, applicationId, new Date(now.getTime() - AUTO_LINK_MAX_AGE_MS)],
     );
     if (!evidence) return { ok: false, reason: "NO_EVIDENCE" };
     await tx.query("insert into kakao_links (application_id, user_hash, linked_at, linked_via) values ($1, $2, $3, 'signed_entry')", [applicationId, userHash, now]);
