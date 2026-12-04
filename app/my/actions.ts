@@ -1,6 +1,7 @@
 "use server";
 
 import { ctx } from "@/src/lib/server";
+import { forgetCustomerToken, rememberCustomerToken, rememberedCustomerToken } from "@/src/lib/my-device";
 import { dataToRaw, formToRaw, type FormState } from "@/src/lib/form";
 import { labelOf, loadOptions } from "@/src/lib/config";
 import { candidateText } from "@/src/lib/display";
@@ -115,6 +116,28 @@ export async function loadMine(token: string): Promise<MyView | null> {
   return toMyView(v, "full", await svc.estimateInquiriesForCustomer(token));
 }
 
+/**
+ * 이 기기에 기억한 신청 (카카오 흐름에서만 기억한다). 토큰 없는 /my 로 왔을 때 쓴다.
+ * 끝났거나 다시 발급되어 쓸 수 없는 토큰이면 잊고 null.
+ */
+export async function loadRemembered(): Promise<{ token: string; refNo: string } | null> {
+  const token = await rememberedCustomerToken();
+  if (!token) return null;
+  const { svc } = await ctx();
+  const v = await svc.getForCustomer(token);
+  if (!v) {
+    await forgetCustomerToken();
+    return null;
+  }
+  return { token, refNo: v.refNo };
+}
+
+/** 이 기기에서 잊기 (신청·연결은 그대로) */
+export async function forgetThisDevice(): Promise<{ ok: true }> {
+  await forgetCustomerToken();
+  return { ok: true };
+}
+
 /** 보기 링크 (/my#v=…). 서명·기한·세대(링크 재발급)를 본다. 기한이 지났으면 expired */
 export async function loadByViewLink(raw: string): Promise<MyView | { expired: true } | null> {
   const r = await viewTarget(raw);
@@ -210,6 +233,7 @@ export async function linkMineByEntry(
     return { ok: false, message, needConsent: r.reason === "NEED_CONSENT" };
   }
   if (!r.already) await svc.logEvent(v.id, "customer", "kakao_linked", { via: "signed_entry" });
+  await rememberCustomerToken(customerToken).catch(() => {});
   return { ok: true, message: r.already ? "이미 이 카카오톡과 연결된 신청입니다." : "카카오톡과 연결했습니다." };
 }
 

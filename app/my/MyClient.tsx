@@ -20,6 +20,8 @@ import {
   linkMineByEntry,
   loadByViewLink,
   loadMine,
+  loadRemembered,
+  forgetThisDevice,
   unlinkKakaoMine,
   updateMine,
   withdrawCancelMine,
@@ -39,6 +41,9 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
   const [expired, setExpired] = useState(false);
   // 서버 액션이 실패(네트워크·카카오 인앱 브라우저)해도 '불러오는 중…' 에 멈추지 않게
   const [loadFailed, setLoadFailed] = useState(false);
+  // 이 기기에 기억한 신청 (카카오에서 신청·연결한 폰). 토큰 없는 /my·기한 지난 보기 링크에서 쓴다
+  const [remembered, setRemembered] = useState<{ token: string; refNo: string } | null>(null);
+  const [rememberedHere, setRememberedHere] = useState(false);
   const [view, setView] = useState<MyView | null | undefined>(undefined);
   const [editing, setEditing] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -59,14 +64,46 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
       setEntryOnly(isEntryOnly(k));
       if (k.kind === "v") {
         setViewLink(k.value);
-        void refreshView(k.value).catch(() => {
-          setLoadFailed(true);
-          setView(null);
-        });
+        void (async () => {
+          try {
+            const r = k.value ? await loadByViewLink(k.value) : null;
+            if (r && !("expired" in r)) {
+              setView(r);
+              return;
+            }
+            // 보기 링크가 기한 지남·무효: 이 기기에 기억한 신청이 있으면 그것을 연다
+            const mine = await loadRemembered().catch(() => null);
+            if (mine) {
+              setViewLink("");
+              setToken(mine.token);
+              setRememberedHere(true);
+              await refresh(mine.token);
+              return;
+            }
+            if (r) setExpired(true);
+            setView(null);
+          } catch {
+            setLoadFailed(true);
+            setView(null);
+          }
+        })();
       } else {
         setToken(k.value);
         void (async () => {
           try {
+            if (!k.value) {
+              // 토큰 없는 /my (채널 메뉴의 링크 등): 이 기기에 기억한 신청을 연다. #e= 가 있으면 1탭 연결 후보로만
+              const mine = await loadRemembered().catch(() => null);
+              if (mine && !k.entry) {
+                setToken(mine.token);
+                setRememberedHere(true);
+                await refresh(mine.token);
+                return;
+              }
+              setRemembered(mine);
+              setView(null);
+              return;
+            }
             if (k.entry && k.value) {
               // 연결이 실패해도 로그인(내 신청 보기)은 그대로 이어 간다
               const r = await linkMineByEntry(k.value, k.entry).catch(() => null);
@@ -88,6 +125,7 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
     return (
       <KakaoEntryLoginCard
         entryToken={entryToken}
+        remembered={remembered}
         privacyDoc={consent.privacy}
         onLogin={async (token, agreedPrivacyVersion) => {
           const r = await linkMineByEntry(token, entryToken, agreedPrivacyVersion);
@@ -125,16 +163,31 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
     return (
       <KakaoEntryLoginCard
         entryToken={entryToken}
+        remembered={remembered}
         privacyDoc={consent.privacy}
         onLogin={async (token, agreedPrivacyVersion) => {
           const r = await linkMineByEntry(token, entryToken, agreedPrivacyVersion);
           if (r.ok) {
+            setToken(token);
             window.history.replaceState(null, "", window.location.pathname + window.location.search);
             await refresh(token);
           }
           return r;
         }}
       />
+    );
+  }
+  if (view === null && token === "" && !expired) {
+    // 토큰 없이 연 /my (채널 메뉴의 고정 링크 등). 카카오 id 는 웹으로 오지 않으므로 채팅방의 [내 신청] 으로 안내한다
+    return (
+      <section className="done">
+        <h2>내 신청 열기</h2>
+        <p>
+          카카오톡 채팅방에 <b>내 신청</b> 이라고 보내 주세요. 본인만 열 수 있는 링크가 담긴 카드가 바로 옵니다. 카드의 [자세히 보기] 를 누르면 신청이
+          보입니다.
+        </p>
+        <p className="muted">신청할 때 받은 내 신청 링크(#t=…)를 저장해 두었다면 그 링크로도 열 수 있습니다.</p>
+      </section>
     );
   }
   if (view === null) {
@@ -377,6 +430,23 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
         </div>
       )}
 
+      {!isView && rememberedHere && (
+        <p className="muted">
+          이 기기에 기억된 신청입니다.{" "}
+          <button
+            type="button"
+            className="danger-quiet"
+            onClick={async () => {
+              await forgetThisDevice().catch(() => null);
+              setRememberedHere(false);
+              setToken("");
+              setView(null);
+            }}
+          >
+            이 기기에서 잊기
+          </button>
+        </p>
+      )}
       {!isView && view.kakaoAvailable && view.status !== "cancelled" && view.status !== "rejected" && <KakaoLinkCard
           token={token}
           linked={view.kakaoLinked}
@@ -644,10 +714,13 @@ function OverseasRemitBlock({ r, refNo, amount }: { r: OverseasRemit; refNo: str
 /** 봇이 내 [내 신청] 토큰 링크로 온 화면. 토큰만으로는 아무것도 보여 주지 않고, 원래 링크로 로그인한 뒤 연결한다 */
 function KakaoEntryLoginCard({
   entryToken,
+  remembered = null,
   privacyDoc,
   onLogin,
 }: {
   entryToken: string;
+  /** 이 기기에 기억한 신청. 있으면 링크를 넣지 않고 1탭으로 연결한다 (누르기 전에는 잇지 않는다) */
+  remembered?: { token: string; refNo: string } | null;
   privacyDoc: ConsentDocs["privacy"];
   onLogin: (token: string, seenPrivacyVersion?: string) => Promise<{ ok: boolean; message: string; needConsent?: boolean }>;
 }) {
@@ -656,6 +729,20 @@ function KakaoEntryLoginCard({
   const [needConsent, setNeedConsent] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const submit = async (value: string) => {
+    if (!value || busy) return;
+    setBusy(true);
+    try {
+      const r = await onLogin(value, needConsent && agreed ? privacyDoc.version : undefined);
+      setNeedConsent(Boolean(r.needConsent));
+      setMsg(r.message);
+    } catch {
+      // '연결하는 중…' 에서 멈추지 않게: 실패를 알리고 다시 누를 수 있게 한다
+      setMsg("지금은 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요. 계속 안 되면 채널의 [내 신청] 을 다시 눌러 주세요.");
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <section className="estimate-card kakao-link" aria-labelledby="kakao-entry-title">
       <h2 id="kakao-entry-title">카카오톡 연결</h2>
@@ -665,6 +752,11 @@ function KakaoEntryLoginCard({
         <a href={`/apply#e=${encodeURIComponent(entryToken)}`}>신청서 작성</a> 으로 이어서 신청할 수 있어요.
       </p>
       {msg && <p className="muted">{msg}</p>}
+      {remembered && (
+        <button type="button" className="primary big" disabled={busy || (needConsent && !agreed)} onClick={() => void submit(remembered.token)}>
+          {busy ? "연결하는 중…" : `이 기기의 신청 ${remembered.refNo} 와 연결`}
+        </button>
+      )}
       {needConsent && (
         <div className="consent-item kakao-consent">
           <p className="banner banner-warn" role="note">개인정보 동의 문구가 바뀌었습니다. 읽고 동의해 주세요.</p>
@@ -678,18 +770,7 @@ function KakaoEntryLoginCard({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!token.trim() || busy) return;
-          setBusy(true);
-          try {
-            const r = await onLogin(token.trim(), needConsent && agreed ? privacyDoc.version : undefined);
-            setNeedConsent(Boolean(r.needConsent));
-            setMsg(r.message);
-          } catch {
-            // '연결하는 중…' 에서 멈추지 않게: 실패를 알리고 다시 누를 수 있게 한다
-            setMsg("지금은 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요. 계속 안 되면 채널의 [내 신청] 을 다시 눌러 주세요.");
-          } finally {
-            setBusy(false);
-          }
+          await submit(token.trim());
         }}
       >
         <label htmlFor="kakao-entry-token">신청할 때 받은 내 신청 링크 (#t= 뒤의 값만 넣어도 됩니다)</label>

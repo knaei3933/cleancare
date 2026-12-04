@@ -4,6 +4,7 @@ import { linkKeyFromEnv } from "@/src/lib/kakao-link";
 import { clientSource, ctx } from "@/src/lib/server";
 import { formToRaw, type FormState } from "@/src/lib/form";
 import { normalizePostalCode } from "@/src/lib/validation";
+import { rememberCustomerToken } from "@/src/lib/my-device";
 
 export async function submitApplication(prev: FormState, fd: FormData): Promise<FormState> {
   const { svc } = await ctx();
@@ -19,6 +20,8 @@ export async function submitApplication(prev: FormState, fd: FormData): Promise<
     kakaoLinkKey: linkKey,
   });
   if (!res.ok) return { seq: prev.seq + 1, ok: false, message: res.message, errors: res.errors, values: raw };
+  // 봇 버튼(/apply#e=)으로 온 손님의 폰: 채널 메뉴의 /my 로 와도 이 신청이 보이게 기억한다 (실패해도 신청은 그대로)
+  if (res.kakaoLinked || (typeof e === "string" && e !== "")) await rememberCustomerToken(res.token).catch(() => {});
   return { seq: prev.seq + 1, ok: true, token: res.token, refNo: res.refNo, kakaoLinked: res.kakaoLinked };
 }
 
