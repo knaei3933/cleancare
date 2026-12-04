@@ -1512,6 +1512,16 @@ export class ApplicationService {
     return row ? toView(row) : null;
   }
 
+  /**
+   * 번호·연락처 복구 전용. 원래 고객 token 은 hash 로만 저장되어 되살릴 수 없고,
+   * 연락처 확인이 끝난 caller 에 view 만 돌린다. contactMatches 는 저장 데이터만 본다.
+   */
+  async getForRecovery(db: Db, refNo: string, contactMatches: (data: ApplicationData) => boolean): Promise<ApplicationView | null> {
+    if (!/^CC[0-9A-Z]{6}$/.test(refNo)) return null;
+    const [row] = await db.query<Row>(`select ${COLS} from applications where ref_no = $1`, [refNo]);
+    return row && contactMatches(withDataDefaults(row.data)) ? toView(row) : null;
+  }
+
   /** 카카오 사용자(해시)에 이어진 신청 (최근 것부터 10건) */
   async listForKakaoUser(userHash: string): Promise<ApplicationView[]> {
     const rows = await this.db.query<Row>(

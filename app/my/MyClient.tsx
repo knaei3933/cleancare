@@ -22,6 +22,7 @@ import {
   loadMine,
   loadRemembered,
   forgetThisDevice,
+  openByRecovery,
   unlinkKakaoMine,
   updateMine,
   withdrawCancelMine,
@@ -788,6 +789,51 @@ function KakaoEntryLoginCard({
           {busy ? "연결하는 중…" : "로그인하고 연결"}
         </button>
       </form>
+    </section>
+  );
+}
+
+/** 번호·연락처 복구: 쿠키가 없는 브라우저에서도 신청을 반드시 열 수 있게 한다 */
+function RecoveryCard({ onOpen }: { onOpen: (refNo: string, contact: string) => Promise<{ ok: boolean; message: string }> }) {
+  const [refNo, setRefNo] = useState("");
+  const [contact, setContact] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <section className="estimate-card recovery-card" aria-labelledby="recovery-title">
+      <h2 id="recovery-title">신청 번호로 열기</h2>
+      <p>신청을 받았을 때 본 신청 번호와, 신청서에 넣은 카카오톡 ID 또는 전화번호를 넣어 주세요.</p>
+      <form
+        className="recovery-form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (busy) return;
+          setBusy(true);
+          setMsg("");
+          try {
+            const r = await onOpen(refNo.trim().toUpperCase(), contact.trim());
+            setMsg(r.message);
+          } catch {
+            setMsg("지금은 열지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label htmlFor="recovery-ref">신청 번호</label>
+        <input id="recovery-ref" className="input" inputMode="text" autoComplete="off" placeholder="CC000000" value={refNo} onChange={(e) => setRefNo(e.target.value)} required />
+        <label htmlFor="recovery-contact">신청서의 카카오톡 ID 또는 전화번호</label>
+        <input id="recovery-contact" className="input" type="text" autoComplete="off" value={contact} onChange={(e) => setContact(e.target.value)} required />
+        <button className="primary" type="submit" disabled={busy}>
+          {busy ? "여는 중…" : "내 신청 열기"}
+        </button>
+      </form>
+      {msg && (
+        <p className="muted" role="status">
+          {msg}
+        </p>
+      )}
+      <p className="muted">이 방법으로 열면 보기·견적 동의·배송일 확정만 할 수 있습니다. 내용 변경·취소는 받은 내 신청 링크나 카카오톡으로 해 주세요.</p>
     </section>
   );
 }

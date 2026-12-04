@@ -1,6 +1,6 @@
 "use server";
 
-import { ctx } from "@/src/lib/server";
+import { clientSource, ctx } from "@/src/lib/server";
 import { forgetCustomerToken, rememberCustomerToken, rememberedCustomerToken } from "@/src/lib/my-device";
 import { REMEMBERED_TOKEN } from "@/src/lib/my-device-shared";
 import { dataToRaw, formToRaw, type FormState } from "@/src/lib/form";
@@ -9,9 +9,10 @@ import { candidateText } from "@/src/lib/display";
 import { legacyOptional, type LegacyOptional } from "@/src/lib/validation";
 import { estimateStage, type ApplicationView, type EstimateStage } from "@/src/lib/applications";
 import type { EstimateLine } from "@/src/lib/estimate";
-import { FLOW_LABEL_CUSTOMER, lockedAfterPayment, type FlowStage } from "@/src/lib/flow";
+import { FLOW_LABEL_CUSTOMER, lockedAfterPayment, REF_RE, type FlowStage } from "@/src/lib/flow";
 import { bankLine, loadBank, overseasRemit, type OverseasRemit } from "@/src/lib/bank";
-import { issueLinkCode, linkKeyFromEnv, parseViewToken, redeemEntryTokenForApplication, unlinkKakao, viewMacMatches } from "@/src/lib/kakao-link";
+import { issueLinkCode, linkKeyFromEnv, parseViewToken, redeemEntryTokenForApplication, signViewToken, unlinkKakao, viewMacMatches, VIEW_TTL_RECOVERY_MS } from "@/src/lib/kakao-link";
+import { contactMatches, findForRecovery } from "@/src/lib/my-recovery";
 import { loadTerms } from "@/src/lib/confirm-terms";
 import { taxIncludedFee } from "@/src/lib/cancel-fee";
 import { loadPrices } from "@/src/lib/estimate";
@@ -153,6 +154,43 @@ export async function loadByViewLink(raw: string): Promise<MyView | { expired: t
   const r = await viewTarget(raw);
   if (!r || "expired" in r) return r;
   return toMyView(r.view, "view", []);
+}
+
+export type RecoveryOpen = { ok: true; viewToken: string; refNo: string } | { ok: false; message: string };
+
+/**
+ * 쿠키·원래 링크가 없는 기기의 복구. 신청 번호와 신청서에 넣은 카카오톡 ID/전화번호가 같으면
+ * 2시간 보기 링크를 만든다 (변경·취소는 원래 링크만: 기존 보기 링크 규칙 그대로).
+ * 입력 값은 돌려 보내지 않고, 실패는 같은 문장으로 알린다.
+ */
+export async function openByRecovery(refNoRaw: unknown, contactRaw: unknown): Promise<RecoveryOpen> {
+  const refNo = String(refNoRaw ?? "").trim().toUpperCase();
+  const contact = String(contactRaw ?? "").trim().slice(0, 100);
+  if (!REF_RE.test(refNo) || contact === "") {
+    return { ok: false, message: "신청 번호와 신청서에 넣은 연락처를 확인해 주세요." };
+  }
+  const key = linkKeyFromEnv(process.env).key;
+  if (!key) return { ok: false, message: "지금은 번호로 열 수 없습니다. 카카오톡으로 문의해 주세요." };
+  const { db, svc } = await ctx();
+  const source = await clientSource();
+  const r = await findForRecovery(
+    db,
+    (tx, ref) => svc.getForRecovery(tx, ref, (data) => contactMatches(data, contact)),
+    () => true,
+    source,
+    refNo,
+  );
+  if (!r.ok) {
+    return {
+      ok: false,
+      message:
+        r.reason === "LOCKED"
+          ? "여러 번 일치하지 않았습니다. 잠시 뒤에 다시 시도해 주세요."
+          : "신청 번호 또는 연락처가 신청 내용과 같지 않습니다.",
+    };
+  }
+  const viewToken = signViewToken(key, r.view.refNo, r.view.accessEpoch, new Date(Date.now() + VIEW_TTL_RECOVERY_MS));
+  return { ok: true, viewToken, refNo: r.view.refNo };
 }
 
 async function viewTarget(raw: unknown): Promise<{ view: ApplicationView } | { expired: true } | null> {

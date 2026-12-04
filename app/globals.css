@@ -435,6 +435,9 @@ button.big { width: 100%; min-height: 56px; font-size: 1.0625rem; }
 .pay-list dd { margin: 0; overflow-wrap: anywhere; }
 .pay-bank { font-weight: 700; }
 .my-ref { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+.ref-large { margin: 2px 0 10px; font-size: 2rem; font-weight: 800; line-height: 1.2; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.recovery-form { display: grid; gap: 8px; }
+.recovery-form button { margin-top: 8px; }
 .link-code { font-size: 2rem; font-weight: 800; letter-spacing: 0.25em; font-variant-numeric: tabular-nums; margin: 4px 0 8px; }
 .detail-head .ref-chip { font-size: 0.9375rem; }
 .kakao-candidates { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 10px; }

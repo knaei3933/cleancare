@@ -22,6 +22,8 @@ export const LINK_CODE_TTL_MS = 10 * 60_000;
 export const ENTRY_TTL_MS = 30 * 60_000;
 /** 카카오 '내 신청' 카드의 보기 링크 (설계: 2시간) */
 export const VIEW_TTL_KAKAO_MS = 2 * 3600_000;
+/** 번호·연락처로 연 /my 의 보기 링크. 카카오 카드와 같은 2시간 */
+export const VIEW_TTL_RECOVERY_MS = 2 * 3600_000;
 /** 대표가 복사해 1:1 채팅에 붙이는 안내 문구의 보기 링크 (채팅은 늦게 읽으므로 7일) */
 export const VIEW_TTL_NOTICE_MS = 7 * 24 * 3600_000;
 

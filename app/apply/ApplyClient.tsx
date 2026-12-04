@@ -41,6 +41,11 @@ export function ApplyClient({ options, consent, earliest, agencies, pricing }: {
                 신청 번호 <b>{st.refNo}</b>
               </p>
             )}
+            {st.refNo && (
+              <p className="ref-large" aria-label={`신청 번호 ${st.refNo}`}>
+                {st.refNo}
+              </p>
+            )}
             {st.kakaoLinked ? (
               <p className="banner banner-ok">이 신청을 카카오톡과 이었습니다. 채널의 [내 신청] 에서 진행 상황을 볼 수 있습니다.</p>
             ) : kakaoEntry ? (
@@ -49,6 +54,7 @@ export function ApplyClient({ options, consent, earliest, agencies, pricing }: {
               </p>
             ) : null}
             <p>아직 배송일이 정해진 것은 아닙니다. 대표가 확인하고 견적을 보내 드립니다. 진행은 카카오톡으로 알려 드립니다.</p>
+            <p>이 번호를 저장해 주세요. 카카오톡 채널의 [내 신청] 에서 신청 번호와 신청서 연락처를 넣으면 이 신청을 다시 열 수 있습니다.</p>
             <SecretLink token={st.token} />
           </section>
         ) : null
