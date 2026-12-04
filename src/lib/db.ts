@@ -277,7 +277,8 @@ alter table kakao_link_codes add constraint kakao_link_codes_kind_check
   check (kind in ('apply', 'link', 'entry'));
 alter table kakao_links drop constraint if exists kakao_links_linked_via_check;
 alter table kakao_links add constraint kakao_links_linked_via_check
-  check (linked_via in ('apply_link', 'link_code', 'signed_entry'));
+  check (linked_via in ('apply_link', 'link_code', 'signed_entry', 'admin'));
+-- ↑ SCHEMA 는 기동마다 다시 돈다. 여기서 'admin' 을 빼면 대표 연결 행이 있을 때 v13 에 닿기 전에 실패한다.
 
 -- v9 (feat/confirm-flow): 배송일은 고객이 마지막으로 확정한다.
 --   date_proposal: 대표가 고른 배송일 (고객 확정 전). {seq, deliveryDate, timeSlotId, discountApplied, upgradeApplied,

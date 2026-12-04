@@ -13,6 +13,7 @@ import {
   SIGHTING_WINDOW_MS,
 } from "../src/lib/kakao-candidates";
 import { isEntryOnly, parseMyKey } from "../app/my/my-link";
+import { migrate } from "../src/lib/db";
 
 const KEY = "test-only-link-key-0123456789abcdef0123";
 const NOW = FIXED_NOW;
@@ -153,6 +154,16 @@ describe("대표의 수동 연결·해제", () => {
     const userHash = kakaoUserHash(KEY, "old-manual-chat");
     await recordKakaoSighting(w.db, userHash, "문의", new Date(NOW.getTime() - SIGHTING_WINDOW_MS - 60_000));
     expect(await recentKakaoCandidates(w.db, app.id, NOW)).toHaveLength(0);
+  });
+});
+
+describe("기동 때마다 도는 SCHEMA", () => {
+  it("대표 연결(linked_via=admin) 행이 있어도 다시 migrate 할 수 있다", async () => {
+    const w = await setup(NOW);
+    const app = await newApp(w);
+    await w.db.query("insert into kakao_links (application_id, user_hash, linked_at, linked_via) values ($1, $2, $3, 'admin')", [app.id, kakaoUserHash(KEY, "admin-picked"), NOW]);
+    await expect(migrate(w.db)).resolves.toBeUndefined();
+    expect(await w.db.query("select 1 from kakao_links where linked_via = 'admin'")).toHaveLength(1);
   });
 });
 
