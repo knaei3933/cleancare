@@ -27,6 +27,7 @@ import {
   withdrawCancelMine,
   type MyView,
 } from "./actions";
+import { REMEMBERED_TOKEN } from "@/src/lib/my-device-shared";
 import { RentalEndCard } from "./RentalEndCard";
 import { bindMyHashChanges } from "./my-link";
 import { isEntryOnly } from "./my-link";
@@ -42,7 +43,7 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
   // 서버 액션이 실패(네트워크·카카오 인앱 브라우저)해도 '불러오는 중…' 에 멈추지 않게
   const [loadFailed, setLoadFailed] = useState(false);
   // 이 기기에 기억한 신청 (카카오에서 신청·연결한 폰). 토큰 없는 /my·기한 지난 보기 링크에서 쓴다
-  const [remembered, setRemembered] = useState<{ token: string; refNo: string } | null>(null);
+  const [remembered, setRemembered] = useState<{ refNo: string } | null>(null);
   const [rememberedHere, setRememberedHere] = useState(false);
   const [view, setView] = useState<MyView | null | undefined>(undefined);
   const [editing, setEditing] = useState(false);
@@ -75,9 +76,9 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
             const mine = await loadRemembered().catch(() => null);
             if (mine) {
               setViewLink("");
-              setToken(mine.token);
+              setToken(REMEMBERED_TOKEN);
               setRememberedHere(true);
-              await refresh(mine.token);
+              await refresh(REMEMBERED_TOKEN);
               return;
             }
             if (r) setExpired(true);
@@ -95,9 +96,9 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
               // 토큰 없는 /my (채널 메뉴의 링크 등): 이 기기에 기억한 신청을 연다. #e= 가 있으면 1탭 연결 후보로만
               const mine = await loadRemembered().catch(() => null);
               if (mine && !k.entry) {
-                setToken(mine.token);
+                setToken(REMEMBERED_TOKEN);
                 setRememberedHere(true);
-                await refresh(mine.token);
+                await refresh(REMEMBERED_TOKEN);
                 return;
               }
               setRemembered(mine);
@@ -720,7 +721,7 @@ function KakaoEntryLoginCard({
 }: {
   entryToken: string;
   /** 이 기기에 기억한 신청. 있으면 링크를 넣지 않고 1탭으로 연결한다 (누르기 전에는 잇지 않는다) */
-  remembered?: { token: string; refNo: string } | null;
+  remembered?: { refNo: string } | null;
   privacyDoc: ConsentDocs["privacy"];
   onLogin: (token: string, seenPrivacyVersion?: string) => Promise<{ ok: boolean; message: string; needConsent?: boolean }>;
 }) {
@@ -753,7 +754,7 @@ function KakaoEntryLoginCard({
       </p>
       {msg && <p className="muted">{msg}</p>}
       {remembered && (
-        <button type="button" className="primary big" disabled={busy || (needConsent && !agreed)} onClick={() => void submit(remembered.token)}>
+        <button type="button" className="primary big" disabled={busy || (needConsent && !agreed)} onClick={() => void submit(REMEMBERED_TOKEN)}>
           {busy ? "연결하는 중…" : `이 기기의 신청 ${remembered.refNo} 와 연결`}
         </button>
       )}

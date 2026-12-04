@@ -2,6 +2,7 @@
 
 import { ctx } from "@/src/lib/server";
 import { forgetCustomerToken, rememberCustomerToken, rememberedCustomerToken } from "@/src/lib/my-device";
+import { REMEMBERED_TOKEN } from "@/src/lib/my-device-shared";
 import { dataToRaw, formToRaw, type FormState } from "@/src/lib/form";
 import { labelOf, loadOptions } from "@/src/lib/config";
 import { candidateText } from "@/src/lib/display";
@@ -17,6 +18,11 @@ import { loadPrices } from "@/src/lib/estimate";
 import { todayIn } from "@/src/lib/dates";
 import type { CandidateFit } from "@/src/lib/applications";
 import { customerRouteEstimate } from "@/src/lib/delivery-routes/service";
+
+async function customerTokenForAction(token: string): Promise<string> {
+  const value = String(token);
+  return value === REMEMBERED_TOKEN ? ((await rememberedCustomerToken()) ?? "") : value;
+}
 
 /** 일본 시간 YYYY-MM-DD HH:mm */
 const jst = (d: Date) => {
@@ -111,16 +117,20 @@ export type MyView = {
 
 export async function loadMine(token: string): Promise<MyView | null> {
   const { svc } = await ctx();
-  const v = await svc.getForCustomer(token);
-  if (!v) return null;
-  return toMyView(v, "full", await svc.estimateInquiriesForCustomer(token));
+  const customerToken = await customerTokenForAction(token);
+  const v = await svc.getForCustomer(customerToken);
+  if (!v) {
+    if (token === REMEMBERED_TOKEN) await forgetCustomerToken();
+    return null;
+  }
+  return toMyView(v, "full", await svc.estimateInquiriesForCustomer(customerToken));
 }
 
 /**
  * 이 기기에 기억한 신청 (카카오 흐름에서만 기억한다). 토큰 없는 /my 로 왔을 때 쓴다.
  * 끝났거나 다시 발급되어 쓸 수 없는 토큰이면 잊고 null.
  */
-export async function loadRemembered(): Promise<{ token: string; refNo: string } | null> {
+export async function loadRemembered(): Promise<{ refNo: string } | null> {
   const token = await rememberedCustomerToken();
   if (!token) return null;
   const { svc } = await ctx();
@@ -129,7 +139,7 @@ export async function loadRemembered(): Promise<{ token: string; refNo: string }
     await forgetCustomerToken();
     return null;
   }
-  return { token, refNo: v.refNo };
+  return { refNo: v.refNo };
 }
 
 /** 이 기기에서 잊기 (신청·연결은 그대로) */
@@ -179,14 +189,15 @@ export async function issueKakaoLinkCode(
 ): Promise<{ ok: true; code: string; minutes: number } | { ok: false; message: string; needConsent?: boolean }> {
   if (!linkKeyFromEnv(process.env).key) return { ok: false, message: "지금은 카카오톡 연결을 쓸 수 없습니다." };
   const { svc, db } = await ctx();
-  const v = await svc.getForCustomer(String(token));
+  const customerToken = await customerTokenForAction(token);
+  const v = await svc.getForCustomer(customerToken);
   if (!v) return { ok: false, message: "링크가 올바르지 않습니다." };
   if (v.status === "cancelled" || v.status === "rejected" || v.status === "completed") return { ok: false, message: "끝난 신청은 연결할 수 없습니다." };
   if (v.consent.privacy?.version !== svc.consentDocs().privacy.version) {
     if (typeof seenPrivacyVersion !== "string" || seenPrivacyVersion === "") {
       return { ok: false, needConsent: true, message: "카카오톡과 잇기 전에 바뀐 개인정보 동의 문구를 읽고 동의해 주세요." };
     }
-    const r = await svc.renewPrivacyConsent(String(token), seenPrivacyVersion, "kakao_link");
+    const r = await svc.renewPrivacyConsent(customerToken, seenPrivacyVersion, "kakao_link");
     if (!r.ok) return { ok: false, needConsent: true, message: r.message };
   }
   const r = await issueLinkCode(db, v.id, new Date());
@@ -206,7 +217,7 @@ export async function linkMineByEntry(
   if (!key) return { ok: false, message: "지금은 카카오톡 연결을 쓸 수 없습니다." };
   if (typeof entryToken !== "string" || entryToken.length > 200) return { ok: false, message: "연결 토큰이 올바르지 않습니다. 채널에서 다시 눌러 주세요." };
   const { svc, db, consent } = await ctx();
-  const given = String(token);
+  const given = await customerTokenForAction(token);
   const m = /(?:^|[#&])t=([A-Za-z0-9_-]+)(?:&|$)/.exec(given);
   const customerToken = m?.[1] ?? given;
   let v = await svc.getForCustomer(customerToken);
@@ -240,7 +251,7 @@ export async function linkMineByEntry(
 /** 카카오톡 연결 해제 (원래 링크로만) */
 export async function unlinkKakaoMine(token: string): Promise<{ ok: boolean; message: string }> {
   const { svc, db } = await ctx();
-  const v = await svc.getForCustomer(String(token));
+  const v = await svc.getForCustomer(await customerTokenForAction(token));
   if (!v) return { ok: false, message: "링크가 올바르지 않습니다." };
   const done = await unlinkKakao(db, v.id);
   if (done) await svc.logEvent(v.id, "customer", "kakao_unlinked", {});
@@ -263,7 +274,7 @@ export async function chooseRentalEndMine(
 ): Promise<{ ok: boolean; message: string }> {
   const { svc } = await ctx();
   const raw = Object.fromEntries(Object.entries(input).map(([k, v]) => [k, typeof v === "string" ? v : ""]));
-  const res = await svc.chooseRentalEnd(String(token), raw);
+  const res = await svc.chooseRentalEnd(await customerTokenForAction(token), raw);
   if (!res.ok) return { ok: false, message: res.message };
   return { ok: true, message: "종료 선택을 보냈습니다. 대표가 확인하고 확정하면 카카오톡으로 알려 드립니다." };
 }
@@ -377,7 +388,7 @@ async function toMyView(v: ApplicationView, mode: "full" | "view", inquiries: { 
 
 export async function updateMine(prev: FormState, fd: FormData): Promise<FormState> {
   const { svc } = await ctx();
-  const token = String(fd.get("$token") ?? "");
+  const token = await customerTokenForAction(String(fd.get("$token") ?? ""));
   const version = Number(fd.get("$version"));
   const raw = formToRaw(fd);
   const res = await svc.updateByCustomer(token, raw, version);
@@ -387,9 +398,10 @@ export async function updateMine(prev: FormState, fd: FormData): Promise<FormSta
 
 export async function cancelMine(token: string): Promise<{ ok: boolean; message: string }> {
   const { svc } = await ctx();
-  const res = await svc.cancelByCustomer(token);
+  const customerToken = await customerTokenForAction(token);
+  const res = await svc.cancelByCustomer(customerToken);
   if (!res.ok) return { ok: false, message: res.message };
-  const v = await svc.getForCustomer(token);
+  const v = await svc.getForCustomer(customerToken);
   return v?.status === "cancelled"
     ? { ok: true, message: "취소했습니다. 취소 수수료는 없습니다." }
     : { ok: true, message: "취소를 요청했습니다. 대표가 확인하면 취소가 확정됩니다." };
@@ -398,7 +410,7 @@ export async function cancelMine(token: string): Promise<{ ok: boolean; message:
 /** 승인 후의 취소 요청을 거둔다 (정해진 배송 일정은 그대로) */
 export async function withdrawCancelMine(token: string): Promise<{ ok: boolean; message: string }> {
   const { svc } = await ctx();
-  const res = await svc.withdrawCancelRequest(token);
+  const res = await svc.withdrawCancelRequest(await customerTokenForAction(token));
   return res.ok
     ? { ok: true, message: "취소 요청을 거뒀습니다. 정해진 배송 일정은 그대로입니다." }
     : { ok: false, message: res.message };
@@ -407,14 +419,14 @@ export async function withdrawCancelMine(token: string): Promise<{ ok: boolean; 
 /** 견적에 동의 (본 견적의 version 을 함께 보낸다: 그사이 대표가 고쳤으면 거절) */
 export async function agreeMine(token: string, estimateVersion: number): Promise<{ ok: boolean; message: string }> {
   const { svc } = await ctx();
-  const res = await svc.agreeEstimate(String(token), Number(estimateVersion));
+  const res = await svc.agreeEstimate(await customerTokenForAction(token), Number(estimateVersion));
   return res.ok ? { ok: true, message: "견적에 동의했습니다. 대표가 배송일을 고르면 카카오톡으로 알려 드립니다. 그 날을 이 화면에서 확정해 주세요." } : { ok: false, message: res.message };
 }
 
 /** 견적에 문의 남기기 (대표가 카카오톡으로 답한다) */
 export async function inquireMine(token: string, message: string): Promise<{ ok: boolean; message: string }> {
   const { svc } = await ctx();
-  const res = await svc.inquireEstimate(String(token), typeof message === "string" ? message.slice(0, 2000) : "");
+  const res = await svc.inquireEstimate(await customerTokenForAction(token), typeof message === "string" ? message.slice(0, 2000) : "");
   return res.ok ? { ok: true, message: "문의를 보냈습니다. 대표가 카카오톡으로 답해 드립니다." } : { ok: false, message: res.message };
 }
 
@@ -432,7 +444,7 @@ const CONFIRMED_MSG = "배송일을 확정했습니다. 입금 안내를 확인�
 /** 대표가 고른 배송일을 확정 (원래 링크). 조건에 동의 체크가 없으면 서버가 거절한다 */
 export async function confirmMine(token: string, a: ConfirmArgs): Promise<{ ok: boolean; message: string }> {
   const { svc } = await ctx();
-  const res = await svc.confirmByCustomer(String(token), confirmInput(a));
+  const res = await svc.confirmByCustomer(await customerTokenForAction(token), confirmInput(a));
   return res.ok ? { ok: true, message: CONFIRMED_MSG } : { ok: false, message: res.message };
 }
 
@@ -451,7 +463,7 @@ const DECLINED_MSG = "보내 주신 내용을 대표에게 전했습니다. 새 
 /** 고른 날이 어려울 때 다른 날을 요청 (원래 링크) */
 export async function declineMine(token: string, seq: number, message: string): Promise<{ ok: boolean; message: string }> {
   const { svc } = await ctx();
-  const res = await svc.declineByCustomer(String(token), Number(seq), typeof message === "string" ? message.slice(0, 2000) : "");
+  const res = await svc.declineByCustomer(await customerTokenForAction(token), Number(seq), typeof message === "string" ? message.slice(0, 2000) : "");
   return res.ok ? { ok: true, message: DECLINED_MSG } : { ok: false, message: res.message };
 }
 

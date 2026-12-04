@@ -37,7 +37,8 @@ vi.mock("@/src/lib/server", () => ({
 }));
 const { loadByViewLink, loadMine, loadRemembered, forgetThisDevice, linkMineByEntry } = await import("../app/my/actions");
 const { submitApplication } = await import("../app/apply/actions");
-const { MY_DEVICE_COOKIE } = await import("../src/lib/my-device");
+const { MY_DEVICE_COOKIE, deviceCookieOptions } = await import("../src/lib/my-device");
+const { REMEMBERED_TOKEN } = await import("../src/lib/my-device-shared");
 
 const deps = (w: World, now: Date): AccountDeps => ({
   config: { enabled: true, secret: "x".repeat(32), callbackHosts: [], botId: BOT },
@@ -110,9 +111,13 @@ describe("[신청하기] → 신청 → [내 신청] → /my", () => {
     const app = await applyViaBot(w, "menu-user");
     const c = store.jar.get(MY_DEVICE_COOKIE);
     expect(c?.opts).toMatchObject({ httpOnly: true, sameSite: "lax", path: "/my" });
+    expect(deviceCookieOptions({ NODE_ENV: "production" })).toMatchObject({ secure: true });
+    expect(deviceCookieOptions({ NODE_ENV: "test" })).toMatchObject({ secure: false });
     const mine = await loadRemembered();
+    expect(JSON.stringify(mine)).not.toContain(app.token);
+    expect(mine).toEqual({ refNo: app.refNo });
+    expect((await loadMine(REMEMBERED_TOKEN))?.refNo).toBe(app.refNo);
     expect(mine?.refNo).toBe(app.refNo);
-    expect((await loadMine(mine!.token))?.refNo).toBe(app.refNo);
   });
 
   it("카카오 흐름이 아닌 신청(사내·일반 /apply)은 기기에 기억하지 않는다", async () => {
@@ -142,10 +147,11 @@ describe("[신청하기] → 신청 → [내 신청] → /my", () => {
     const st = await submitApplication({ seq: 0, ok: false }, formData(sampleForm(), { $kakaoEntry: expired }));
     expect(st).toMatchObject({ ok: true, kakaoLinked: false });
     const mine = await loadRemembered();
+    expect(mine).toEqual({ refNo: st.refNo });
     expect(mine?.refNo).toBe(st.refNo);
     // linkMineByEntry 는 지금 시각으로 기한을 본다
     const entry = await issueEntryToken(w.db, KEY, kakaoUserHash(KEY, "late-user"), new Date());
-    expect(await linkMineByEntry(mine!.token, entry)).toMatchObject({ ok: true });
+    expect(await linkMineByEntry(REMEMBERED_TOKEN, entry)).toMatchObject({ ok: true });
     expect((await w.svc.listForKakaoUser(kakaoUserHash(KEY, "late-user"))).map((v) => v.refNo)).toEqual([st.refNo]);
   });
 });
