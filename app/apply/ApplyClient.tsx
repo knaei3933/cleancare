@@ -9,15 +9,22 @@ import { SecretLink } from "../components/SecretLink";
 import { submitApplication } from "./actions";
 
 export function ApplyClient({ options, consent, earliest, agencies, pricing }: { options: IntakeOptions; consent: ConsentDocs; earliest: string; agencies: string[]; pricing: FormPricing }) {
-  // 카카오의 '신청하기' 링크 (/apply#k=…): 이 신청을 그 카카오톡과 잇는 한 번용 코드. # 뒤라 서버 로그·Referer 에 가지 않는다
+  // 봇이 내는 서명 자동연결 토큰 (/apply#e=…). 예비로 옛 한 번용 코드(/apply#k=…)도 받는다.
+  // # 뒤라 서버 로그·Referer 에 가지 않는다
+  const [kakaoEntry, setKakaoEntry] = useState("");
   const [kakao, setKakao] = useState("");
   useEffect(() => {
-    const m = /(?:^|[#&])k=([A-Za-z0-9_-]{43})(?:&|$)/.exec(window.location.hash);
-    if (m) setKakao(m[1]);
+    const e = /(?:^|[#&])e=(e\.[A-Za-z0-9_-]+\.[0-9a-z]+\.[A-Za-z0-9_-]+)(?:&|$)/.exec(window.location.hash);
+    const k = /(?:^|[#&])k=([A-Za-z0-9_-]{43})(?:&|$)/.exec(window.location.hash);
+    if (e) setKakaoEntry(e[1]);
+    if (k) setKakao(k[1]);
   }, []);
   return (
     <ApplicationForm
-      hidden={kakao ? { $kakao: kakao } : {}}
+      hidden={{
+        ...(kakao ? { $kakao: kakao } : {}),
+        ...(kakaoEntry ? { $kakaoEntry: kakaoEntry } : {}),
+      }}
       options={options}
       consent={consent}
       earliest={earliest}

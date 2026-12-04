@@ -9,7 +9,7 @@ import { estimateStage, type ApplicationView, type EstimateStage } from "@/src/l
 import type { EstimateLine } from "@/src/lib/estimate";
 import { FLOW_LABEL_CUSTOMER, lockedAfterPayment, type FlowStage } from "@/src/lib/flow";
 import { bankLine, loadBank, overseasRemit, type OverseasRemit } from "@/src/lib/bank";
-import { issueLinkCode, linkKeyFromEnv, parseViewToken, unlinkKakao, viewMacMatches } from "@/src/lib/kakao-link";
+import { issueLinkCode, linkKeyFromEnv, parseViewToken, redeemEntryTokenForApplication, unlinkKakao, viewMacMatches } from "@/src/lib/kakao-link";
 import { loadTerms } from "@/src/lib/confirm-terms";
 import { taxIncludedFee } from "@/src/lib/cancel-fee";
 import { loadPrices } from "@/src/lib/estimate";
@@ -168,6 +168,49 @@ export async function issueKakaoLinkCode(
   }
   const r = await issueLinkCode(db, v.id, new Date());
   return { ok: true, code: r.code, minutes: 10 };
+}
+
+/**
+ * 봇 버튼(/my#e=…)으로 연 로그인 화면. 원래 /my 링크(#t=)로 본인 확인이 성공한 뒤에만
+ * 그 신청을 토큰의 카카오 사용자와 잇는다. 토큰만으로는 신청을 보여 주지 않는다.
+ */
+export async function linkMineByEntry(
+  token: string,
+  entryToken: string,
+  seenPrivacyVersion?: string,
+): Promise<{ ok: boolean; message: string; needConsent?: boolean }> {
+  const key = linkKeyFromEnv(process.env).key;
+  if (!key) return { ok: false, message: "지금은 카카오톡 연결을 쓸 수 없습니다." };
+  if (typeof entryToken !== "string" || entryToken.length > 200) return { ok: false, message: "연결 토큰이 올바르지 않습니다. 채널에서 다시 눌러 주세요." };
+  const { svc, db, consent } = await ctx();
+  const given = String(token);
+  const m = /(?:^|[#&])t=([A-Za-z0-9_-]+)(?:&|$)/.exec(given);
+  const customerToken = m?.[1] ?? given;
+  let v = await svc.getForCustomer(customerToken);
+  if (!v) return { ok: false, message: "링크가 올바르지 않습니다. 신청할 때 받은 내 신청 링크를 입력해 주세요." };
+  if (v.status === "cancelled" || v.status === "rejected" || v.status === "completed") return { ok: false, message: "끝난 신청은 연결할 수 없습니다." };
+  if (v.consent.privacy?.version !== consent.privacy.version) {
+    if (typeof seenPrivacyVersion !== "string" || seenPrivacyVersion === "") {
+      return { ok: false, needConsent: true, message: "카카오톡과 잇기 전에 바뀐 개인정보 동의 문구를 읽고 동의해 주세요." };
+    }
+    const renewed = await svc.renewPrivacyConsent(customerToken, seenPrivacyVersion, "kakao_entry");
+    if (!renewed.ok) return { ok: false, needConsent: true, message: renewed.message };
+    v = (await svc.getForCustomer(customerToken)) ?? v;
+  }
+  const r = await redeemEntryTokenForApplication(db, entryToken, key, v.id, v.consent.privacy?.version ?? null, new Date(), consent.privacy.version);
+  if (!r.ok) {
+    const message =
+      r.reason === "EXPIRED" || r.reason === "USED"
+        ? "연결 토큰의 시간이 지났거나 이미 썼습니다. 채널의 [내 신청] 을 다시 눌러 주세요."
+        : r.reason === "TAKEN"
+          ? "이 신청은 이미 다른 카카오톡과 이어져 있습니다. 담당자가 확인 후 안내드리겠습니다."
+          : r.reason === "NEED_CONSENT"
+            ? "카카오톡과 잇기 전에 개인정보 동의 문구를 읽고 동의해 주세요."
+            : "연결 토큰이 올바르지 않습니다. 채널에서 다시 눌러 주세요.";
+    return { ok: false, message, needConsent: r.reason === "NEED_CONSENT" };
+  }
+  if (!r.already) await svc.logEvent(v.id, "customer", "kakao_linked", { via: "signed_entry" });
+  return { ok: true, message: r.already ? "이미 이 카카오톡과 연결된 신청입니다." : "카카오톡과 연결했습니다." };
 }
 
 /** 카카오톡 연결 해제 (원래 링크로만) */

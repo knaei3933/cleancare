@@ -1,5 +1,6 @@
 "use server";
 
+import { linkKeyFromEnv } from "@/src/lib/kakao-link";
 import { clientSource, ctx } from "@/src/lib/server";
 import { formToRaw, type FormState } from "@/src/lib/form";
 import { normalizePostalCode } from "@/src/lib/validation";
@@ -7,9 +8,16 @@ import { normalizePostalCode } from "@/src/lib/validation";
 export async function submitApplication(prev: FormState, fd: FormData): Promise<FormState> {
   const { svc } = await ctx();
   const raw = formToRaw(fd);
-  // 카카오의 '신청하기'가 낸 링크(/apply#k=…)의 코드. 화면이 # 뒤에서 읽어 숨은 칸으로 보낸다 (서버가 모양·기한·한 번만을 본다)
+  // 봇이 낸 서명 토큰(/apply#e=…)과 예비의 옛 코드(/apply#k=…). 화면이 # 뒤에서 읽어 숨은 칸으로 보낸다
   const k = fd.get("$kakao");
-  const res = await svc.submit(raw, { source: await clientSource(), kakaoApplyCode: typeof k === "string" && k.length <= 64 ? k : undefined });
+  const e = fd.get("$kakaoEntry");
+  const linkKey = linkKeyFromEnv(process.env).key ?? undefined;
+  const res = await svc.submit(raw, {
+    source: await clientSource(),
+    kakaoApplyCode: typeof k === "string" && k.length <= 64 ? k : undefined,
+    kakaoEntryToken: typeof e === "string" && e.length <= 200 ? e : undefined,
+    kakaoLinkKey: linkKey,
+  });
   if (!res.ok) return { seq: prev.seq + 1, ok: false, message: res.message, errors: res.errors, values: raw };
   return { seq: prev.seq + 1, ok: true, token: res.token, refNo: res.refNo, kakaoLinked: res.kakaoLinked };
 }

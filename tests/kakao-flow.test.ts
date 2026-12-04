@@ -370,29 +370,29 @@ function withinLimits(j: SkillResponse) {
 }
 
 describe("카카오: 신청하기 → 신청서 링크로 잇기", () => {
-  it("'신청하기' 가 낸 링크(30분, 한 번)로 낸 신청은 그 카카오 사용자에 이어진다. 두 번째·기한 지남·다른 모양은 잇지 않는다", async () => {
+  it("'신청하기' 가 낸 서명 토큰(30분, 한 번)으로 낸 신청은 그 카카오 사용자에 이어진다. 두 번째·기한 지남·다른 모양은 잇지 않는다", async () => {
     const w = await world();
     const d = deps(w);
     const a = await call(d, "apply", body("user-A"));
     withinLimits(a.json);
     const url = (a.json.template.outputs[0] as { textCard: { buttons: { webLinkUrl: string }[] } }).textCard.buttons[0].webLinkUrl;
-    expect(url).toMatch(/^https:\/\/apply\.example\.jp\/apply#k=[A-Za-z0-9_-]{43}$/);
-    const code = url.split("#k=")[1];
-    const r1 = await w.svc.submit(sampleForm(), { kakaoApplyCode: code });
+    expect(url).toMatch(/^https:\/\/apply\.example\.jp\/apply#e=e\.[A-Za-z0-9_-]+\.[0-9a-z]+\.[A-Za-z0-9_-]+$/);
+    const token = url.split("#e=")[1];
+    const r1 = await w.svc.submit(sampleForm(), { kakaoEntryToken: token, kakaoLinkKey: KEY });
     expect(r1).toMatchObject({ ok: true, kakaoLinked: true });
-    const r2 = await w.svc.submit(sampleForm(), { kakaoApplyCode: code });
+    const r2 = await w.svc.submit(sampleForm(), { kakaoEntryToken: token, kakaoLinkKey: KEY });
     expect(r2).toMatchObject({ ok: true, kakaoLinked: false });
     // 30분 뒤의 코드
     const late = await call(deps(w, { now: () => new Date(FIXED_NOW.getTime() - 31 * 60_000) }), "apply", body("user-A"));
-    const lateCode = (late.json.template.outputs[0] as { textCard: { buttons: { webLinkUrl: string }[] } }).textCard.buttons[0].webLinkUrl.split("#k=")[1];
-    expect(await w.svc.submit(sampleForm(), { kakaoApplyCode: lateCode })).toMatchObject({ ok: true, kakaoLinked: false });
-    expect(await w.svc.submit(sampleForm(), { kakaoApplyCode: "' or 1=1 --" })).toMatchObject({ ok: true, kakaoLinked: false });
+    const lateToken = (late.json.template.outputs[0] as { textCard: { buttons: { webLinkUrl: string }[] } }).textCard.buttons[0].webLinkUrl.split("#e=")[1];
+    expect(await w.svc.submit(sampleForm(), { kakaoEntryToken: lateToken, kakaoLinkKey: KEY })).toMatchObject({ ok: true, kakaoLinked: false });
+    expect(await w.svc.submit(sampleForm(), { kakaoEntryToken: "' or 1=1 --", kakaoLinkKey: KEY })).toMatchObject({ ok: true, kakaoLinked: false });
     // 이어진 것은 A 의 '내 신청' 에만
     const myA = await call(d, "my", body("user-A"));
     withinLimits(myA.json);
     expect(textOf(myA.json)).toContain((r1 as { refNo: string }).refNo);
     const myB = await call(d, "my", body("user-B"));
-    expect(textOf(myB.json)).toContain(TEXT.notLinked.slice(0, 20));
+    expect(textOf(myB.json)).toContain(TEXT.autoLink.slice(0, 20));
     // 사용자 키·해시는 DB 에 원문으로 없다
     const rows = await w.db.query<{ user_hash: string }>("select user_hash from kakao_links");
     expect(rows[0].user_hash).toBe(kakaoUserHash(KEY, "user-A"));
@@ -490,7 +490,7 @@ describe("카카오: 견적 확인·동의 (이어진 본인만, 지금 version 
     expect(textOf(spoof.json)).toContain("이어진 신청이 아닙니다");
     expect((await w.svc.getForAdmin(a.id))!.stage).toBe("estimate_awaiting");
     const stranger = await call(d, "agree", body("user-Z", { extra: { ref: a.refNo, ev: 1 } }));
-    expect(textOf(stranger.json)).toContain(TEXT.notLinked.slice(0, 20));
+    expect(textOf(stranger.json)).toContain(TEXT.autoLink.slice(0, 20));
     expect((await w.svc.getForAdmin(a.id))!.stage).toBe("estimate_awaiting");
   });
 
@@ -677,12 +677,12 @@ describe("동의 v3: 카카오와 잇기 전에 새 판에 동의", () => {
     const { code } = await issueLinkCode(w.db, r.id, FIXED_NOW);
     expect(textOf((await call(d, "link", body("user-N", { params: { code } }))).json)).toContain(`신청 ${r.refNo}`);
     const a = await call(d, "apply", body("user-M"));
-    const k = (a.json.template.outputs[0] as { textCard: { buttons: { webLinkUrl: string }[] } }).textCard.buttons[0].webLinkUrl.split("#k=")[1];
+    const k = (a.json.template.outputs[0] as { textCard: { buttons: { webLinkUrl: string }[] } }).textCard.buttons[0].webLinkUrl.split("#e=")[1];
     // 예전 판의 글로 신청하면 신청부터 거절 (판이 바뀌었다고 안내) → 이어지지도 않는다
-    const stale = await w.svc.submit(sampleForm({ consentPrivacyVersion: OLD_PRIVACY }), { kakaoApplyCode: k });
+    const stale = await w.svc.submit(sampleForm({ consentPrivacyVersion: OLD_PRIVACY }), { kakaoEntryToken: k, kakaoLinkKey: KEY });
     expect(stale).toMatchObject({ ok: false, code: "INVALID" });
-    expect(await w.db.query("select 1 from kakao_link_codes where used_at is not null and kind = 'apply'")).toHaveLength(0);
-    expect(await w.svc.submit(sampleForm(), { kakaoApplyCode: k })).toMatchObject({ ok: true, kakaoLinked: true });
+    expect(await w.db.query("select 1 from kakao_link_codes where used_at is not null and kind = 'entry'")).toHaveLength(0);
+    expect(await w.svc.submit(sampleForm(), { kakaoEntryToken: k, kakaoLinkKey: KEY })).toMatchObject({ ok: true, kakaoLinked: true });
   });
 
   it("코드를 받은 뒤 동의 판이 바뀌면(문구 설정이 바뀜) 잇지 않는다", async () => {

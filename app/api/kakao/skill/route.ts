@@ -1,7 +1,7 @@
 import { handleKakaoSkill, KAKAO_BODY_READ_TIMEOUT_MS, logAuthFailLocked, logReject, MAX_BODY_BYTES, readBodyLimited, SECRET_HEADER, secretMatches } from "@/src/lib/ai/kakao";
 import { aiPrices } from "@/src/lib/ai/prices";
 import { aiRuntime } from "@/src/lib/ai/runtime";
-import { statusExtras, withExtras } from "@/src/lib/kakao-account";
+import { statusOrEntryExtras, withExtras } from "@/src/lib/kakao-account";
 import { botUserKeyOf, kakaoUserHash, linkKeyFromEnv } from "@/src/lib/kakao-link";
 import { ctx, customerOrigin } from "@/src/lib/server";
 
@@ -57,12 +57,12 @@ export async function POST(req: Request): Promise<Response> {
       limiter: rt.limiters.kakao,
       totalLimiter: rt.limiters.kakaoTotal,
       startedAt,
-      // feat/kakao-flow: 이어진 신청이 있으면 답 아래에 상태 카드 + [내 신청] (KAKAO_LINK_KEY 가 있을 때만. 읽기만)
+      // feat/kakao-autolink: 이어진 신청이 있으면 상태 카드, 없으면 서명 자동연결 버튼. 답 내용은 바꾸지 않는다
       extras: async (userId) => {
         const linkKey = linkKeyFromEnv(process.env).key;
         if (!linkKey) return null;
-        const { svc } = await ctx();
-        const ex = await statusExtras(userId, { linkKey, svc, origin: customerOrigin() });
+        const { svc, db } = await ctx();
+        const ex = await statusOrEntryExtras(userId, { linkKey, svc, db, origin: customerOrigin() });
         return ex ? (json: unknown) => withExtras(json, ex) : null;
       },
       onHumanRequested: async (userId) => {

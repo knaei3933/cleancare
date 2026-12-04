@@ -17,6 +17,7 @@ import {
   declineMine,
   inquireMine,
   issueKakaoLinkCode,
+  linkMineByEntry,
   loadByViewLink,
   loadMine,
   unlinkKakaoMine,
@@ -32,6 +33,7 @@ import { OVERSEAS_NOTES, REMIT_PURPOSE, type OverseasRemit } from "@/src/lib/ban
 export function MyClient({ options, consent, earliest, agencies, pricing }: { options: IntakeOptions; consent: ConsentDocs; earliest: string; agencies: string[]; pricing: FormPricing }) {
   const [token, setToken] = useState("");
   const [viewLink, setViewLink] = useState("");
+  const [entryToken, setEntryToken] = useState("");
   const [expired, setExpired] = useState(false);
   const [view, setView] = useState<MyView | null | undefined>(undefined);
   const [editing, setEditing] = useState(false);
@@ -49,12 +51,19 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
 
   useEffect(() => {
     const stop = bindMyHashChanges(window, (k) => {
+      setEntryToken(k.entry ?? "");
       if (k.kind === "v") {
         setViewLink(k.value);
         void refreshView(k.value);
       } else {
         setToken(k.value);
-        void refresh(k.value);
+        void (async () => {
+          if (k.entry && k.value) {
+            const r = await linkMineByEntry(k.value, k.entry);
+            if (r.ok) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+          }
+          await refresh(k.value);
+        })();
       }
     });
     return stop;
@@ -67,6 +76,22 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
         <h2>링크의 기한이 지났습니다</h2>
         <p>카카오톡 채널의 채팅방 메뉴에서 [내 신청] 을 다시 눌러 새 링크를 열어 주세요. 처음 받은 내 신청 링크(저장해 둔 것)로도 볼 수 있습니다.</p>
       </section>
+    );
+  }
+  if (view === null && entryToken) {
+    return (
+      <KakaoEntryLoginCard
+        entryToken={entryToken}
+        privacyDoc={consent.privacy}
+        onLogin={async (token, agreedPrivacyVersion) => {
+          const r = await linkMineByEntry(token, entryToken, agreedPrivacyVersion);
+          if (r.ok) {
+            window.history.replaceState(null, "", window.location.pathname + window.location.search);
+            await refresh(token);
+          }
+          return r;
+        }}
+      />
     );
   }
   if (view === null) {
@@ -573,7 +598,66 @@ function OverseasRemitBlock({ r, refNo, amount }: { r: OverseasRemit; refNo: str
   );
 }
 
-/** 카카오톡 연결: 6자리 코드를 받아 채널의 [신청 연결] 에 입력한다. 연결하면 채널에서 진행 상황을 볼 수 있다 */
+/** 봇이 내 [내 신청] 토큰 링크로 온 화면. 토큰만으로는 아무것도 보여 주지 않고, 원래 링크로 로그인한 뒤 연결한다 */
+function KakaoEntryLoginCard({
+  entryToken,
+  privacyDoc,
+  onLogin,
+}: {
+  entryToken: string;
+  privacyDoc: ConsentDocs["privacy"];
+  onLogin: (token: string, seenPrivacyVersion?: string) => Promise<{ ok: boolean; message: string; needConsent?: boolean }>;
+}) {
+  const [token, setToken] = useState("");
+  const [msg, setMsg] = useState("");
+  const [needConsent, setNeedConsent] = useState(false);
+  const [agreed, setAgreed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <section className="estimate-card kakao-link" aria-labelledby="kakao-entry-title">
+      <h2 id="kakao-entry-title">카카오톡 연결</h2>
+      <p>채널의 [내 신청] 을 눌렀습니다. 신청할 때 받은 내 신청 링크(#t=…)를 넣고 로그인하면 자동으로 연결돼요.</p>
+      {msg && <p className="muted">{msg}</p>}
+      {needConsent && (
+        <div className="consent-item kakao-consent">
+          <p className="banner banner-warn" role="note">개인정보 동의 문구가 바뀌었습니다. 읽고 동의해 주세요.</p>
+          <ConsentDocDetails doc={privacyDoc} />
+          <label className="check">
+            <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+            <span>{privacyDoc.checkboxLabel}</span>
+          </label>
+        </div>
+      )}
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!token.trim() || busy) return;
+          setBusy(true);
+          const r = await onLogin(token.trim(), needConsent && agreed ? privacyDoc.version : undefined);
+          setNeedConsent(Boolean(r.needConsent));
+          setMsg(r.message);
+          setBusy(false);
+        }}
+      >
+        <label htmlFor="kakao-entry-token">신청할 때 받은 내 신청 링크 (#t= 뒤의 값만 넣어도 됩니다)</label>
+        <input
+          id="kakao-entry-token"
+          className="input"
+          type="password"
+          autoComplete="off"
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+          required
+        />
+        <button type="submit" className="primary" disabled={busy || (needConsent && !agreed)}>
+          {busy ? "연결하는 중…" : "로그인하고 연결"}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+/** 카카오톡 연결 예비: 6자리 코드를 받아 채널의 [신청 연결] 에 입력한다. 연결하면 채널에서 진행 상황을 볼 수 있다 */
 function KakaoLinkCard({
   token,
   linked,

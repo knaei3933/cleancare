@@ -8,8 +8,9 @@ import { REF_RE } from "./flow";
  *
  * - 카카오의 사용자 키(botUserKey)는 저장하지 않는다. HMAC-SHA256(KAKAO_LINK_KEY) 한 값(user_hash)만.
  * - 잇는 길은 둘뿐 (남이 알 수 있는 신청 번호·이름·전화로는 잇지 않는다):
- *   1) 카카오의 '신청하기' → 스킬이 낸 한 번용 신청서 링크 (/apply#k=, 30분) 로 낸 신청
- *   2) /my(진짜 링크로 연 사람)가 낸 6자리 연결 코드 (10분, 한 번) 를 자기 카카오에서 친 때
+ *   1) 카카오의 '신청하기' → 스킬이 낸 서명 자동연결 토큰 (/apply#e=, 30분, 한 번) 로 낸 신청
+ *   2) /my(진짜 링크로 로그인한 사람)가 봇 버튼의 서명 토큰 (/my#e=, 30분, 한 번) 으로 잇는다
+ *   3) 예비: /my(진짜 링크로 연 사람)가 낸 6자리 연결 코드 (10분, 한 번) 를 자기 카카오에서 친 때
  * - 보기 링크 (/my#v=): 카카오의 '내 신청'·대표의 안내 문구에 넣는 링크. 신청 번호·기한·세대(access_epoch)에 HMAC 서명.
  *   이 링크로는 보기와 견적 동의만 (취소·변경은 /my 의 원래 링크로. 오너 결정). 링크를 다시 만들면 세대가 올라 모두 무효.
  */
@@ -17,6 +18,8 @@ import { REF_RE } from "./flow";
 export const LINK_KEY_MIN_CHARS = 32;
 export const APPLY_CODE_TTL_MS = 30 * 60_000;
 export const LINK_CODE_TTL_MS = 10 * 60_000;
+/** 봇이 답할 때 만드는 자동연결 토큰 (/apply#e=·/my#e=). 짧게 쓰고 한 번만 쓴다 */
+export const ENTRY_TTL_MS = 30 * 60_000;
 /** 카카오 '내 신청' 카드의 보기 링크 (설계: 2시간) */
 export const VIEW_TTL_KAKAO_MS = 2 * 3600_000;
 /** 대표가 복사해 1:1 채팅에 붙이는 안내 문구의 보기 링크 (채팅은 늦게 읽으므로 7일) */
@@ -55,6 +58,97 @@ export async function issueApplyCode(db: Db, userHash: string, now: Date): Promi
     new Date(now.getTime() + APPLY_CODE_TTL_MS),
   ]);
   return code;
+}
+
+// ───────── 봇 버튼의 서명 자동연결 토큰 ─────────
+
+/**
+ * 모양: e.<nonce 32자>.<기한(초, 36진)>.<HMAC 32자>. URL 의 hash 에 넣으므로 서버 로그·Referer 에 가지 않는다.
+ * URL 에는 카카오 id·user_hash 도 넣지 않고, nonce 로만 DB 의 user_hash 를 찾는다.
+ * 서명 = HMAC-SHA256(KAKAO_LINK_KEY, "entry|nonce|기한") 의 24바이트. DB 에는 토큰 전체의 sha256 만 남긴다.
+ */
+export async function issueEntryToken(db: Db, key: string, userHash: string, now: Date, ttlMs = ENTRY_TTL_MS): Promise<string> {
+  const nonce = randomBytes(24).toString("base64url");
+  const exp = Math.floor((now.getTime() + ttlMs) / 1000).toString(36);
+  const token = `e.${nonce}.${exp}.${entryMac(key, nonce, exp)}`;
+  await db.query("delete from kakao_link_codes where kind = 'entry' and expires_at < $1", [new Date(now.getTime() - 24 * 3600_000)]);
+  await db.query("insert into kakao_link_codes (code_hash, kind, user_hash, expires_at) values ($1, 'entry', $2, $3)", [
+    hashToken(`entry:${token}`),
+    userHash,
+    new Date(now.getTime() + ttlMs),
+  ]);
+  return token;
+}
+
+function entryMac(key: string, nonce: string, exp: string): string {
+  return hmac(key, `entry|${nonce}|${exp}`).subarray(0, 24).toString("base64url");
+}
+
+export const ENTRY_TOKEN_RE = /^e\.[A-Za-z0-9_-]{32}\.[0-9a-z]{1,10}\.[A-Za-z0-9_-]{32}$/;
+
+/** 모양·기한·서명만 본다 (DB 조회 전). 만족하면 token 을 그대로 DB 에서 한 번만 소진한다 */
+export function verifyEntryToken(key: string, raw: unknown, now: Date): { token: string } | null {
+  if (typeof raw !== "string" || !ENTRY_TOKEN_RE.test(raw)) return null;
+  const [, nonce, exp, mac] = raw.split(".");
+  const expMs = parseInt(exp, 36) * 1000;
+  if (!Number.isFinite(expMs) || expMs <= now.getTime()) return null;
+  const want = Buffer.from(entryMac(key, nonce, exp));
+  const got = Buffer.from(mac);
+  if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
+  return { token: raw };
+}
+
+export type EntryRedeemResult = { ok: true; userHash: string } | { ok: false; reason: "BAD" | "EXPIRED" | "USED" };
+
+/** 서명 토큰 → 발급한 카카오 사용자의 user_hash. 같은 토큰은 두 번 쓸 수 없다 */
+export async function redeemEntryToken(db: Db, raw: unknown, key: string, now: Date): Promise<EntryRedeemResult> {
+  if (typeof raw === "string" && ENTRY_TOKEN_RE.test(raw)) {
+    const expMs = parseInt(raw.split(".")[2], 36) * 1000;
+    if (Number.isFinite(expMs) && expMs <= now.getTime()) return { ok: false, reason: "EXPIRED" };
+  }
+  const t = verifyEntryToken(key, raw, now);
+  if (!t) return { ok: false, reason: "BAD" };
+  const [row] = await db.query<{ user_hash: string; expires_at: Date; used_at: Date | null }>(
+    "select user_hash, expires_at, used_at from kakao_link_codes where code_hash = $1 and kind = 'entry'",
+    [hashToken(`entry:${t.token}`)],
+  );
+  if (!row) return { ok: false, reason: "BAD" };
+  if (row.used_at) return { ok: false, reason: "USED" };
+  if (row.expires_at <= now) return { ok: false, reason: "EXPIRED" };
+  const [used] = await db.query<{ user_hash: string }>(
+    "update kakao_link_codes set used_at = $2 where code_hash = $1 and kind = 'entry' and used_at is null and expires_at > $2 returning user_hash",
+    [hashToken(`entry:${t.token}`), now],
+  );
+  return used ? { ok: true, userHash: used.user_hash } : { ok: false, reason: "USED" };
+}
+
+export type EntryLinkResult =
+  | { ok: true; applicationId: string; already: boolean }
+  | { ok: false; reason: "BAD" | "EXPIRED" | "USED" | "TAKEN" | "NEED_CONSENT" };
+
+/**
+ * /my 의 원래 링크로 로그인한 신청을, 봇 버튼 토큰의 카카오 사용자와 잇는다.
+ * 토큰만으로는 신청을 볼 수 없다. 이 함수를 부르려면 token_hash 로 본인 확인이 먼저 성공해야 한다.
+ */
+export async function redeemEntryTokenForApplication(
+  db: Db,
+  raw: unknown,
+  key: string,
+  applicationId: string,
+  applicationPrivacyVersion: string | null,
+  now: Date,
+  privacyVersion: string,
+): Promise<EntryLinkResult> {
+  if (applicationPrivacyVersion !== privacyVersion) return { ok: false, reason: "NEED_CONSENT" };
+  return db.transaction(async (tx): Promise<EntryLinkResult> => {
+    const r = await redeemEntryToken(tx, raw, key, now);
+    if (!r.ok) return r;
+    const [cur] = await tx.query<{ user_hash: string }>("select user_hash from kakao_links where application_id = $1 for update", [applicationId]);
+    if (cur && cur.user_hash === r.userHash) return { ok: true, applicationId, already: true };
+    if (cur) return { ok: false, reason: "TAKEN" };
+    await tx.query("insert into kakao_links (application_id, user_hash, linked_at, linked_via) values ($1, $2, $3, 'signed_entry')", [applicationId, r.userHash, now]);
+    return { ok: true, applicationId, already: false };
+  });
 }
 
 /**

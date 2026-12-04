@@ -16,6 +16,7 @@ import { autoLockText } from "./display";
 import { groupCellText } from "./addons";
 import { draftEstimate, loadPrices, totalsOf, validateEstimateInput, yen, type EstimateInput, type EstimateLine, type Tier } from "./estimate";
 import { flowStage, lockedAfterPayment, newRefNo, type FlowStage, type PaymentStatus } from "./flow";
+import { redeemEntryToken } from "./kakao-link";
 import { parseRentalEndChoice, validateRentalEndInput, type RentalEndChoiceView } from "./rental-end";
 
 /**
@@ -545,7 +546,7 @@ export class ApplicationService {
    */
   async submit(
     raw: RawForm,
-    meta: { source?: string; kakaoApplyCode?: string } = {},
+    meta: { source?: string; kakaoApplyCode?: string; kakaoEntryToken?: string; kakaoLinkKey?: string } = {},
   ): Promise<{ ok: true; id: string; token: string; refNo: string; kakaoLinked: boolean } | Fail> {
     const now = this.clock.now();
     const v = validateApplication(raw, this.opts, now, undefined, await agencyNames(this.db));
@@ -584,6 +585,15 @@ export class ApplicationService {
         if (code) {
           await tx.query("insert into kakao_links (application_id, user_hash, linked_at, linked_via) values ($1, $2, $3, 'apply_link')", [row.id, code.user_hash, now]);
           await this.log(tx, row.id, now, "customer", "kakao_linked", { via: "apply_link" });
+          kakaoLinked = true;
+        }
+      }
+      if (!kakaoLinked && meta.kakaoEntryToken && meta.kakaoLinkKey) {
+        // 서명·기한·한 번 사용을 토큰 자체와 DB 에서 다시 본다. 실패해도 신청은 그대로 받는다
+        const entry = await redeemEntryToken(tx, meta.kakaoEntryToken, meta.kakaoLinkKey, now);
+        if (entry.ok) {
+          await tx.query("insert into kakao_links (application_id, user_hash, linked_at, linked_via) values ($1, $2, $3, 'signed_entry')", [row.id, entry.userHash, now]);
+          await this.log(tx, row.id, now, "customer", "kakao_linked", { via: "signed_entry" });
           kakaoLinked = true;
         }
       }

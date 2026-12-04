@@ -1,13 +1,13 @@
 import type { Db } from "./db";
 import type { ApplicationService, ApplicationView } from "./applications";
-import { FLOW_LABEL_CUSTOMER } from "./flow";
+import { FLOW_LABEL_CUSTOMER, REF_RE } from "./flow";
 import { yen } from "./estimate";
 import { loadBank, bankLine } from "./bank";
 import { botIdMatches, botIdShape, logReject, type KakaoConfig } from "./ai/kakao";
 import type { RateLimiter } from "./ai/rate-limit";
 import {
   botUserKeyOf,
-  issueApplyCode,
+  issueEntryToken,
   kakaoUserHash,
   redeemLinkCode,
   signViewToken,
@@ -47,7 +47,7 @@ export type AccountDeps = {
 export const KAKAO_LIMITS = { outputs: 3, quickReplies: 10, quickLabel: 14, buttons: 3, buttonLabel: 14, title: 50, description: 230, carousel: 10, simpleText: 1000 };
 
 type Button = { label: string; action: "webLink" | "message"; webLinkUrl?: string; messageText?: string };
-type QuickReply = { label: string; action: "message"; messageText: string; extra?: Record<string, unknown> };
+type QuickReply = { label: string; action: "message" | "webLink"; messageText?: string; webLinkUrl?: string; extra?: Record<string, unknown> };
 type TextCard = { title: string; description: string; buttons?: Button[] };
 type Output = { simpleText: { text: string } } | { textCard: TextCard } | { carousel: { type: "textCard"; items: TextCard[] } };
 export type SkillResponse = { version: "2.0"; template: { outputs: Output[]; quickReplies?: QuickReply[] } };
@@ -77,11 +77,15 @@ const q = (label: string, extra?: Record<string, unknown>): QuickReply => ({ lab
 const Q_MY = q("내 신청");
 const Q_APPLY = q("신청하기");
 const Q_LINK = q("신청 연결");
+const qWeb = (label: string, url: string): QuickReply => ({ label, action: "webLink", webLinkUrl: url });
 
 export const TEXT = {
   notLinked: "아직 이 카카오톡과 이어진 신청이 없습니다.\n· 새로 신청: [신청하기]\n· 이미 신청했다면: 내 신청 화면(/my)의 '카카오톡 연결'에서 6자리 코드를 받아 [신청 연결] 을 눌러 입력해 주세요.",
   noOrigin: "지금은 링크를 만들 수 없습니다. 담당자가 확인 후 안내드리겠습니다.",
   linkAsk: "내 신청 화면(/my)의 '카카오톡 연결'에서 받은 6자리 코드를 입력해 주세요 (10분 안).",
+  linkWrong:
+    "입력하신 값은 연결 코드가 아닙니다. 연결 코드는 내 신청 화면(/my)의 '카카오톡 연결'에서 받는 6자리 숫자입니다. 신청 번호(CC로 시작하는 8자)는 연결 코드가 아닙니다.",
+  autoLink: "아래 [내 신청] 을 눌러 로그인하시면 자동으로 연결돼요. 6자리 코드 입력은 예비 방법입니다.",
   linkBad: "코드가 맞지 않거나 시간이 지났습니다. 내 신청 화면에서 새 코드를 받아 다시 입력해 주세요.",
   linkTaken: "이 신청은 이미 다른 카카오톡과 이어져 있습니다. 담당자가 확인 후 안내드리겠습니다.",
   linkLocked: "코드를 여러 번 틀려 잠시 연결할 수 없습니다. 10분 뒤에 다시 해 주세요.",
@@ -157,30 +161,48 @@ async function route(op: AccountOp | null, p: Parsed, userHash: string, now: Dat
     case "my":
       return myReply(userHash, now, deps);
     case "estimate":
-      return estimateReply(userHash, deps, null);
+      return estimateReply(userHash, now, deps, null);
     case "agree":
       return agreeReply(p, userHash, deps);
     case "link":
       return linkReply(p, userHash, now, deps);
     default:
-      return reply([text(TEXT.unknownOp)], [Q_MY, Q_APPLY, Q_LINK]);
+      return reply([text(TEXT.unknownOp)], [await myEntryQuick(userHash, now, deps), await applyQuick(userHash, now, deps), Q_LINK]);
   }
+}
+
+/** 봇이 매번 내는 한 번용 자동연결 토큰. URL hash 에만 넣는다 (서버 로그·Referer 에 남지 않는다) */
+async function applyQuick(userHash: string, now: Date, deps: AccountDeps): Promise<QuickReply> {
+  if (!deps.origin) return Q_APPLY;
+  const token = await issueEntryToken(deps.db, deps.linkKey, userHash, now);
+  return qWeb("신청하기", `${deps.origin}/apply#e=${token}`);
+}
+
+/** 아직 연결되지 않았을 때의 [내 신청]. /my 에서 원래 링크로 로그인하면 그 신청이 자동으로 잇긴다 */
+async function myEntryQuick(userHash: string, now: Date, deps: AccountDeps): Promise<QuickReply> {
+  if (!deps.origin) return Q_MY;
+  const token = await issueEntryToken(deps.db, deps.linkKey, userHash, now);
+  return qWeb("내 신청", `${deps.origin}/my#e=${token}`);
+}
+
+async function autoLinkReply(userHash: string, now: Date, deps: AccountDeps): Promise<SkillResponse> {
+  return reply([text(TEXT.autoLink)], [await myEntryQuick(userHash, now, deps), await applyQuick(userHash, now, deps), Q_LINK]);
 }
 
 async function applyReply(userHash: string, now: Date, deps: AccountDeps): Promise<SkillResponse> {
   if (!deps.origin) return reply([text(TEXT.noOrigin)], [Q_MY]);
-  const code = await issueApplyCode(deps.db, userHash, now);
+  const token = await issueEntryToken(deps.db, deps.linkKey, userHash, now);
   return reply(
     [
       {
         textCard: card(
           "렌탈 신청서",
           ["아래 버튼으로 신청서를 써 주세요. 이 카카오톡과 신청이 자동으로 이어집니다.", "링크는 30분 동안 한 번만 쓸 수 있어요. 다른 사람에게 보내지 마세요."],
-          [{ label: "신청서 작성", action: "webLink", webLinkUrl: `${deps.origin}/apply#k=${code}` }],
+          [{ label: "신청서 작성", action: "webLink", webLinkUrl: `${deps.origin}/apply#e=${token}` }],
         ),
       },
     ],
-    [Q_MY],
+    [await myEntryQuick(userHash, now, deps)],
   );
 }
 
@@ -205,7 +227,7 @@ export function summaryLines(v: ApplicationView, bank: string): string[] {
 
 async function myReply(userHash: string, now: Date, deps: AccountDeps): Promise<SkillResponse> {
   const apps = await deps.svc.listForKakaoUser(userHash);
-  if (apps.length === 0) return reply([text(TEXT.notLinked)], [Q_APPLY, Q_LINK]);
+  if (apps.length === 0) return reply([text(TEXT.autoLink)], [await myEntryQuick(userHash, now, deps), await applyQuick(userHash, now, deps), Q_LINK]);
   const bank = bankLine(await loadBank(deps.db));
   const items = apps.map((v) =>
     card(`${v.refNo} · ${FLOW_LABEL_CUSTOMER[v.stage]}`, summaryLines(v, bank), [
@@ -214,13 +236,14 @@ async function myReply(userHash: string, now: Date, deps: AccountDeps): Promise<
     ]),
   );
   const out: Output = items.length === 1 ? { textCard: items[0] } : { carousel: { type: "textCard", items: items.slice(0, KAKAO_LIMITS.carousel) } };
-  return reply([out], [...(apps.some((v) => v.stage === "estimate_awaiting") ? [q("견적 확인")] : []), Q_APPLY, Q_MY]);
+  const myQuick = deps.origin ? qWeb("내 신청", viewUrl(deps.origin, deps.linkKey, apps[0], now, VIEW_TTL_KAKAO_MS)) : Q_MY;
+  return reply([out], [...(apps.some((v) => v.stage === "estimate_awaiting") ? [q("견적 확인")] : []), await applyQuick(userHash, now, deps), myQuick]);
 }
 
 /** 견적 카드 + [동의합니다] (extra 에 신청 번호와 견적 version). 여러 건이면 버튼에 번호 */
-async function estimateReply(userHash: string, deps: AccountDeps, lead: string | null): Promise<SkillResponse> {
+async function estimateReply(userHash: string, now: Date, deps: AccountDeps, lead: string | null): Promise<SkillResponse> {
   const apps = await deps.svc.listForKakaoUser(userHash);
-  if (apps.length === 0) return reply([text(TEXT.notLinked)], [Q_APPLY, Q_LINK]);
+  if (apps.length === 0) return autoLinkReply(userHash, now, deps);
   const waiting = apps.filter((v) => v.stage === "estimate_awaiting" && v.estimate);
   if (waiting.length === 0) return reply([text(TEXT.noEstimate)], [Q_MY]);
   const shown = waiting.slice(0, KAKAO_LIMITS.carousel);
@@ -242,9 +265,9 @@ async function agreeReply(p: Parsed, userHash: string, deps: AccountDeps): Promi
   const ref = typeof p.extra.ref === "string" ? p.extra.ref : null;
   const ev = typeof p.extra.ev === "number" ? p.extra.ev : typeof p.extra.ev === "string" && /^\d{1,6}$/.test(p.extra.ev) ? Number(p.extra.ev) : null;
   // 버튼이 아니라 글로 "동의합니다" 를 쳤다 (extra 없음) → 견적을 다시 보여 주고 버튼을 누르게
-  if (!ref || ev === null) return estimateReply(userHash, deps, TEXT.pressAgree);
+  if (!ref || ev === null) return estimateReply(userHash, deps.now?.() ?? new Date(), deps, TEXT.pressAgree);
   const apps = await deps.svc.listForKakaoUser(userHash);
-  if (apps.length === 0) return reply([text(TEXT.notLinked)], [Q_APPLY, Q_LINK]);
+  if (apps.length === 0) return autoLinkReply(userHash, deps.now?.() ?? new Date(), deps);
   // extra 의 번호가 이 사용자에 이어진 신청이 아니면 (다른 사람의 버튼·고친 값) 거절
   const v = apps.find((a) => a.refNo === ref);
   if (!v) return reply([text("이 카카오톡과 이어진 신청이 아닙니다. [내 신청] 에서 다시 골라 주세요.")], [Q_MY]);
@@ -283,7 +306,11 @@ export function linkCodeOf(params: Record<string, unknown>, utterance: string): 
 
 async function linkReply(p: Parsed, userHash: string, now: Date, deps: AccountDeps): Promise<SkillResponse> {
   const code = linkCodeOf(p.params, p.utterance);
-  if (!code) return reply([text(TEXT.linkAsk)], [Q_MY, Q_LINK]);
+  if (!code) {
+    const given = typeof p.params.code === "string" ? p.params.code : p.utterance.trim();
+    const message = given && (REF_RE.test(given.toUpperCase()) || /[A-Za-z]/.test(given)) ? TEXT.linkWrong : TEXT.linkAsk;
+    return reply([text(message), text(TEXT.autoLink)], [await myEntryQuick(userHash, now, deps), Q_LINK]);
+  }
   // 틀린 횟수: 사용자마다 10분에 5번, 모두 합쳐 10분에 50번 (넘으면 맞는 코드도 받지 않는다: 6자리 맞히기를 막는다)
   if (deps.linkFailUser.blocked(userHash) || deps.linkFailTotal.blocked("all")) {
     logReject("rate_limited_user", 200, "account: link locked");
@@ -294,7 +321,7 @@ async function linkReply(p: Parsed, userHash: string, now: Date, deps: AccountDe
     if (r.reason === "BAD_CODE") {
       deps.linkFailUser.take(userHash);
       deps.linkFailTotal.take("all");
-      return reply([text(TEXT.linkBad)], [Q_LINK, Q_MY]);
+      return reply([text(TEXT.linkBad), text(TEXT.autoLink)], [await myEntryQuick(userHash, now, deps), Q_LINK]);
     }
     if (r.reason === "NEED_CONSENT") return reply([text(TEXT.linkNeedConsent)], [Q_MY]);
     return reply([text(TEXT.linkTaken)], [Q_MY]);
@@ -324,7 +351,31 @@ export async function statusExtras(
   const title = `내 신청 ${v.refNo} · ${FLOW_LABEL_CUSTOMER[v.stage]}`;
   const more = apps.length > 1 ? [`외 ${apps.length - 1}건은 [내 신청] 에서`] : [];
   const buttons: Button[] = deps.origin ? [{ label: "내 신청 보기", action: "webLink", webLinkUrl: viewUrl(deps.origin, deps.linkKey, v, now, VIEW_TTL_KAKAO_MS) }] : [];
-  return { outputs: [{ textCard: card(title, [...summaryLinesShort(v), ...more], buttons) }], quickReplies: [Q_MY] };
+  const quick = deps.origin && v ? [{ ...qWeb("내 신청", viewUrl(deps.origin, deps.linkKey, v, now, VIEW_TTL_KAKAO_MS)) }] : [Q_MY];
+  return { outputs: [{ textCard: card(title, [...summaryLinesShort(v), ...more], buttons) }], quickReplies: quick };
+}
+
+/**
+ * AI 의 모든 답 아래에 자동연결 버튼을 둔다. 연결된 사람은 상태 카드, 아니면 한 번용 /my·/apply 토큰만 붙인다.
+ * 빠른 연결이 목적이라 답 내용은 바꾸지 않는다.
+ */
+export async function statusOrEntryExtras(
+  botUserKey: unknown,
+  deps: { linkKey: string | null; svc: ApplicationService; db: Db; origin: string | null; now?: () => Date },
+): Promise<{ outputs: Output[]; quickReplies: QuickReply[] } | null> {
+  const key = botUserKeyOf(botUserKey);
+  if (!key || !deps.linkKey) return null;
+  const apps = await deps.svc.listForKakaoUser(kakaoUserHash(deps.linkKey, key));
+  if (apps.length > 0) return statusExtras(botUserKey, deps);
+  if (!deps.origin) return null;
+  const now = (deps.now ?? (() => new Date()))();
+  const userHash = kakaoUserHash(deps.linkKey, key);
+  const myToken = await issueEntryToken(deps.db, deps.linkKey, userHash, now);
+  const applyToken = await issueEntryToken(deps.db, deps.linkKey, userHash, now);
+  return {
+    outputs: [],
+    quickReplies: [qWeb("내 신청", `${deps.origin}/my#e=${myToken}`), qWeb("신청하기", `${deps.origin}/apply#e=${applyToken}`)],
+  };
 }
 
 function summaryLinesShort(v: ApplicationView): string[] {
@@ -341,7 +392,9 @@ export function withExtras(json: unknown, extras: { outputs: Output[]; quickRepl
   const j = json as { template?: { outputs?: unknown[]; quickReplies?: QuickReply[] } };
   if (!j.template || !Array.isArray(j.template.outputs)) return json;
   const outputs = [...j.template.outputs, ...extras.outputs].slice(0, KAKAO_LIMITS.outputs);
-  const have = new Set((j.template.quickReplies ?? []).map((x) => x.label));
-  const quickReplies = [...(j.template.quickReplies ?? []), ...extras.quickReplies.filter((x) => !have.has(x.label))].slice(0, KAKAO_LIMITS.quickReplies);
+  const replace = new Map(extras.quickReplies.map((x) => [x.label, x]));
+  const base = (j.template.quickReplies ?? []).map((x) => replace.get(x.label) ?? x);
+  const have = new Set(base.map((x) => x.label));
+  const quickReplies = [...base, ...extras.quickReplies.filter((x) => !have.has(x.label))].slice(0, KAKAO_LIMITS.quickReplies);
   return { ...j, template: { ...j.template, outputs, quickReplies } };
 }

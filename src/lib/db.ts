@@ -259,16 +259,25 @@ create table if not exists kakao_links (
 );
 create index if not exists kakao_links_user_idx on kakao_links (user_hash);
 -- 한 번만 쓰는 코드. apply = 카카오의 '신청하기'가 낸 신청서 링크 (30분, user_hash 있음),
--- link = /my 가 낸 6자리 연결 코드 (10분, application_id 있음). code_hash = sha256 (원문은 저장하지 않는다)
+-- link = /my 가 낸 6자리 연결 코드 (10분, application_id 있음),
+-- entry = 봇 버튼의 서명 자동연결 토큰 (30분, user_hash 있음). code_hash = sha256 (원문은 저장하지 않는다)
 create table if not exists kakao_link_codes (
   code_hash text primary key,
-  kind text not null check (kind in ('apply', 'link')),
+  kind text not null check (kind in ('apply', 'link', 'entry')),
   user_hash text,
   application_id uuid references applications (id) on delete cascade,
   expires_at timestamptz not null,
   used_at timestamptz
 );
 create index if not exists kakao_link_codes_exp_idx on kakao_link_codes (expires_at);
+
+-- v12 (feat/kakao-autolink): 봄 버튼의 서명 자동연결 토큰. 이미 만든 표의 검사도 같은 이름으로 바꾼다.
+alter table kakao_link_codes drop constraint if exists kakao_link_codes_kind_check;
+alter table kakao_link_codes add constraint kakao_link_codes_kind_check
+  check (kind in ('apply', 'link', 'entry'));
+alter table kakao_links drop constraint if exists kakao_links_linked_via_check;
+alter table kakao_links add constraint kakao_links_linked_via_check
+  check (linked_via in ('apply_link', 'link_code', 'signed_entry'));
 
 -- v9 (feat/confirm-flow): 배송일은 고객이 마지막으로 확정한다.
 --   date_proposal: 대표가 고른 배송일 (고객 확정 전). {seq, deliveryDate, timeSlotId, discountApplied, upgradeApplied,
