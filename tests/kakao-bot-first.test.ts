@@ -170,6 +170,9 @@ describe("내용 없이 사람만 찾으면 봇이 먼저", () => {
     ["사람이랑 얘기하고 싶어요", "pure-c"],
     ["대표님 바꿔주세요", "pure-d"],
     ["영업시간인데 상담원 연결해", "pure-e"],
+    ["영업시간이니까 상담원 연결해", "pure-f"],
+    ["상담원 연결 부탁드립니다", "pure-g"],
+    ["상담원이랑 통화하고 싶어요", "pure-h"],
   ])("「%s」 → 봇 안내 + 바로연결 + 대표 새 소식", async (utterance, userId) => {
     const fake = await startFakeLlm(() => ({ content: HANDOFF_TEXT }));
     closers.push(fake.close);
