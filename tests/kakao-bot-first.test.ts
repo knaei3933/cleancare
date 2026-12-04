@@ -110,6 +110,7 @@ describe("사람을 찾아도 AI 먼저", () => {
   it.each([
     ["상담원 연결해줘", "user-a"],
     ["영업시간인데 사람 바꿔줘", "user-b"],
+    ["대표님 바꿔주세요", "user-c"],
   ])("「%s」 → AI 답 앞에 안내 한마디 + 대표 새 소식", async (utterance, userId) => {
     const w = await setup(FIXED_NOW, { requireEstimate: true });
     const app = await w.svc.submit(sampleForm());
@@ -137,6 +138,17 @@ describe("사람을 찾아도 AI 먼저", () => {
     const view = await w.svc.getForAdmin(app.id);
     expect(view?.adminAttention).toBe(true);
     expect((await w.svc.history(app.id)).some((entry) => entry.action === "kakao_human_requested")).toBe(true);
+  });
+
+  it("횟수 제한에 걸린 사람 찾는 글은 소식을 남기지 않는다", async () => {
+    const w = await setup(FIXED_NOW, { requireEstimate: true });
+    const fake = await startFakeLlm(() => ({ content: "기본 청소는 15,000엔입니다." }));
+    closers.push(fake.close);
+    const notices: Promise<boolean>[] = [];
+    const deps = { ...(await skillDeps(w, fake.baseUrl, notices)), limiter: new RateLimiter(0, 60_000) };
+    const result = await handleKakaoSkill({ secretHeader: SKILL_SECRET, body: skillBody("상담원 연결해줘", "user-limited") }, deps);
+    expect(result.status).toBe(200);
+    expect(notices).toHaveLength(0);
   });
 
   it("관리 화면 초안도 사람 찾는 글을 AI 로 답하고 정해진 한 줄을 보여 준다", async () => {

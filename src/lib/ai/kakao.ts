@@ -511,17 +511,15 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
 
   const who = createHash("sha256").update(`kakao:${typeof userId === "string" ? userId : "anon"}`).digest("hex");
   const humanRequested = isHumanRequestedInput(utterance);
-  if (humanRequested && deps.onHumanRequested) {
-    void deps.onHumanRequested(userId).catch(() => {
-      console.error("kakao skill: human request notice failed");
-    });
-  }
   const mentionBotFirst = humanRequested && !botFirstSeenRecently(who, now());
   const customerTextOf = (r: ReplyResult): string => {
     const base = textOf(r);
     if (r.kind !== "answer" || !mentionBotFirst) return base;
+    const noted = `${AI_FIRST_NOTE} ${base}`;
+    // 카카오 simpleText 의 위(1000자)를 넘기면 한마디는 붙이지 않는다 (답 자체를 자르지 않게)
+    if (noted.length > KAKAO_TEXT_MAX_CHARS) return base;
     markBotFirstSeen(who, now());
-    return `${AI_FIRST_NOTE} ${base}`;
+    return noted;
   };
   // 횟수 제한은 카카오에 200 + 기다려 달라는 글로 답한다 (로그의 status 는 실제로 돌려준 200)
   if (!deps.limiter.take(who).ok) {
@@ -531,6 +529,12 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   if (deps.totalLimiter && !deps.totalLimiter.take("all").ok) {
     logReject("rate_limited_total", 200);
     return { status: 200, json: skillText(RATE_LIMITED_TEXT) };
+  }
+  // 횟수 제한에 걸린 글로는 DB 를 건드리지 않는다 (소식은 같은 신청에 12시간에 한 번)
+  if (humanRequested && deps.onHumanRequested) {
+    void deps.onHumanRequested(userId).catch(() => {
+      console.error("kakao skill: human request notice failed");
+    });
   }
 
   const ac = new AbortController();
