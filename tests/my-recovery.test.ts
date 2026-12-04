@@ -92,4 +92,43 @@ describe("토큰 없는 /my 의 번호·연락처 복구", () => {
     const locked = await openByRecovery(app.refNo, "090-3333-3333");
     expect(locked).toMatchObject({ ok: false, message: expect.stringContaining("잠시") });
   });
+
+  it("전화번호의 쓰는 법이 달라도(+81·+82·하이픈·전각) 본인을 막지 않는다", async () => {
+    const jp = await apply({ phone: "090-4444-5555", kakaoId: "jp_recovery" });
+    for (const given of ["+81 90-4444-5555", "+81-090-4444-5555", "0081 90 4444 5555", "09044445555", "０９０－４４４４－５５５５"]) {
+      const r = await openByRecovery(jp.refNo, given);
+      expect(r.ok, given).toBe(true);
+    }
+    const kr = await apply({ phone: "+82 10-1234-5678", kakaoId: "kr_recovery" });
+    for (const given of ["010-1234-5678", "01012345678", "+821012345678"]) {
+      const r = await openByRecovery(kr.refNo, given);
+      expect(r.ok, given).toBe(true);
+    }
+  });
+
+  it("카카오톡 ID 속 숫자 몇 개나 전화번호 일부로는 열지 않는다", async () => {
+    const app = await apply({ phone: "090-6666-7777", kakaoId: "kim1234" });
+    for (const given of ["1234", "7777", "6666-7777", "kim"]) {
+      const r = await openByRecovery(app.refNo, given);
+      expect(r.ok, given).toBe(false);
+    }
+  });
+
+  it("없는 번호와 연락처가 틀린 번호는 같은 문장으로 답한다 (번호가 있는지 알 수 없다)", async () => {
+    const app = await apply({ phone: "090-8888-9999", kakaoId: "enum_recovery" });
+    const wrong = await openByRecovery(app.refNo, "090-0000-1111");
+    const missing = await openByRecovery(app.refNo === "CC222222" ? "CC333333" : "CC222222", "090-0000-1111");
+    expect(wrong).toEqual(missing);
+  });
+
+  it("다른 장소에서 같은 신청 번호를 8번 틀려도 그 번호는 잠긴다", async () => {
+    const app = await apply({ phone: "090-1212-3434", kakaoId: "spread_recovery" });
+    for (let i = 0; i < 8; i += 1) {
+      store.source = `spread-${i}`;
+      await openByRecovery(app.refNo, "090-9999-0000");
+    }
+    store.source = "spread-fresh";
+    const r = await openByRecovery(app.refNo, "090-1212-3434");
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("잠시") });
+  });
 });

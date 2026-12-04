@@ -37,14 +37,10 @@ export function ApplyClient({ options, consent, earliest, agencies, pricing }: {
           <section className="done" aria-live="polite">
             <h2>신청을 받았습니다</h2>
             {st.refNo && (
-              <p className="my-ref">
-                신청 번호 <b>{st.refNo}</b>
-              </p>
-            )}
-            {st.refNo && (
-              <p className="ref-large" aria-label={`신청 번호 ${st.refNo}`}>
-                {st.refNo}
-              </p>
+              <>
+                <p className="my-ref">신청 번호</p>
+                <p className="ref-large">{st.refNo}</p>
+              </>
             )}
             {st.kakaoLinked ? (
               <p className="banner banner-ok">이 신청을 카카오톡과 이었습니다. 채널의 [내 신청] 에서 진행 상황을 볼 수 있습니다.</p>

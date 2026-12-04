@@ -60,6 +60,18 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
     } else setView(r);
   }, []);
 
+  // 쿠키·원래 링크가 없는 브라우저(카카오 인앱 ↔ 기본 브라우저)에서도 번호·연락처로 연다. 성공하면 기존 #v= 길로 넘긴다
+  const recoveryCard = (
+    <RecoveryCard
+      onOpen={async (refNo, contact) => {
+        const r = await openByRecovery(refNo, contact);
+        if (!r.ok) return r;
+        window.location.hash = `v=${r.viewToken}`;
+        return { ok: true, message: `신청 ${r.refNo} 을 엽니다.` };
+      }}
+    />
+  );
+
   useEffect(() => {
     const stop = bindMyHashChanges(window, (k) => {
       setEntryToken(k.entry ?? "");
@@ -125,6 +137,7 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
   // /my#e= 만 왔을 때는 불러올 신청 링크가 없다. 여기서 멈추지 않고 로그인 카드를 보여 준다.
   if (view === undefined && entryOnly && entryToken) {
     return (
+      <>
       <KakaoEntryLoginCard
         entryToken={entryToken}
         remembered={remembered}
@@ -139,6 +152,8 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
           return r;
         }}
       />
+      {recoveryCard}
+      </>
     );
   }
   if (view === undefined) return <p className="muted">불러오는 중…</p>;
@@ -158,11 +173,13 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
       <section className="done">
         <h2>링크의 기한이 지났습니다</h2>
         <p>카카오톡 채널의 채팅방 메뉴에서 [내 신청] 을 다시 눌러 새 링크를 열어 주세요. 처음 받은 내 신청 링크(저장해 둔 것)로도 볼 수 있습니다.</p>
+        {recoveryCard}
       </section>
     );
   }
   if (view === null && entryToken) {
     return (
+      <>
       <KakaoEntryLoginCard
         entryToken={entryToken}
         remembered={remembered}
@@ -177,6 +194,8 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
           return r;
         }}
       />
+      {recoveryCard}
+      </>
     );
   }
   if (view === null && token === "" && !expired) {
@@ -189,6 +208,7 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
           보입니다.
         </p>
         <p className="muted">신청할 때 받은 내 신청 링크(#t=…)를 저장해 두었다면 그 링크로도 열 수 있습니다.</p>
+        {recoveryCard}
       </section>
     );
   }
@@ -196,7 +216,8 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
     return (
       <section className="done">
         <h2>신청을 찾을 수 없습니다</h2>
-        <p>링크가 잘렸거나 다시 발급되어 쓸 수 없게 된 링크입니다. 받은 링크 전체를 다시 열거나, 카카오톡으로 대표에게 새 링크를 요청해 주세요.</p>
+        <p>링크가 잘렸거나 다시 발급되어 쓸 수 없게 된 링크입니다. 받은 링크 전체를 다시 열거나, 아래에 신청 번호와 연락처를 넣어 주세요.</p>
+        {recoveryCard}
       </section>
     );
   }
@@ -811,7 +832,7 @@ function RecoveryCard({ onOpen }: { onOpen: (refNo: string, contact: string) => 
           setBusy(true);
           setMsg("");
           try {
-            const r = await onOpen(refNo.trim().toUpperCase(), contact.trim());
+            const r = await onOpen(refNo, contact);
             setMsg(r.message);
           } catch {
             setMsg("지금은 열지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
@@ -821,9 +842,9 @@ function RecoveryCard({ onOpen }: { onOpen: (refNo: string, contact: string) => 
         }}
       >
         <label htmlFor="recovery-ref">신청 번호</label>
-        <input id="recovery-ref" className="input" inputMode="text" autoComplete="off" placeholder="CC000000" value={refNo} onChange={(e) => setRefNo(e.target.value)} required />
+        <input id="recovery-ref" className="input" inputMode="text" autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="CC…" value={refNo} onChange={(e) => setRefNo(e.target.value)} required />
         <label htmlFor="recovery-contact">신청서의 카카오톡 ID 또는 전화번호</label>
-        <input id="recovery-contact" className="input" type="text" autoComplete="off" value={contact} onChange={(e) => setContact(e.target.value)} required />
+        <input id="recovery-contact" className="input" type="text" autoComplete="off" spellCheck={false} value={contact} onChange={(e) => setContact(e.target.value)} required />
         <button className="primary" type="submit" disabled={busy}>
           {busy ? "여는 중…" : "내 신청 열기"}
         </button>

@@ -9,7 +9,7 @@ import { candidateText } from "@/src/lib/display";
 import { legacyOptional, type LegacyOptional } from "@/src/lib/validation";
 import { estimateStage, type ApplicationView, type EstimateStage } from "@/src/lib/applications";
 import type { EstimateLine } from "@/src/lib/estimate";
-import { FLOW_LABEL_CUSTOMER, lockedAfterPayment, REF_RE, type FlowStage } from "@/src/lib/flow";
+import { FLOW_LABEL_CUSTOMER, lockedAfterPayment, normalizeRefNo, type FlowStage } from "@/src/lib/flow";
 import { bankLine, loadBank, overseasRemit, type OverseasRemit } from "@/src/lib/bank";
 import { issueLinkCode, linkKeyFromEnv, parseViewToken, redeemEntryTokenForApplication, signViewToken, unlinkKakao, viewMacMatches, VIEW_TTL_RECOVERY_MS } from "@/src/lib/kakao-link";
 import { contactMatches, findForRecovery } from "@/src/lib/my-recovery";
@@ -164,9 +164,9 @@ export type RecoveryOpen = { ok: true; viewToken: string; refNo: string } | { ok
  * 입력 값은 돌려 보내지 않고, 실패는 같은 문장으로 알린다.
  */
 export async function openByRecovery(refNoRaw: unknown, contactRaw: unknown): Promise<RecoveryOpen> {
-  const refNo = String(refNoRaw ?? "").trim().toUpperCase();
+  const refNo = normalizeRefNo(String(refNoRaw ?? "").slice(0, 40));
   const contact = String(contactRaw ?? "").trim().slice(0, 100);
-  if (!REF_RE.test(refNo) || contact === "") {
+  if (!refNo || contact === "") {
     return { ok: false, message: "신청 번호와 신청서에 넣은 연락처를 확인해 주세요." };
   }
   const key = linkKeyFromEnv(process.env).key;

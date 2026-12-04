@@ -24,16 +24,39 @@ function sameText(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-function sameDigits(a: string, b: string): boolean {
-  const left = a.replace(/\D/g, "");
-  const right = b.replace(/\D/g, "");
-  return left.length > 0 && left === right;
+/**
+ * 전화번호를 국내 모양의 숫자로 (본인 확인 비교 전용). 전각·하이픈·빈칸·괄호는 빼고,
+ * +81/+82(또는 0081/0082)로 시작하면 국내의 0 으로 바꾼다 (+81 90… ↔ 090…, +82 10… ↔ 010…).
+ * 전화번호 모양(숫자 9~15자리, 숫자와 + - ( ) . 빈칸만)이 아니면 null: 카카오톡 ID 속 숫자 몇 개로 맞는 일이 없게
+ */
+export function phoneKey(raw: string): string | null {
+  const half = raw
+    .trim()
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[－‐−–ー]/g, "-")
+    .replace(/＋/g, "+")
+    .replace(/（/g, "(")
+    .replace(/）/g, ")");
+  if (!/^\+?[0-9() .-]+$/.test(half)) return null;
+  let d = half.replace(/\D/g, "");
+  if (d.startsWith("00")) d = d.slice(2);
+  if (/^8[12]/.test(d) && d.length >= 11) {
+    const rest = d.slice(2);
+    d = rest.startsWith("0") ? rest : `0${rest}`;
+  }
+  return d.length >= 9 && d.length <= 15 ? d : null;
+}
+
+function samePhone(saved: string, given: string): boolean {
+  const left = phoneKey(saved);
+  const right = phoneKey(given);
+  return left !== null && left === right;
 }
 
 /** 신청서의 예전 연락처·카카오톡 ID·전화번호 중 하나와 같으면 본인 확인으로 본다 */
 export function contactMatches(data: ApplicationData, given: string): boolean {
   const saved = [data.contact, data.kakaoId, data.phone].filter((x) => typeof x === "string" && x !== "");
-  return saved.some((x) => sameText(x, given) || sameDigits(x, given));
+  return saved.some((x) => sameText(x, given) || samePhone(x, given));
 }
 
 async function recordFailure(db: Db, lockKey: string, now: Date) {
