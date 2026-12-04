@@ -311,8 +311,8 @@ describe("품목을 말하지 않은 가격 물음 → 「가격 안내:」 줄 
     expect(r).toEqual({ kind: "handoff", text: HANDOFF_TEXT, reason: "NO_MATCH" });
   });
 
-  it("사람을 찾는 말·지시를 바꾸려는 말은 지금처럼 먼저 넘긴다", async () => {
-    expect(await selectFaqReply("가격 알려 주세요 상담원 연결", { llm: null, faq: () => FAQ })).toMatchObject({ kind: "handoff", reason: "HUMAN_REQUESTED" });
+  it("사람을 찾는 말은 보통 길로 가고, AI 설정이 없으면 error", async () => {
+    expect(await selectFaqReply("가격 알려 주세요 상담원 연결", { llm: null, faq: () => FAQ })).toMatchObject({ kind: "error", error: "NOT_CONFIGURED" });
   });
 
   it("카카오 스킬: 「가격이 얼마예요?」 → 가격 안내 줄 (AI 가 늦어도 4초를 기다리지 않는다)", async () => {

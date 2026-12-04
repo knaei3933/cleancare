@@ -62,6 +62,7 @@ const ACTION_LABELS: Record<string, string> = {
   kakao_linked: "카카오톡과 연결",
   kakao_unlinked: "카카오톡 연결 해제",
   kakao_agree_reply: "카카오톡에서 동의 답을 보냄",
+  kakao_human_requested: "손님이 사람을 찾고 있습니다",
   consent_renewed: "고객이 개인정보 동의를 새 판으로 다시 함",
   rental_end_chosen: "고객이 렌탈 종료 방법을 고름",
   rental_end_approved: "대표가 렌탈 종료 선택을 확정",

@@ -4,12 +4,15 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { faqEntries, SELECT_MARKER } from "../src/lib/ai/faq-select";
 import { SECRET_HEADER } from "../src/lib/ai/kakao";
+import { AI_FIRST_NOTE } from "../src/lib/ai/reply";
 import { HANDOFF_TEXT } from "../src/lib/ai/policy";
+import { resetBotFirstSeen } from "../src/lib/ai/kakao";
 import { startFakeLlm } from "./fake-llm";
 
 const SECRET = "test-only-skill-secret-0123456789";
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
+  resetBotFirstSeen();
   for (const c of closers.splice(0)) await c();
   vi.unstubAllEnvs();
 });
@@ -37,12 +40,15 @@ describe("/api/kakao/skill (route)", () => {
     vi.stubEnv("KAKAO_SKILL_SECRET", SECRET);
     vi.stubEnv("LLM_BASE_URL", fake.baseUrl);
     vi.stubEnv("LLM_MODEL", "m");
+    const first = faqEntries(readFileSync(path.join(import.meta.dirname, "..", "content/ai/faq-ko.md"), "utf8"))[0];
     expect((await POST(req(utter("요금?"), "wrong-secret-wrong-secret"))).status).toBe(401);
     const ok = await POST(req(utter("상담원 연결"), SECRET));
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ version: "2.0", template: { outputs: [{ simpleText: { text: HANDOFF_TEXT } }] } });
+    expect(await ok.json()).toEqual({
+      version: "2.0",
+      template: { outputs: [{ simpleText: { text: `${AI_FIRST_NOTE} ${first}` } }] },
+    });
     const ai = await POST(req(utter("서비스 지역이 어디예요?"), SECRET));
-    const first = faqEntries(readFileSync(path.join(import.meta.dirname, "..", "content/ai/faq-ko.md"), "utf8"))[0];
     expect(await ai.json()).toEqual({ version: "2.0", template: { outputs: [{ simpleText: { text: first } }] } });
   });
 

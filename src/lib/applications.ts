@@ -1511,6 +1511,40 @@ export class ApplicationService {
     return rows.map(toView);
   }
 
+  /**
+   * 카카오 사용자가 사람을 찾았을 때의 소식. 손님 글은 저장하지 않고, 이어진 최근 신청에
+   * "새 소식" 표시와 정해진 한 줄만 남긴다. 같은 신청에는 12시간에 한 번만.
+   */
+  async notifyHumanRequestedForKakaoUser(userHash: string): Promise<boolean> {
+    if (!userHash) return false;
+    const now = this.clock.now();
+    const since = new Date(now.getTime() - 12 * 3600_000);
+    const [row] = await this.db.query<{ id: string }>(
+      `select a.id
+       from applications a
+       join kakao_links l on l.application_id = a.id
+       where l.user_hash = $1
+         and a.status not in ('cancelled', 'rejected')
+         and not exists (
+           select 1 from application_history h
+           where h.application_id = a.id
+             and h.action = 'kakao_human_requested'
+             and h.at > $2
+         )
+       order by a.created_at desc, a.id desc
+       limit 1`,
+      [userHash, since],
+    );
+    if (!row) return false;
+    await this.db.transaction(async (tx) => {
+      const rows = await tx.query("update applications set admin_attention = true, updated_at = $2 where id = $1 returning id", [row.id, now]);
+      if (rows.length === 0) return;
+      await this.log(tx, row.id, now, "system", "kakao_human_requested", {});
+    });
+    this.changed(row.id);
+    return true;
+  }
+
   /** 기록 남기기 (카카오 연결·해제 등 다른 모듈이 쓴다) */
   async logEvent(id: string, actor: HistoryEntry["actor"], action: string, detail: object): Promise<void> {
     await this.log(this.db, id, this.clock.now(), actor, action, detail);

@@ -1,9 +1,9 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { HANDOFF_TEXT, MAX_ANSWER_CHARS } from "./policy";
+import { HANDOFF_TEXT, isHumanRequestedInput, MAX_ANSWER_CHARS } from "./policy";
 import type { RateLimiter } from "./rate-limit";
 import type { FaqPick } from "./faq-select";
 import { KAKAO_REPLY_BUDGET_MS, kakaoReply, type KakaoStep } from "./kakao-reply";
-import type { ReplyDeps, ReplyResult } from "./reply";
+import { AI_FIRST_NOTE, type ReplyDeps, type ReplyResult } from "./reply";
 
 /**
  * 카카오 i 오픈빌더 스킬 (POST /api/kakao/skill).
@@ -20,7 +20,7 @@ const DEFAULT_CALLBACK_HOSTS = ["bot-api.kakao.com"];
 export const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_DEADLINE_MS = 4000;
 export const CALLBACK_POST_TIMEOUT_MS = 10_000;
-/** 카카오의 발화 글자 수 위. 넘으면 AI 에 보내지 않고 정해진 답 (상담 연결) */
+/** 카카오의 발화 글자 수 위. 넘으면 AI 에 보내지 않고 정해진 답 */
 export const MAX_UTTERANCE_CHARS = 1000;
 /**
  * 카카오 스킬의 몸 읽기 시간. 카카오는 5초 안에 답을 받아야 하므로, 몸을 3초에 다 못 보내는 상대는 카카오가 아니다.
@@ -148,6 +148,35 @@ export type RejectReason =
  */
 export const REJECT_LOG_EVERY_MS = 60_000;
 const rejectLog = new Map<RejectReason, { at: number; suppressed: number }>();
+
+/** 같은 손님에게 "AI 가 먼저 답한다" 는 말을 도마다 붙이지 않게 하는 짧은 기억 (재시작하면 다시 한 번) */
+const BOT_FIRST_REPEAT_MS = 12 * 3600_000;
+const BOT_FIRST_MEMORY_MAX = 1_000;
+const botFirstSeen = new Map<string, number>();
+
+function botFirstSeenRecently(key: string, now: number): boolean {
+  const at = botFirstSeen.get(key);
+  return at !== undefined && now - at < BOT_FIRST_REPEAT_MS;
+}
+
+function markBotFirstSeen(key: string, now: number): void {
+  botFirstSeen.set(key, now);
+  if (botFirstSeen.size <= BOT_FIRST_MEMORY_MAX) return;
+  const cutoff = now - BOT_FIRST_REPEAT_MS;
+  for (const [k, at] of botFirstSeen) {
+    if (at < cutoff) botFirstSeen.delete(k);
+  }
+  while (botFirstSeen.size > BOT_FIRST_MEMORY_MAX) {
+    const oldest = [...botFirstSeen.entries()].sort((a, b) => a[1] - b[1])[0];
+    if (!oldest) break;
+    botFirstSeen.delete(oldest[0]);
+  }
+}
+
+/** 테스트용: "AI 가 먼저 답한다" 의 한마디 기억을 지운다 */
+export function resetBotFirstSeen(): void {
+  botFirstSeen.clear();
+}
 export function logReject(reason: RejectReason, status: number, detail?: string, now: number = Date.now()): void {
   const st = rejectLog.get(reason) ?? { at: Number.NEGATIVE_INFINITY, suppressed: 0 };
   rejectLog.set(reason, st);
@@ -340,6 +369,8 @@ export type KakaoDeps = {
   startedAt?: number;
   now?: () => number;
   postCallback?: (url: string, payload: unknown) => Promise<void>;
+  /** 사람을 찾는 글이 오면 대표 화면의 "새 소식"으로 정해진 한 줄만 남긴다 (손님 글은 넘기지 않는다) */
+  onHumanRequested?: (userId: unknown) => Promise<void>;
   /**
    * feat/kakao-flow: 답(스킬 2.0)에 붙일 것 (이어진 신청의 상태 카드·[내 신청]). 사용자 키를 받아 "답을 고치는 함수"를 돌려준다.
    * AI 의 답 자체는 바꾸지 않는다. 늦으면(EXTRAS_WAIT_MS) 붙이지 않고, 실패해도 답은 그대로.
@@ -479,6 +510,19 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   }
 
   const who = createHash("sha256").update(`kakao:${typeof userId === "string" ? userId : "anon"}`).digest("hex");
+  const humanRequested = isHumanRequestedInput(utterance);
+  if (humanRequested && deps.onHumanRequested) {
+    void deps.onHumanRequested(userId).catch(() => {
+      console.error("kakao skill: human request notice failed");
+    });
+  }
+  const mentionBotFirst = humanRequested && !botFirstSeenRecently(who, now());
+  const customerTextOf = (r: ReplyResult): string => {
+    const base = textOf(r);
+    if (r.kind !== "answer" || !mentionBotFirst) return base;
+    markBotFirstSeen(who, now());
+    return `${AI_FIRST_NOTE} ${base}`;
+  };
   // 횟수 제한은 카카오에 200 + 기다려 달라는 글로 답한다 (로그의 status 는 실제로 돌려준 200)
   if (!deps.limiter.take(who).ok) {
     logReject("rate_limited_user", 200);
@@ -515,7 +559,7 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   clearTimeout(timer);
   if (first !== "late") {
     logKakaoReply({ ...logOf(first), path: "sync", ms: elapsed() });
-    return { status: 200, json: await decorate(skillText(textOf(first))) };
+    return { status: 200, json: await decorate(skillText(customerTextOf(first))) };
   }
 
   if (!isAllowedCallbackUrl(callbackUrl, config.callbackHosts)) {
@@ -532,7 +576,7 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   const background = pending
     .then((r) => {
       logKakaoReply({ ...logOf(r), path: "callback", ms: elapsed() });
-      return decorate(skillText(textOf(r))).then((payload) => send(url, payload));
+      return decorate(skillText(customerTextOf(r))).then((payload) => send(url, payload));
     })
     .then(
       () => console.log(`kakao skill: callback sent to ${host}`),

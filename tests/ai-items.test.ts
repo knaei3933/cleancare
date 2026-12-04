@@ -313,10 +313,10 @@ describe("4. kakaoReply (가짜 AI)", () => {
     expect(textOf(r)).toContain("(싱글) 16,000엔");
   });
 
-  it("사람을 바라는 글·지시를 바꾸려는 글은 이 길로 오지 않는다", async () => {
+  it("사람을 바라는 글은 보통 길로 돌리고, 지시를 바꾸려는 글만 막는다", async () => {
     const f = await fakeAi({ content: "1" }, { content: "x" });
     const { r } = await run("상담원 연결해 주세요 가구 렌탈 얼마예요?", replyDeps(f.baseUrl));
-    expect(r.kind).toBe("handoff");
+    expect(r.kind).toBe("answer");
   });
 
   it("목록에 없는 것을 AI 가 고르는 길로 보내지 않는다: 「노트북 빌려요?」 의 답에 엔 금액이 없다", async () => {

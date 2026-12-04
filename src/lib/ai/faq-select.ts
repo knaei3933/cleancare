@@ -75,7 +75,7 @@ export async function selectFaqReply(
   const note = (pick: FaqPick) => opts.onPick?.(pick);
   const screen = screenInput(customerText);
   if (screen.kind === "empty" || screen.kind === "too_long") return { kind: "invalid", reason: screen.kind };
-  if (screen.kind === "handoff") return { kind: "handoff", text: HANDOFF_TEXT, reason: screen.reason };
+  if (screen.kind === "handoff" && screen.reason === "INJECTION") return { kind: "handoff", text: HANDOFF_TEXT, reason: screen.reason };
   // 품목을 말하지 않은 가격 물음은 AI 를 거치지 않고 FAQ 의 "가격 안내:" 줄 그대로 (4초 마감·처음의 프롬프트 처리와 상관없이 답한다).
   // 그 줄이 없거나 출구 검사에 걸리면 아래의 보통 길(AI 가 고르기)로
   if (isGenericPriceQuestion(customerText)) {

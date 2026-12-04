@@ -2,13 +2,16 @@ import type { PriceSettings } from "../estimate";
 import { cleanForDisplay, normalizeText } from "./normalize";
 import { chatCompletion, LlmError, type LlmConfig, type LlmErrorKind } from "./llm";
 import { amountMentions, WORD_NUMBER } from "./knowledge";
-import { answerIssues, buildJudgePrompt, buildSystemPrompt, checkAnswer, HANDOFF_TEXT, judgeSaysNo, screenInput, type AnswerCheck, type AnswerIssue } from "./policy";
+import { answerIssues, buildJudgePrompt, buildSystemPrompt, checkAnswer, HANDOFF_TEXT, isHumanRequestedInput, judgeSaysNo, screenInput, type AnswerCheck, type AnswerIssue } from "./policy";
 
 /**
  * 답 + 판정을 합친 전체 마감 (재검수 R2). 카카오 callbackUrl 은 5분만 유효하므로, 콜백 보내기(10초)를 더해도 남게 4분.
  * 넘으면 넘기는 글 (reason DEADLINE).
  */
 export const REPLY_DEADLINE_MS = 240_000;
+
+/** 사람을 찾는 글에도 AI 가 먼저 답할 때, 손님 답의 앞에 한 번만 붙이는 문장 */
+export const AI_FIRST_NOTE = "먼저 AI 상담봇이 안내드리고, 필요한 경우 담당자가 이어서 답변드려요.";
 
 /** applyUrl: 신청서의 주소 (knowledge.ts applyUrlFromEnv. 없으면 null). 카카오의 인사 답에 쓴다 */
 /**
@@ -36,7 +39,7 @@ export async function generateReply(
 ): Promise<ReplyResult> {
   const screen = screenInput(customerText);
   if (screen.kind === "empty" || screen.kind === "too_long") return { kind: "invalid", reason: screen.kind };
-  if (screen.kind === "handoff") return { kind: "handoff", text: HANDOFF_TEXT, reason: screen.reason };
+  if (screen.kind === "handoff" && screen.reason === "INJECTION") return { kind: "handoff", text: HANDOFF_TEXT, reason: screen.reason };
   if (!deps.llm) return { kind: "error", error: "NOT_CONFIGURED" };
 
   let faq: string;
@@ -101,12 +104,13 @@ export type DraftResult =
 
 /**
  * 관리 화면의 초안 (直し 3): AI 가 쓴 글을 바꾸지 않고, 검사(규칙 + 2단째 판정)에 걸린 것을 경고로 붙인다.
- * 대표님이 읽고 보내므로. 손님 글이 사람을 찾거나 지시를 바꾸려 하면 AI 를 부르지 않는다 (넘기는 글 + 이유).
+ * 대표님이 읽고 보내므로. 손님 글이 지시를 바꾸려 하면 AI 를 부르지 않는다 (넘기는 글 + 이유).
+ * 사람을 찾는 글은 AI 가 보통으로 답하고, 앞에 AI 먼저 안내의 한마디를 붙인다.
  */
 export async function generateDraft(customerText: string, deps: ReplyDeps): Promise<DraftResult> {
   const screen = screenInput(customerText);
   if (screen.kind === "empty" || screen.kind === "too_long") return { kind: "invalid", reason: screen.kind };
-  if (screen.kind === "handoff") return { kind: "handoff", text: HANDOFF_TEXT, reason: screen.reason };
+  if (screen.kind === "handoff" && screen.reason === "INJECTION") return { kind: "handoff", text: HANDOFF_TEXT, reason: screen.reason };
   if (!deps.llm) return { kind: "error", error: "NOT_CONFIGURED" };
   let faq: string;
   try {
@@ -131,7 +135,8 @@ export async function generateDraft(customerText: string, deps: ReplyDeps): Prom
     throw e;
   }
   // S3: 초안은 줄바꿈을 남긴 글, 검사(answerIssues)는 그 안에서 정규화한 글로
-  const text = cleanForDisplay(answer);
+  const raw = cleanForDisplay(answer);
+  const text = isHumanRequestedInput(customerText) ? `${AI_FIRST_NOTE} ${raw}` : raw;
   // 재검수 2: 금액은 품목을 맞추지 않고, 하나라도 있으면 늘 확인 (금액마다 FAQ 의 같은 금액의 줄을 늘어놓는다)
   const mentions = amountMentions(text, faq);
   const warnings: DraftWarning[] = answerIssues(text, faq).flatMap((w): DraftWarning[] => {
@@ -162,4 +167,3 @@ export async function generateDraft(customerText: string, deps: ReplyDeps): Prom
   if (!deadline.aborted && !judgeSaysNo(verdict)) warnings.push({ reason: "JUDGE", found: [] });
   return { kind: "draft", text, warnings };
 }
-

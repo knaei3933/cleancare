@@ -59,7 +59,7 @@ export async function POST(req: Request): Promise<Response> {
   } catch {
     // 오류의 글은 남기지 않는다 (손님의 값이 섞일 수 있다). 카카오에는 200 + 넘기는 글
     console.error("kakao account: failed");
-    return Response.json({ version: "2.0", template: { outputs: [{ simpleText: { text: "잠시 후 다시 시도해 주세요. 급하면 [상담원 연결] 을 눌러 주세요." } }] } });
+    return Response.json({ version: "2.0", template: { outputs: [{ simpleText: { text: "잠시 후 다시 시도해 주세요. 담당자가 확인 후 안내드리겠습니다." } }] } });
   }
 }
 

@@ -46,7 +46,7 @@ export type AccountDeps = {
 
 export const KAKAO_LIMITS = { outputs: 3, quickReplies: 10, quickLabel: 14, buttons: 3, buttonLabel: 14, title: 50, description: 230, carousel: 10, simpleText: 1000 };
 
-type Button = { label: string; action: "webLink" | "message" | "operator"; webLinkUrl?: string; messageText?: string };
+type Button = { label: string; action: "webLink" | "message"; webLinkUrl?: string; messageText?: string };
 type QuickReply = { label: string; action: "message"; messageText: string; extra?: Record<string, unknown> };
 type TextCard = { title: string; description: string; buttons?: Button[] };
 type Output = { simpleText: { text: string } } | { textCard: TextCard } | { carousel: { type: "textCard"; items: TextCard[] } };
@@ -77,15 +77,13 @@ const q = (label: string, extra?: Record<string, unknown>): QuickReply => ({ lab
 const Q_MY = q("내 신청");
 const Q_APPLY = q("신청하기");
 const Q_LINK = q("신청 연결");
-const Q_OPERATOR = q("상담원 연결");
-const OPERATOR_BUTTON: Button = { label: "상담원 연결", action: "operator" };
 
 export const TEXT = {
   notLinked: "아직 이 카카오톡과 이어진 신청이 없습니다.\n· 새로 신청: [신청하기]\n· 이미 신청했다면: 내 신청 화면(/my)의 '카카오톡 연결'에서 6자리 코드를 받아 [신청 연결] 을 눌러 입력해 주세요.",
-  noOrigin: "지금은 링크를 만들 수 없습니다. [상담원 연결] 로 문의해 주세요.",
+  noOrigin: "지금은 링크를 만들 수 없습니다. 담당자가 확인 후 안내드리겠습니다.",
   linkAsk: "내 신청 화면(/my)의 '카카오톡 연결'에서 받은 6자리 코드를 입력해 주세요 (10분 안).",
   linkBad: "코드가 맞지 않거나 시간이 지났습니다. 내 신청 화면에서 새 코드를 받아 다시 입력해 주세요.",
-  linkTaken: "이 신청은 이미 다른 카카오톡과 이어져 있습니다. [상담원 연결] 로 문의해 주세요.",
+  linkTaken: "이 신청은 이미 다른 카카오톡과 이어져 있습니다. 담당자가 확인 후 안내드리겠습니다.",
   linkLocked: "코드를 여러 번 틀려 잠시 연결할 수 없습니다. 10분 뒤에 다시 해 주세요.",
   linkNeedConsent: "개인정보 동의 문구가 바뀌었습니다. 내 신청 화면(/my)의 '카카오톡 연결'에서 새 문구에 동의한 뒤 코드를 다시 받아 입력해 주세요.",
   noEstimate: "지금 확인할 견적이 없습니다. 견적이 나오면 대표가 알려 드립니다.",
@@ -165,12 +163,12 @@ async function route(op: AccountOp | null, p: Parsed, userHash: string, now: Dat
     case "link":
       return linkReply(p, userHash, now, deps);
     default:
-      return reply([text(TEXT.unknownOp)], [Q_MY, Q_APPLY, Q_LINK, Q_OPERATOR]);
+      return reply([text(TEXT.unknownOp)], [Q_MY, Q_APPLY, Q_LINK]);
   }
 }
 
 async function applyReply(userHash: string, now: Date, deps: AccountDeps): Promise<SkillResponse> {
-  if (!deps.origin) return reply([text(TEXT.noOrigin)], [Q_OPERATOR]);
+  if (!deps.origin) return reply([text(TEXT.noOrigin)], [Q_MY]);
   const code = await issueApplyCode(deps.db, userHash, now);
   return reply(
     [
@@ -182,7 +180,7 @@ async function applyReply(userHash: string, now: Date, deps: AccountDeps): Promi
         ),
       },
     ],
-    [Q_MY, Q_OPERATOR],
+    [Q_MY],
   );
 }
 
@@ -207,25 +205,24 @@ export function summaryLines(v: ApplicationView, bank: string): string[] {
 
 async function myReply(userHash: string, now: Date, deps: AccountDeps): Promise<SkillResponse> {
   const apps = await deps.svc.listForKakaoUser(userHash);
-  if (apps.length === 0) return reply([text(TEXT.notLinked)], [Q_APPLY, Q_LINK, Q_OPERATOR]);
+  if (apps.length === 0) return reply([text(TEXT.notLinked)], [Q_APPLY, Q_LINK]);
   const bank = bankLine(await loadBank(deps.db));
   const items = apps.map((v) =>
     card(`${v.refNo} · ${FLOW_LABEL_CUSTOMER[v.stage]}`, summaryLines(v, bank), [
       ...(deps.origin ? [{ label: "자세히 보기", action: "webLink" as const, webLinkUrl: viewUrl(deps.origin, deps.linkKey, v, now, VIEW_TTL_KAKAO_MS) }] : []),
       ...(v.stage === "estimate_awaiting" ? [{ label: "견적 확인", action: "message" as const, messageText: "견적 확인" }] : []),
-      OPERATOR_BUTTON,
     ]),
   );
   const out: Output = items.length === 1 ? { textCard: items[0] } : { carousel: { type: "textCard", items: items.slice(0, KAKAO_LIMITS.carousel) } };
-  return reply([out], [...(apps.some((v) => v.stage === "estimate_awaiting") ? [q("견적 확인")] : []), Q_APPLY, Q_OPERATOR]);
+  return reply([out], [...(apps.some((v) => v.stage === "estimate_awaiting") ? [q("견적 확인")] : []), Q_APPLY, Q_MY]);
 }
 
 /** 견적 카드 + [동의합니다] (extra 에 신청 번호와 견적 version). 여러 건이면 버튼에 번호 */
 async function estimateReply(userHash: string, deps: AccountDeps, lead: string | null): Promise<SkillResponse> {
   const apps = await deps.svc.listForKakaoUser(userHash);
-  if (apps.length === 0) return reply([text(TEXT.notLinked)], [Q_APPLY, Q_LINK, Q_OPERATOR]);
+  if (apps.length === 0) return reply([text(TEXT.notLinked)], [Q_APPLY, Q_LINK]);
   const waiting = apps.filter((v) => v.stage === "estimate_awaiting" && v.estimate);
-  if (waiting.length === 0) return reply([text(TEXT.noEstimate)], [Q_MY, Q_OPERATOR]);
+  if (waiting.length === 0) return reply([text(TEXT.noEstimate)], [Q_MY]);
   const shown = waiting.slice(0, KAKAO_LIMITS.carousel);
   const cards = shown.map((v) => {
     const e = v.estimate!;
@@ -238,7 +235,7 @@ async function estimateReply(userHash: string, deps: AccountDeps, lead: string |
   if (lead) outs.push(text(lead));
   outs.push(cards.length === 1 ? { textCard: cards[0] } : { carousel: { type: "textCard", items: cards } });
   const agrees = shown.map((v) => q(shown.length === 1 ? "동의합니다" : `${v.refNo} 동의`, { ref: v.refNo, ev: v.estimate!.version }));
-  return reply(outs, [...agrees.slice(0, KAKAO_LIMITS.quickReplies - 2), Q_MY, q("상담원 연결")]);
+  return reply(outs, [...agrees.slice(0, KAKAO_LIMITS.quickReplies - 1), Q_MY]);
 }
 
 async function agreeReply(p: Parsed, userHash: string, deps: AccountDeps): Promise<SkillResponse> {
@@ -250,7 +247,7 @@ async function agreeReply(p: Parsed, userHash: string, deps: AccountDeps): Promi
   if (apps.length === 0) return reply([text(TEXT.notLinked)], [Q_APPLY, Q_LINK]);
   // extra 의 번호가 이 사용자에 이어진 신청이 아니면 (다른 사람의 버튼·고친 값) 거절
   const v = apps.find((a) => a.refNo === ref);
-  if (!v) return reply([text("이 카카오톡과 이어진 신청이 아닙니다. [내 신청] 에서 다시 골라 주세요.")], [Q_MY, Q_OPERATOR]);
+  if (!v) return reply([text("이 카카오톡과 이어진 신청이 아닙니다. [내 신청] 에서 다시 골라 주세요.")], [Q_MY]);
   const r = await deps.svc.agreeEstimateById(v.id, ev, "kakao");
   if (!r.ok) {
     const msg =
@@ -260,13 +257,13 @@ async function agreeReply(p: Parsed, userHash: string, deps: AccountDeps): Promi
           ? "취소를 요청한 신청이라 동의할 수 없습니다."
           : r.code === "CLOSED"
             ? "끝난 신청입니다."
-            : "지금은 동의할 수 없습니다. [상담원 연결] 로 문의해 주세요.";
-    return reply([text(msg)], [q("견적 확인"), Q_MY, Q_OPERATOR]);
+            : "지금은 동의할 수 없습니다. 담당자가 확인 후 안내드리겠습니다.";
+    return reply([text(msg)], [q("견적 확인"), Q_MY]);
   }
   if (!r.already) await deps.svc.logEvent(v.id, "system", "kakao_agree_reply", { ref, estimateVersion: r.version });
   return reply(
     [text(`${r.already ? "이미 " : ""}${ref} 견적 v${r.version}(합계 ${yen(r.total)})에 동의하셨습니다. 대표가 배송일을 정해 연락드립니다.`)],
-    [Q_MY, Q_OPERATOR],
+    [Q_MY],
   );
 }
 
@@ -286,25 +283,25 @@ export function linkCodeOf(params: Record<string, unknown>, utterance: string): 
 
 async function linkReply(p: Parsed, userHash: string, now: Date, deps: AccountDeps): Promise<SkillResponse> {
   const code = linkCodeOf(p.params, p.utterance);
-  if (!code) return reply([text(TEXT.linkAsk)], [Q_MY, Q_OPERATOR]);
+  if (!code) return reply([text(TEXT.linkAsk)], [Q_MY, Q_LINK]);
   // 틀린 횟수: 사용자마다 10분에 5번, 모두 합쳐 10분에 50번 (넘으면 맞는 코드도 받지 않는다: 6자리 맞히기를 막는다)
   if (deps.linkFailUser.blocked(userHash) || deps.linkFailTotal.blocked("all")) {
     logReject("rate_limited_user", 200, "account: link locked");
-    return reply([text(TEXT.linkLocked)], [Q_OPERATOR]);
+    return reply([text(TEXT.linkLocked)], [Q_MY]);
   }
   const r = await redeemLinkCode(deps.db, code, userHash, now, deps.privacyVersion);
   if (!r.ok) {
     if (r.reason === "BAD_CODE") {
       deps.linkFailUser.take(userHash);
       deps.linkFailTotal.take("all");
-      return reply([text(TEXT.linkBad)], [Q_LINK, Q_OPERATOR]);
+      return reply([text(TEXT.linkBad)], [Q_LINK, Q_MY]);
     }
-    if (r.reason === "NEED_CONSENT") return reply([text(TEXT.linkNeedConsent)], [Q_OPERATOR]);
-    return reply([text(TEXT.linkTaken)], [Q_OPERATOR]);
+    if (r.reason === "NEED_CONSENT") return reply([text(TEXT.linkNeedConsent)], [Q_MY]);
+    return reply([text(TEXT.linkTaken)], [Q_MY]);
   }
   const v = await deps.svc.getForAdmin(r.applicationId);
   if (!r.already) await deps.svc.logEvent(r.applicationId, "customer", "kakao_linked", { via: "link_code" });
-  return reply([text(`신청 ${v?.refNo ?? ""} 과 이 카카오톡이 연결되었습니다. 이제 [내 신청] 에서 진행 상황을 볼 수 있습니다.`)], [Q_MY, Q_OPERATOR]);
+  return reply([text(`신청 ${v?.refNo ?? ""} 과 이 카카오톡이 연결되었습니다. 이제 [내 신청] 에서 진행 상황을 볼 수 있습니다.`)], [Q_MY]);
 }
 
 // ───────── AI 답(/api/kakao/skill)에 붙이는 상태 ─────────

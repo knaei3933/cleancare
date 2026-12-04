@@ -1,6 +1,7 @@
 import type { RateLimiter } from "./rate-limit";
 import { generateDraft, type DraftWarning, type HandoffReason, type ReplyDeps } from "./reply";
-import { MAX_INPUT_CHARS } from "./policy";
+import { AI_FIRST_NOTE } from "./reply";
+import { isHumanRequestedInput, MAX_INPUT_CHARS } from "./policy";
 
 /** warnings 가 있으면 화면은 "확인했습니다" 를 누른 뒤에만 복사할 수 있다 */
 export type DraftState = { ok: true; draft: string; note?: string; warnings?: string[] } | { ok: false; message: string };
@@ -35,7 +36,7 @@ function warningText(w: DraftWarning): string {
 }
 
 const NOTES: Record<HandoffReason, string> = {
-  HUMAN_REQUESTED: "손님이 사람(담당자)을 찾고 있어, AI 에게 보내지 않고 넘기는 글을 냈습니다. 직접 답해 주세요.",
+  HUMAN_REQUESTED: "손님이 사람을 찾고 있습니다",
   INJECTION: "손님 글에 AI 의 규칙을 바꾸려는 말(지시 무시 등)이 있어, AI 에게 보내지 않았습니다. 직접 답해 주세요.",
   PROMISE: "AI 의 답에 예약·확정·할인·무료·환불 같은 말이 있어 넘기는 글로 바꿨습니다 (FAQ 의 문장을 그대로 옮긴 것은 괜찮습니다).",
   AMOUNT: "AI 의 답에 FAQ 에 없는 숫자(금액·날짜·시간·퍼센트)가 있어 넘기는 글로 바꿨습니다. FAQ(content/ai/faq-ko.md)를 확인해 주세요.",
@@ -68,7 +69,9 @@ export async function draftForAdmin(username: string, text: string, deps: { repl
   const r = await generateDraft(text, deps.reply);
   switch (r.kind) {
     case "draft":
-      return r.warnings.length ? { ok: true, draft: r.text, warnings: r.warnings.map(warningText) } : { ok: true, draft: r.text };
+      return r.warnings.length
+        ? { ok: true, draft: r.text, note: isHumanRequestedInput(text) ? NOTES.HUMAN_REQUESTED : undefined, warnings: r.warnings.map(warningText) }
+        : { ok: true, draft: r.text, note: isHumanRequestedInput(text) ? NOTES.HUMAN_REQUESTED : undefined };
     case "handoff":
       return { ok: true, draft: r.text, note: NOTES[r.reason] };
     case "invalid":

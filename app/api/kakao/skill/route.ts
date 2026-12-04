@@ -2,7 +2,7 @@ import { handleKakaoSkill, KAKAO_BODY_READ_TIMEOUT_MS, logAuthFailLocked, logRej
 import { aiPrices } from "@/src/lib/ai/prices";
 import { aiRuntime } from "@/src/lib/ai/runtime";
 import { statusExtras, withExtras } from "@/src/lib/kakao-account";
-import { linkKeyFromEnv } from "@/src/lib/kakao-link";
+import { botUserKeyOf, kakaoUserHash, linkKeyFromEnv } from "@/src/lib/kakao-link";
 import { ctx, customerOrigin } from "@/src/lib/server";
 
 /**
@@ -64,6 +64,13 @@ export async function POST(req: Request): Promise<Response> {
         const { svc } = await ctx();
         const ex = await statusExtras(userId, { linkKey, svc, origin: customerOrigin() });
         return ex ? (json: unknown) => withExtras(json, ex) : null;
+      },
+      onHumanRequested: async (userId) => {
+        const linkKey = linkKeyFromEnv(process.env).key;
+        const key = botUserKeyOf(userId);
+        if (!linkKey || !key) return;
+        const { svc } = await ctx();
+        await svc.notifyHumanRequestedForKakaoUser(kakaoUserHash(linkKey, key));
       },
     },
   );
