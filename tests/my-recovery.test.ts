@@ -6,11 +6,24 @@ import type { RawForm } from "../src/lib/validation";
 const KEY = "test-only-link-key-0123456789abcdef0123";
 
 type World = Awaited<ReturnType<typeof setup>>;
-type Store = { world?: World; source: string };
+type Cookie = { value: string; opts: Record<string, unknown> };
+type Store = { world?: World; source: string; jar: Map<string, Cookie> };
 const g = globalThis as { __myRecovery?: Store };
-const store: Store = (g.__myRecovery ??= { source: "recovery-test", world: undefined });
+const store: Store = (g.__myRecovery ??= { source: "recovery-test", world: undefined, jar: new Map() });
 
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) => {
+      const c = store.jar.get(name);
+      return c && c.value !== "" ? { name, value: c.value } : undefined;
+    },
+    set: (name: string, value: string, opts: Record<string, unknown>) => {
+      if (opts.maxAge === 0) store.jar.delete(name);
+      else store.jar.set(name, { value, opts });
+    },
+  }),
+}));
 vi.mock("@/src/lib/server", () => ({
   ctx: async () => {
     const w = store.world!;
@@ -19,8 +32,10 @@ vi.mock("@/src/lib/server", () => ({
   clientSource: async () => store.source,
 }));
 
-const { openByRecovery, loadByViewLink } = await import("../app/my/actions");
+const { openByRecovery, loadByViewLink, loadMine, loadRemembered, forgetThisDevice } = await import("../app/my/actions");
 const { submitApplication } = await import("../app/apply/actions");
+const { MY_DEVICE_COOKIE, MY_DEVICE_COOKIE_MAX_AGE_S } = await import("../src/lib/my-device");
+const { REMEMBERED_TOKEN } = await import("../src/lib/my-device-shared");
 
 function formData(raw: RawForm): FormData {
   const fd = new FormData();
@@ -40,6 +55,7 @@ async function apply(over: Partial<RawForm> = {}) {
 beforeEach(async () => {
   process.env.KAKAO_LINK_KEY = KEY;
   store.source = `source-${Math.random().toString(36).slice(2)}`;
+  store.jar.clear();
   store.world = await setup(FIXED_NOW);
 });
 
@@ -60,6 +76,12 @@ describe("토큰 없는 /my 의 번호·연락처 복구", () => {
     expect(key.kind).toBe("v");
     const mine = await loadByViewLink(key.value);
     expect(mine && !("expired" in mine) ? mine.refNo : null).toBe(app.refNo);
+    const cookie = store.jar.get(MY_DEVICE_COOKIE);
+    expect(cookie).toMatchObject({ opts: { httpOnly: true, sameSite: "lax", secure: false, path: "/my", maxAge: MY_DEVICE_COOKIE_MAX_AGE_S } });
+    expect(cookie?.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(await loadRemembered()).toEqual({ refNo: app.refNo });
+    expect((await loadMine(REMEMBERED_TOKEN))?.refNo).toBe(app.refNo);
+    expect(await loadMine(app.token ?? "")).toMatchObject({ refNo: app.refNo, mode: "full" });
   });
 
   it("신청서 카카오톡 ID(대문자·공백 포함)로도 연다", async () => {
@@ -75,6 +97,8 @@ describe("토큰 없는 /my 의 번호·연락처 복구", () => {
     const r = await openByRecovery(mine.refNo, "090-2222-2222");
     expect(r).toMatchObject({ ok: false });
     expect("viewToken" in r).toBe(false);
+    expect(store.jar.has(MY_DEVICE_COOKIE)).toBe(false);
+    expect(await loadRemembered()).toBeNull();
     const wrongRef = await openByRecovery(other.refNo, "mine_recovery");
     expect(wrongRef).toMatchObject({ ok: false });
     expect("viewToken" in wrongRef).toBe(false);
@@ -91,6 +115,33 @@ describe("토큰 없는 /my 의 번호·연락처 복구", () => {
     expect(eighth).toMatchObject({ ok: false });
     const locked = await openByRecovery(app.refNo, "090-3333-3333");
     expect(locked).toMatchObject({ ok: false, message: expect.stringContaining("잠시") });
+    expect(store.jar.has(MY_DEVICE_COOKIE)).toBe(false);
+  });
+
+  it("다른 신청을 열면 cookie 를 새 쪽으로 바꾸고, 지난 복구 token 은 쓰지 못하게 한다", async () => {
+    const first = await apply({ phone: "090-0000-0001", kakaoId: "first_recovery" });
+    const second = await apply({ phone: "090-0000-0002", kakaoId: "second_recovery" });
+    const firstOpen = await openByRecovery(first.refNo, "090-0000-0001");
+    expect(firstOpen).toMatchObject({ ok: true });
+    const firstCookie = store.jar.get(MY_DEVICE_COOKIE)!.value;
+    expect((await loadMine(REMEMBERED_TOKEN))?.refNo).toBe(first.refNo);
+
+    const secondOpen = await openByRecovery(second.refNo, "090-0000-0002");
+    expect(secondOpen).toMatchObject({ ok: true });
+    const secondCookie = store.jar.get(MY_DEVICE_COOKIE)!.value;
+    expect(secondCookie).not.toBe(firstCookie);
+    expect((await loadMine(REMEMBERED_TOKEN))?.refNo).toBe(second.refNo);
+    expect(await loadMine(firstCookie)).toBeNull();
+  });
+
+  it("이 기기에서 잊으면 cookie 도 사라진다", async () => {
+    const app = await apply({ phone: "090-0000-0003", kakaoId: "forget_recovery" });
+    expect((await openByRecovery(app.refNo, "090-0000-0003")).ok).toBe(true);
+    expect((await loadRemembered())?.refNo).toBe(app.refNo);
+    await forgetThisDevice();
+    expect(store.jar.has(MY_DEVICE_COOKIE)).toBe(false);
+    expect(await loadRemembered()).toBeNull();
+    expect(await loadMine(REMEMBERED_TOKEN)).toBeNull();
   });
 
   it("전화번호의 쓰는 법이 달라도(+81·+82·하이픈·전각) 본인을 막지 않는다", async () => {

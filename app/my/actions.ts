@@ -177,6 +177,13 @@ export async function openByRecovery(refNoRaw: unknown, contactRaw: unknown): Pr
     db,
     (tx, ref) => svc.getForRecovery(tx, ref, (data) => contactMatches(data, contact)),
     () => true,
+    async (tx, v) => {
+      // 이전 cookie 가 다른 신청의 복구 token 이면 지우고, 새 신청의 token 으로 cookie 를 바꾼다.
+      // 원래 #t= token 은 지우지 않는다. 원문은 client 로 돌려 보내지 않는다.
+      await svc.revokeCustomerDeviceToken(tx, await rememberedCustomerToken());
+      const deviceToken = await svc.issueCustomerDeviceToken(tx, v.id);
+      await rememberCustomerToken(deviceToken);
+    },
     source,
     refNo,
   );

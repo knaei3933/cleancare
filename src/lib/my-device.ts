@@ -8,10 +8,10 @@ import { looksLikeToken } from "./crypto";
  * - 카카오 흐름(봇 버튼의 /apply#e=, /my#e= 연결)에서만 넣는다. 대표·사내 PC 의 신청은 기억하지 않는다.
  */
 export const MY_DEVICE_COOKIE = "cc_my";
-const MAX_AGE_S = 365 * 24 * 3600;
+export const MY_DEVICE_COOKIE_MAX_AGE_S = 365 * 24 * 3600;
 
 export function deviceCookieOptions(env: Record<string, string | undefined> = process.env) {
-  return { httpOnly: true, sameSite: "lax" as const, secure: env.NODE_ENV === "production", path: "/my", maxAge: MAX_AGE_S };
+    return { httpOnly: true, sameSite: "lax" as const, secure: env.NODE_ENV === "production", path: "/my", maxAge: MY_DEVICE_COOKIE_MAX_AGE_S };
 }
 
 export async function rememberCustomerToken(token: string): Promise<void> {

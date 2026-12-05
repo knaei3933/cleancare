@@ -81,6 +81,7 @@ export async function findForRecovery(
   db: Db,
   viewOfRefNo: (db: Db, refNo: string) => Promise<ApplicationView | null>,
   matches: (view: ApplicationView) => boolean,
+  onVerified: (db: Db, view: ApplicationView) => Promise<void>,
   source: string,
   refNo: string,
 ): Promise<RecoveryResult> {
@@ -104,6 +105,7 @@ export async function findForRecovery(
       return { ok: false, reason: "INVALID" };
     }
     // 성공으로 실패 수를 지우지 않는다: 한 번 열고 나서 번호를 바꿔 맞히기를 반복하지 못하게
+    await onVerified(tx, view);
     return { ok: true, view };
   });
 }

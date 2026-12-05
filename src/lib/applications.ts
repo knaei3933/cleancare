@@ -20,6 +20,12 @@ import { redeemEntryToken } from "./kakao-link";
 import { parseRentalEndChoice, validateRentalEndInput, type RentalEndChoiceView } from "./rental-end";
 
 /**
+ * 고객이 보낸 token 으로 신청을 찾는 조건. 원래 #t= hash 또는 번호·연락처 복구로 발급한
+ * 아직 살아 있는 device token hash 를 받는다. 둘 다 같은 고객 길이므로 같은 규칙을 적용한다.
+ */
+const CUSTOMER_TOKEN_WHERE = "(token_hash = $1 or id in (select application_id from customer_device_tokens where token_hash = $1 and expires_at > now()))";
+
+/**
  * 상태
  * - pending: 승인 대기 (changeRequested=true 면 승인 후 고객이 바꿔서 재승인 대기)
  * - approved: 배송일 확정
@@ -613,7 +619,7 @@ export class ApplicationService {
     if (seenVersion !== current) return fail("INVALID", CONSENT_CHANGED);
     const now = this.clock.now();
     const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; renewed: boolean } | Fail> => {
-      const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where ${CUSTOMER_TOKEN_WHERE} for update`, [hashToken(token)]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
       if (row.consent_privacy_version === current) return { ok: true, id: row.id, renewed: false };
@@ -642,15 +648,39 @@ export class ApplicationService {
 
   async getForCustomer(token: string): Promise<ApplicationView | null> {
     if (!looksLikeToken(token)) return null;
-    const [row] = await this.db.query<Row>(`select ${COLS} from applications where token_hash = $1`, [hashToken(token)]);
+    const [row] = await this.db.query<Row>(`select ${COLS} from applications where ${CUSTOMER_TOKEN_WHERE}`, [hashToken(token)]);
     return row ? toView(row) : null;
+  }
+
+  /**
+   * 복구 성공의 같은 트랜잭션 안에서만 발급한다. 한 신청의 device token 은 하나만 남기고,
+   * 지난 token 을 지운다. 원문은 caller 가 cookie 에 넣고 어디에도 기록하지 않는다.
+   */
+  async issueCustomerDeviceToken(db: Db, applicationId: string): Promise<string> {
+    if (!UUID.test(applicationId)) throw new Error("invalid application id");
+    const token = newToken();
+    const expiresAt = new Date(this.clock.now().getTime() + 365 * 24 * 3600_000);
+    await db.query("delete from customer_device_tokens where expires_at < now()");
+    await db.query("delete from customer_device_tokens where application_id = $1", [applicationId]);
+    await db.query("insert into customer_device_tokens (token_hash, application_id, expires_at) values ($1, $2, $3)", [
+      hashToken(token),
+      applicationId,
+      expiresAt,
+    ]);
+    return token;
+  }
+
+  /** cookie 를 새 신청으로 바꾸기 전에, 이전 cookie 가 복구 token 이라면 그 credential 만 지운다 (#t= 는 지우지 않는다) */
+  async revokeCustomerDeviceToken(db: Db, token: string | null): Promise<void> {
+    if (!looksLikeToken(token)) return;
+    await db.query("delete from customer_device_tokens where token_hash = $1", [hashToken(token)]);
   }
 
   async updateByCustomer(token: string, raw: RawForm, expectedVersion: number): Promise<{ ok: true; view: ApplicationView } | Fail> {
     if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
     const now = this.clock.now();
     const result = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; changed: boolean } | Fail> => {
-      const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where ${CUSTOMER_TOKEN_WHERE} for update`, [hashToken(token)]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
       if (row.cancel_requested) return fail("CANCEL_REQUESTED", "취소를 요청한 신청은 바꿀 수 없습니다. 대표의 확인을 기다려 주세요.");
@@ -716,7 +746,7 @@ export class ApplicationService {
     if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
     const now = this.clock.now();
     const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; sync: boolean } | Fail> => {
-      const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where ${CUSTOMER_TOKEN_WHERE} for update`, [hashToken(token)]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
       if (row.cancel_requested) return { ok: true, id: row.id, sync: false };
@@ -749,7 +779,7 @@ export class ApplicationService {
     if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
     const now = this.clock.now();
     const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string } | Fail> => {
-      const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where ${CUSTOMER_TOKEN_WHERE} for update`, [hashToken(token)]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
       if (!row.cancel_requested) return fail("NO_CANCEL_REQUEST", "거둘 취소 요청이 없습니다.");
@@ -974,7 +1004,7 @@ export class ApplicationService {
    */
   async confirmByCustomer(token: string, input: ConfirmInput): Promise<{ ok: true } | Fail> {
     if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
-    return this.confirmWhere("token_hash = $1", hashToken(token), input, "web");
+    return this.confirmWhere(CUSTOMER_TOKEN_WHERE, hashToken(token), input, "web");
   }
 
   /** 보기 링크(서명을 확인한 쪽이 id 를 준다)에서의 확정. 규칙은 같다 */
@@ -1038,7 +1068,7 @@ export class ApplicationService {
   /** 고객이 대표가 고른 날을 받지 않고 다른 날을 바란다 (글은 필수, 500자). 확정된 신청이면 지금 일정이 그대로 */
   async declineByCustomer(token: string, seq: number, message: string): Promise<{ ok: true } | Fail> {
     if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
-    return this.declineWhere("token_hash = $1", hashToken(token), seq, message, "web");
+    return this.declineWhere(CUSTOMER_TOKEN_WHERE, hashToken(token), seq, message, "web");
   }
 
   async declineById(id: string, seq: number, message: string): Promise<{ ok: true } | Fail> {
@@ -1263,7 +1293,7 @@ export class ApplicationService {
   /** 고객이 견적에 동의한다. estimateVersion = 고객이 본 견적 (그사이 대표가 고쳤으면 거절) */
   async agreeEstimate(token: string, estimateVersion: number): Promise<{ ok: true } | Fail> {
     if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
-    const r = await this.agreeWhere("token_hash = $1", hashToken(token), estimateVersion, "web");
+    const r = await this.agreeWhere(CUSTOMER_TOKEN_WHERE, hashToken(token), estimateVersion, "web");
     return r.ok ? { ok: true } : r;
   }
 
@@ -1400,7 +1430,7 @@ export class ApplicationService {
     if (!checked.ok) return fail("INVALID", checked.message);
     const now = this.clock.now();
     const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; choice: RentalEndChoiceView } | Fail> => {
-      const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where ${CUSTOMER_TOKEN_WHERE} for update`, [hashToken(token)]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (row.status === "cancelled" || row.status === "rejected" || row.status === "completed") return fail("CLOSED", CLOSED_MSG[row.status]);
       if (!row.delivered_at) return fail("INVALID", "납품이 끝난 뒤에 종료 선택을 할 수 있습니다.");
@@ -1579,7 +1609,7 @@ export class ApplicationService {
     if (text.length > 1000) return fail("INVALID", "문의는 1000자 이내로 적어 주세요.");
     const now = this.clock.now();
     const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string } | Fail> => {
-      const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
+      const [row] = await tx.query<Row>(`select ${COLS} from applications where ${CUSTOMER_TOKEN_WHERE} for update`, [hashToken(token)]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
       if (!row.estimate) return fail("INVALID", "아직 견적이 없습니다.");

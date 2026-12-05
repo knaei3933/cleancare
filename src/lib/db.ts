@@ -271,6 +271,18 @@ create table if not exists kakao_link_codes (
 );
 create index if not exists kakao_link_codes_exp_idx on kakao_link_codes (expires_at);
 
+-- feat/kakao-autolink-5: 번호·연락처로 본인 확인한 브라우저에도 /my 를 기억하게 한다.
+--   원래 #t= token 은 바꾸지 않는다. 이 표의 token 은 그 신청만의 별도 고객 token 이고,
+--   원문은 cookie 로만 나가며 DB 에는 sha256 만 남는다. 신청마다 최신 하나만 유효하다.
+create table if not exists customer_device_tokens (
+  token_hash text primary key,
+  application_id uuid not null references applications (id) on delete cascade,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists customer_device_tokens_application_uq on customer_device_tokens (application_id);
+create index if not exists customer_device_tokens_exp_idx on customer_device_tokens (expires_at);
+
 -- v12 (feat/kakao-autolink): 봄 버튼의 서명 자동연결 토큰. 이미 만든 표의 검사도 같은 이름으로 바꾼다.
 alter table kakao_link_codes drop constraint if exists kakao_link_codes_kind_check;
 alter table kakao_link_codes add constraint kakao_link_codes_kind_check
