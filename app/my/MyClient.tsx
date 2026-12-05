@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { IntakeOptions } from "@/src/lib/config";
 import type { ConsentDocs } from "@/src/lib/consent";
 import type { FormPricing } from "@/src/lib/form-pricing";
@@ -44,8 +44,17 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
   // 서버 액션이 실패(네트워크·카카오 인앱 브라우저)해도 '불러오는 중…' 에 멈추지 않게
   const [loadFailed, setLoadFailed] = useState(false);
   // 이 기기에 기억한 신청 (카카오에서 신청·연결한 폰). 토큰 없는 /my·기한 지난 보기 링크에서 쓴다
-  const [remembered, setRemembered] = useState<{ refNo: string } | null>(null);
+  const [remembered, setRemembered] = useState<{ refNo: string; viewToken?: string } | null>(null);
   const [rememberedHere, setRememberedHere] = useState(false);
+  // 번호·연락처로 기억한 기기는 2시간 보기 링크(#v=)로 연다. 같은 화면에서 한 번만 (새 링크도 못 열면 되풀이하지 않는다)
+  const followedRemembered = useRef(false);
+  const openRememberedView = useCallback((viewToken: string) => {
+    if (followedRemembered.current) return false;
+    followedRemembered.current = true;
+    setRememberedHere(true);
+    window.location.replace(`#v=${viewToken}`);
+    return true;
+  }, []);
   const [view, setView] = useState<MyView | null | undefined>(undefined);
   const [editing, setEditing] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -87,7 +96,9 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
             }
             // 보기 링크가 기한 지남·무효: 이 기기에 기억한 신청이 있으면 그것을 연다
             const mine = await loadRemembered().catch(() => null);
-            if (mine) {
+            if (mine?.viewToken) {
+              if (openRememberedView(mine.viewToken)) return;
+            } else if (mine) {
               setViewLink("");
               setToken(REMEMBERED_TOKEN);
               setRememberedHere(true);
@@ -108,7 +119,8 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
             if (!k.value) {
               // 토큰 없는 /my (채널 메뉴의 링크 등): 이 기기에 기억한 신청을 연다. #e= 가 있으면 1탭 연결 후보로만
               const mine = await loadRemembered().catch(() => null);
-              if (mine && !k.entry) {
+              if (mine?.viewToken && !k.entry && openRememberedView(mine.viewToken)) return;
+              if (mine && !mine.viewToken && !k.entry) {
                 setToken(REMEMBERED_TOKEN);
                 setRememberedHere(true);
                 await refresh(REMEMBERED_TOKEN);
@@ -132,7 +144,7 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
       }
     });
     return stop;
-  }, [refresh, refreshView]);
+  }, [refresh, refreshView, openRememberedView]);
 
   // /my#e= 만 왔을 때는 불러올 신청 링크가 없다. 여기서 멈추지 않고 로그인 카드를 보여 준다.
   if (view === undefined && entryOnly && entryToken) {
@@ -145,6 +157,13 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
         onLogin={async (token, agreedPrivacyVersion) => {
           const r = await linkMineByEntry(token, entryToken, agreedPrivacyVersion);
           if (r.ok) {
+            // 번호·연락처로 기억한 기기: 연결한 뒤 보기 링크로 연다 (원래 링크의 권한은 없다)
+            const fresh = token === REMEMBERED_TOKEN && remembered?.viewToken ? await loadRemembered().catch(() => null) : null;
+            if (fresh?.viewToken) {
+              followedRemembered.current = false;
+              openRememberedView(fresh.viewToken);
+              return r;
+            }
             setToken(token);
             window.history.replaceState(null, "", window.location.pathname + window.location.search);
             await refresh(token);
@@ -187,6 +206,13 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
         onLogin={async (token, agreedPrivacyVersion) => {
           const r = await linkMineByEntry(token, entryToken, agreedPrivacyVersion);
           if (r.ok) {
+            // 번호·연락처로 기억한 기기: 연결한 뒤 보기 링크로 연다 (원래 링크의 권한은 없다)
+            const fresh = token === REMEMBERED_TOKEN && remembered?.viewToken ? await loadRemembered().catch(() => null) : null;
+            if (fresh?.viewToken) {
+              followedRemembered.current = false;
+              openRememberedView(fresh.viewToken);
+              return r;
+            }
             setToken(token);
             window.history.replaceState(null, "", window.location.pathname + window.location.search);
             await refresh(token);
@@ -453,7 +479,7 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
         </div>
       )}
 
-      {!isView && rememberedHere && (
+      {rememberedHere && (
         <p className="muted">
           이 기기에 기억된 신청입니다.{" "}
           <button
@@ -463,6 +489,8 @@ export function MyClient({ options, consent, earliest, agencies, pricing }: { op
               await forgetThisDevice().catch(() => null);
               setRememberedHere(false);
               setToken("");
+              setViewLink("");
+              window.history.replaceState(null, "", window.location.pathname + window.location.search);
               setView(null);
             }}
           >

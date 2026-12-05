@@ -32,7 +32,7 @@ vi.mock("@/src/lib/server", () => ({
   clientSource: async () => store.source,
 }));
 
-const { openByRecovery, loadByViewLink, loadMine, loadRemembered, forgetThisDevice } = await import("../app/my/actions");
+const { openByRecovery, loadByViewLink, loadMine, loadRemembered, forgetThisDevice, cancelMine, agreeMine, inquireMine } = await import("../app/my/actions");
 const { submitApplication } = await import("../app/apply/actions");
 const { MY_DEVICE_COOKIE, MY_DEVICE_COOKIE_MAX_AGE_S } = await import("../src/lib/my-device");
 const { REMEMBERED_TOKEN } = await import("../src/lib/my-device-shared");
@@ -79,8 +79,14 @@ describe("토큰 없는 /my 의 번호·연락처 복구", () => {
     const cookie = store.jar.get(MY_DEVICE_COOKIE);
     expect(cookie).toMatchObject({ opts: { httpOnly: true, sameSite: "lax", secure: false, path: "/my", maxAge: MY_DEVICE_COOKIE_MAX_AGE_S } });
     expect(cookie?.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(await loadRemembered()).toEqual({ refNo: app.refNo });
-    expect((await loadMine(REMEMBERED_TOKEN))?.refNo).toBe(app.refNo);
+    // 다음 방문: 입력 없이 새 2시간 보기 링크로 열린다 (원래 링크의 권한은 없다)
+    const again = await loadRemembered();
+    expect(again).toMatchObject({ refNo: app.refNo, viewToken: expect.any(String) });
+    expect(again?.viewToken).not.toBe(cookie?.value);
+    const reopened = await loadByViewLink(parseMyKey(`#v=${again?.viewToken}`).value);
+    expect(reopened).toMatchObject({ refNo: app.refNo, mode: "view" });
+    expect(await loadMine(REMEMBERED_TOKEN)).toBeNull();
+    expect(store.jar.has(MY_DEVICE_COOKIE)).toBe(true);
     expect(await loadMine(app.token ?? "")).toMatchObject({ refNo: app.refNo, mode: "full" });
   });
 
@@ -124,22 +130,26 @@ describe("토큰 없는 /my 의 번호·연락처 복구", () => {
     const firstOpen = await openByRecovery(first.refNo, "090-0000-0001");
     expect(firstOpen).toMatchObject({ ok: true });
     const firstCookie = store.jar.get(MY_DEVICE_COOKIE)!.value;
-    expect((await loadMine(REMEMBERED_TOKEN))?.refNo).toBe(first.refNo);
+    expect((await loadRemembered())?.refNo).toBe(first.refNo);
 
     const secondOpen = await openByRecovery(second.refNo, "090-0000-0002");
     expect(secondOpen).toMatchObject({ ok: true });
     const secondCookie = store.jar.get(MY_DEVICE_COOKIE)!.value;
     expect(secondCookie).not.toBe(firstCookie);
-    expect((await loadMine(REMEMBERED_TOKEN))?.refNo).toBe(second.refNo);
-    expect(await loadMine(firstCookie)).toBeNull();
+    expect((await loadRemembered())?.refNo).toBe(second.refNo);
+    expect(await store.world!.svc.getForDeviceToken(firstCookie)).toBeNull();
+    expect(await store.world!.svc.getForDeviceToken(secondCookie)).toMatchObject({ refNo: second.refNo });
   });
 
   it("이 기기에서 잊으면 cookie 도 사라진다", async () => {
     const app = await apply({ phone: "090-0000-0003", kakaoId: "forget_recovery" });
     expect((await openByRecovery(app.refNo, "090-0000-0003")).ok).toBe(true);
     expect((await loadRemembered())?.refNo).toBe(app.refNo);
+    const deviceToken = store.jar.get(MY_DEVICE_COOKIE)!.value;
     await forgetThisDevice();
     expect(store.jar.has(MY_DEVICE_COOKIE)).toBe(false);
+    // DB 에서도 지워져, cookie 값을 베껴 두었어도 다시 쓸 수 없다
+    expect(await store.world!.svc.getForDeviceToken(deviceToken)).toBeNull();
     expect(await loadRemembered()).toBeNull();
     expect(await loadMine(REMEMBERED_TOKEN)).toBeNull();
   });
@@ -181,5 +191,28 @@ describe("토큰 없는 /my 의 번호·연락처 복구", () => {
     store.source = "spread-fresh";
     const r = await openByRecovery(app.refNo, "090-1212-3434");
     expect(r).toMatchObject({ ok: false, message: expect.stringContaining("잠시") });
+  });
+
+  it("기기 token 으로는 원래 링크처럼 바꾸기·취소·문의를 할 수 없다", async () => {
+    const app = await apply({ phone: "090-0000-0004", kakaoId: "scope_recovery" });
+    expect((await openByRecovery(app.refNo, "090-0000-0004")).ok).toBe(true);
+    const deviceToken = store.jar.get(MY_DEVICE_COOKIE)!.value;
+    for (const t of [REMEMBERED_TOKEN, deviceToken]) {
+      expect(await loadMine(t)).toBeNull();
+      expect((await cancelMine(t)).ok).toBe(false);
+      expect((await agreeMine(t, 1)).ok).toBe(false);
+      expect((await inquireMine(t, "질문")).ok).toBe(false);
+    }
+    const still = await loadMine(app.token ?? "");
+    expect(still).toMatchObject({ refNo: app.refNo, mode: "full" });
+    expect(still?.cancelRequested ?? false).toBe(false);
+  });
+
+  it("같은 신청의 원래 링크를 기억한 기기는 복구해도 보기 전용으로 낮추지 않는다", async () => {
+    const app = await apply({ phone: "090-0000-0005", kakaoId: "keep_recovery" });
+    store.jar.set(MY_DEVICE_COOKIE, { value: app.token ?? "", opts: {} });
+    expect((await openByRecovery(app.refNo, "090-0000-0005")).ok).toBe(true);
+    expect(store.jar.get(MY_DEVICE_COOKIE)?.value).toBe(app.token);
+    expect(await loadRemembered()).toEqual({ refNo: app.refNo });
   });
 });

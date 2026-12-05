@@ -121,7 +121,8 @@ export async function loadMine(token: string): Promise<MyView | null> {
   const customerToken = await customerTokenForAction(token);
   const v = await svc.getForCustomer(customerToken);
   if (!v) {
-    if (token === REMEMBERED_TOKEN) await forgetCustomerToken();
+    // 번호·연락처로 기억한 기기 token 은 원래 링크가 아니다 (보기 전용, loadRemembered 의 #v= 로 연다). 잊지는 않는다
+    if (token === REMEMBERED_TOKEN && !(await svc.getForDeviceToken(customerToken))) await forgetCustomerToken();
     return null;
   }
   return toMyView(v, "full", await svc.estimateInquiriesForCustomer(customerToken));
@@ -131,20 +132,27 @@ export async function loadMine(token: string): Promise<MyView | null> {
  * 이 기기에 기억한 신청 (카카오 흐름에서만 기억한다). 토큰 없는 /my 로 왔을 때 쓴다.
  * 끝났거나 다시 발급되어 쓸 수 없는 토큰이면 잊고 null.
  */
-export async function loadRemembered(): Promise<{ refNo: string } | null> {
+export async function loadRemembered(): Promise<{ refNo: string; viewToken?: string } | null> {
   const token = await rememberedCustomerToken();
   if (!token) return null;
   const { svc } = await ctx();
   const v = await svc.getForCustomer(token);
-  if (!v) {
-    await forgetCustomerToken();
-    return null;
-  }
-  return { refNo: v.refNo };
+  if (v) return { refNo: v.refNo };
+  // 번호·연락처로 본인 확인한 기기: 원래 링크의 권한은 주지 않고, 2시간 보기 링크만 새로 만든다
+  const key = linkKeyFromEnv(process.env).key;
+  const d = key ? await svc.getForDeviceToken(token) : null;
+  if (d && key) return { refNo: d.refNo, viewToken: signViewToken(key, d.refNo, d.accessEpoch, new Date(Date.now() + VIEW_TTL_RECOVERY_MS)) };
+  if (!d) await forgetCustomerToken();
+  return null;
 }
 
-/** 이 기기에서 잊기 (신청·연결은 그대로) */
+/** 이 기기에서 잊기 (신청·연결은 그대로). 번호·연락처로 받은 기기 token 이면 DB 에서도 지운다 */
 export async function forgetThisDevice(): Promise<{ ok: true }> {
+  const token = await rememberedCustomerToken();
+  if (token) {
+    const { db, svc } = await ctx();
+    await svc.revokeCustomerDeviceToken(db, token);
+  }
   await forgetCustomerToken();
   return { ok: true };
 }
@@ -173,6 +181,9 @@ export async function openByRecovery(refNoRaw: unknown, contactRaw: unknown): Pr
   if (!key) return { ok: false, message: "지금은 번호로 열 수 없습니다. 카카오톡으로 문의해 주세요." };
   const { db, svc } = await ctx();
   const source = await clientSource();
+  // 트랜잭션 밖에서 미리: 이 기기가 이미 원래 링크(#t=)를 기억하고 있는지
+  const prev = await rememberedCustomerToken();
+  const prevFull = prev ? await svc.getForCustomer(prev) : null;
   const r = await findForRecovery(
     db,
     (tx, ref) => svc.getForRecovery(tx, ref, (data) => contactMatches(data, contact)),
@@ -180,7 +191,9 @@ export async function openByRecovery(refNoRaw: unknown, contactRaw: unknown): Pr
     async (tx, v) => {
       // 이전 cookie 가 다른 신청의 복구 token 이면 지우고, 새 신청의 token 으로 cookie 를 바꾼다.
       // 원래 #t= token 은 지우지 않는다. 원문은 client 로 돌려 보내지 않는다.
-      await svc.revokeCustomerDeviceToken(tx, await rememberedCustomerToken());
+      // 같은 신청의 원래 링크(#t=)를 이미 기억한 기기면 그대로 둔다 (보기 전용 token 으로 낮추지 않는다)
+      if (prevFull?.id === v.id) return;
+      await svc.revokeCustomerDeviceToken(tx, prev);
       const deviceToken = await svc.issueCustomerDeviceToken(tx, v.id);
       await rememberCustomerToken(deviceToken);
     },
@@ -266,6 +279,16 @@ export async function linkMineByEntry(
   const m = /(?:^|[#&])t=([A-Za-z0-9_-]+)(?:&|$)/.exec(given);
   const customerToken = m?.[1] ?? given;
   let v = await svc.getForCustomer(customerToken);
+  // 번호·연락처로 본인 확인해 이 기기에 기억한 신청도 1탭으로 잇는다 (카카오 연결도 보기 링크만 주므로 같은 권한)
+  const device = !v && token === REMEMBERED_TOKEN ? await svc.getForDeviceToken(customerToken) : null;
+  if (device) {
+    if (device.status === "cancelled" || device.status === "rejected" || device.status === "completed") return { ok: false, message: "끝난 신청은 연결할 수 없습니다." };
+    // 바뀐 동의를 받는 일은 원래 링크로만 (보기 전용 token 으로는 신청을 바꾸지 않는다)
+    if (device.consent.privacy?.version !== consent.privacy.version) {
+      return { ok: false, message: "개인정보 동의 문구가 바뀌어, 처음 받은 내 신청 링크로 연결해 주세요." };
+    }
+    v = device;
+  }
   if (!v) return { ok: false, message: "링크가 올바르지 않습니다. 신청할 때 받은 내 신청 링크를 입력해 주세요." };
   if (v.status === "cancelled" || v.status === "rejected" || v.status === "completed") return { ok: false, message: "끝난 신청은 연결할 수 없습니다." };
   if (v.consent.privacy?.version !== consent.privacy.version) {
