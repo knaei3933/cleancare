@@ -519,3 +519,68 @@ describe("문구·암호화·설정", () => {
     expect(d.adminBase).toBe("https://cleancare-admin.package-lab.com");
   });
 });
+
+describe("검수 (review): 낡은 refresh 가 새 연결을 덮지 않는다 · 이름을 바꿔도 새 값은 보내지 않는다", () => {
+  /** refresh 요청이 카카오에서 머무는 사이에 대표가 다시 연결/끊기를 한다 */
+  async function withSlowRefresh(w: W, during: () => Promise<void>, tokenStatus: number) {
+    const inner = w.k.fn;
+    let release!: () => void;
+    const gate = new Promise<void>((res) => (release = res));
+    let entered!: () => void;
+    const inRefresh = new Promise<void>((res) => (entered = res));
+    (w.notifier as unknown as { fetchFn: typeof fetch }).fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      const body = new URLSearchParams(typeof init?.body === "string" ? init.body : "");
+      if (String(input) === KAKAO_TOKEN_URL && body.get("grant_type") === "refresh_token") {
+        entered();
+        await gate;
+        return new Response(JSON.stringify(tokenStatus === 200 ? { access_token: "old-a", expires_in: 100, refresh_token: "old-r", refresh_token_expires_in: 1000 } : { error: "invalid_grant" }), { status: tokenStatus });
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+    const sending = w.notifier.sendTest();
+    await inRefresh;
+    await during();
+    release();
+    return sending;
+  }
+
+  it("refresh 가 거절(400)되어도, 그 사이에 다시 연결했으면 '다시 연결' 로 바꾸지 않는다", async () => {
+    const w = await world({ connected: false });
+    await connect(w.db, FIXED_NOW, { accessExp: new Date(FIXED_NOW.getTime() - 1000) });
+    const r = await withSlowRefresh(
+      w,
+      async () => {
+        const s = new URL((await w.notifier.startConnect())!).searchParams.get("state")!;
+        w.k.state.tokenJson = { access_token: "new-a", expires_in: 3600, refresh_token: "new-r", refresh_token_expires_in: 5_000_000, scope: "talk_message" };
+        expect(await w.notifier.finishConnect("code", s)).toEqual({ ok: true });
+      },
+      400,
+    );
+    expect(r.ok).toBe(false);
+    expect(await w.notifier.status()).toMatchObject({ connected: true, needsReconnect: false });
+    const [row] = await w.db.query<{ refresh_token_enc: string }>("select refresh_token_enc from kakao_notify");
+    expect(openToken(KEY, row.refresh_token_enc, "kakao-notify:refresh")).toBe("new-r");
+  });
+
+  it("refresh 가 도는 사이에 [연결 끊기] 를 하면, 받은 토큰을 다시 써 넣지 않는다", async () => {
+    const w = await world({ connected: false });
+    await connect(w.db, FIXED_NOW, { accessExp: new Date(FIXED_NOW.getTime() - 1000) });
+    const r = await withSlowRefresh(w, () => w.notifier.disconnect(), 200);
+    expect(r).toEqual({ ok: false, code: "connection_changed" });
+    const [row] = await w.db.query<{ access_token_enc: string | null; refresh_token_enc: string | null }>("select access_token_enc, refresh_token_enc from kakao_notify");
+    expect(row).toEqual({ access_token_enc: null, refresh_token_enc: null });
+    expect(await w.notifier.status()).toMatchObject({ connected: false });
+  });
+
+  it("/my 에서 이름을 바꾸면 알림의 이름은 바꾸기 전의 것 (새 값은 보내지 않는다)", async () => {
+    const w = await world();
+    const r = await submitted(w);
+    const v = await viewOf(w, r.id);
+    const res = await w.svc.updateByCustomer(r.token, sampleForm({ name: "새이름가나다", phone: "090-0000-0000" }), v.version);
+    expect(res.ok).toBe(true);
+    await w.notifier.flushAll();
+    const text = w.k.memoText(1).text;
+    expect(text).toContain("변경: 이름");
+    expect(text).not.toContain("새이름가나다");
+  });
+});

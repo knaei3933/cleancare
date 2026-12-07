@@ -315,8 +315,15 @@ export class KakaoNotifier {
     return r ?? null;
   }
 
-  private async markReconnect(): Promise<void> {
-    await this.db.query("update kakao_notify set needs_reconnect = true, access_token_enc = null, access_expires_at = null where id = 1");
+  /**
+   * 읽은 때의 refresh(봉한 값)가 아직 그대로일 때만 "다시 연결" 로 둔다.
+   * refresh 가 도는 사이에 대표가 [연결 끊기]·[다시 연결] 을 하면, 낡은 refresh 의 결과로 새 연결을 덮지 않는다.
+   */
+  private async markReconnect(refreshEnc: string): Promise<void> {
+    await this.db.query(
+      "update kakao_notify set needs_reconnect = true, access_token_enc = null, access_expires_at = null where id = 1 and refresh_token_enc = $1",
+      [refreshEnc],
+    );
   }
 
   /** 쓸 수 있는 access. force = 카카오가 401 을 돌려줬으니 refresh 로 다시 받는다 */
@@ -340,14 +347,15 @@ export class KakaoNotifier {
   private async refresh(r: Row): Promise<Access> {
     const cfg = this.config!;
     const now = this.now();
+    const refreshEnc = r.refresh_token_enc!;
     if (!r.refresh_expires_at || new Date(r.refresh_expires_at).getTime() <= now.getTime()) {
-      await this.markReconnect();
+      await this.markReconnect(refreshEnc);
       return { ok: false, code: "reconnect_needed" };
     }
-    const refreshToken = openToken(cfg.tokenKey, r.refresh_token_enc!, "kakao-notify:refresh");
+    const refreshToken = openToken(cfg.tokenKey, refreshEnc, "kakao-notify:refresh");
     if (!refreshToken) {
       // 키가 바뀌었거나 값이 망가짐 → 다시 연결
-      await this.markReconnect();
+      await this.markReconnect(refreshEnc);
       return { ok: false, code: "reconnect_needed" };
     }
     const body = new URLSearchParams({ grant_type: "refresh_token", client_id: cfg.restApiKey, refresh_token: refreshToken });
@@ -356,7 +364,7 @@ export class KakaoNotifier {
     if (!res.ok) {
       // 400/401 = refresh 가 끝났거나 연결이 끊김 (KOE322 등). 그 밖(5xx·네트워크)은 다음에 다시 해 본다
       if (res.status === 400 || res.status === 401) {
-        await this.markReconnect();
+        await this.markReconnect(refreshEnc);
         return { ok: false, code: "reconnect_needed" };
       }
       return { ok: false, code: res.status === 0 ? "refresh_network" : `refresh_http_${res.status}` };
@@ -364,23 +372,29 @@ export class KakaoNotifier {
     const j = res.json;
     if (typeof j.access_token !== "string" || !isPosInt(j.expires_in)) return { ok: false, code: "refresh_bad_response" };
     const accessExp = new Date(now.getTime() + j.expires_in * 1000);
+    // 읽은 때의 refresh 가 그대로일 때만 쓴다 (사이에 끊기·다시 연결이 있었으면 새 토큰은 버린다)
+    let saved: unknown[];
     if (typeof j.refresh_token === "string" && isPosInt(j.refresh_token_expires_in)) {
       // 남은 기간이 1개월 미만이면 카카오가 새 refresh 를 준다 → 그것으로 바꿔 둔다
-      await this.db.query(
-        `update kakao_notify set access_token_enc = $1, access_expires_at = $2, refresh_token_enc = $3, refresh_expires_at = $4 where id = 1`,
+      saved = await this.db.query(
+        `update kakao_notify set access_token_enc = $1, access_expires_at = $2, refresh_token_enc = $3, refresh_expires_at = $4
+         where id = 1 and refresh_token_enc = $5 returning id`,
         [
           sealToken(cfg.tokenKey, j.access_token, "kakao-notify:access"),
           accessExp,
           sealToken(cfg.tokenKey, j.refresh_token, "kakao-notify:refresh"),
           new Date(now.getTime() + j.refresh_token_expires_in * 1000),
+          refreshEnc,
         ],
       );
     } else {
-      await this.db.query("update kakao_notify set access_token_enc = $1, access_expires_at = $2 where id = 1", [
+      saved = await this.db.query("update kakao_notify set access_token_enc = $1, access_expires_at = $2 where id = 1 and refresh_token_enc = $3 returning id", [
         sealToken(cfg.tokenKey, j.access_token, "kakao-notify:access"),
         accessExp,
+        refreshEnc,
       ]);
     }
+    if (saved.length === 0) return { ok: false, code: "connection_changed" };
     return { ok: true, token: j.access_token };
   }
 

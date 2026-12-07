@@ -759,7 +759,7 @@ export class ApplicationService {
         await this.log(tx, row.id, now, "system", "estimate_stale", { estimateVersion: row.estimate.version, wasAgreed: row.estimate.agreedVersion === row.estimate.version });
       }
       const fields = Object.keys(changes) as (keyof ApplicationData)[];
-      return { ok: true, id: row.id, changed: true, event: { kind: "changed", applicationId: row.id, refNo: row.ref_no ?? "", name: v.value.name, fields } };
+      return { ok: true, id: row.id, changed: true, event: { kind: "changed", applicationId: row.id, ...whoOf(row), fields } };
     });
     if (!result.ok) return result;
     if (result.changed) {
