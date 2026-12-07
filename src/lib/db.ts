@@ -440,6 +440,26 @@ alter table kakao_links add constraint kakao_links_linked_via_check
   check (linked_via in ('apply_link', 'link_code', 'signed_entry', 'admin'));
 -- entry 안의 목적: entry=[내 신청] 등, apply=[신청서 작성]. 자동연결 증거는 apply 만 본다.
 alter table kakao_link_codes add column if not exists purpose text not null default 'entry';
+
+-- feat/kakao-notify: 대표의 카카오톡 "나와의 채팅" 알림. 한 줄만 (id = 1).
+--   토큰은 AES-256-GCM 으로 암호화한 값만 (키는 KAKAO_NOTIFY_TOKEN_KEY). 마지막 보내기의 결과는 코드만 남긴다.
+create table if not exists kakao_notify (
+  id smallint primary key default 1 check (id = 1),
+  access_token_enc text,
+  access_expires_at timestamptz,
+  refresh_token_enc text,
+  refresh_expires_at timestamptz,
+  connected_at timestamptz,
+  needs_reconnect boolean not null default false,
+  last_send_at timestamptz,
+  last_send_ok boolean,
+  last_send_code text
+);
+-- OAuth 의 state (해시만, 10분, 한 번만)
+create table if not exists kakao_notify_oauth_states (
+  state_hash text primary key,
+  expires_at timestamptz not null
+);
 `;
 
 /** 마이그레이션이 겹치지 않게 잡는 advisory lock 의 번호 (아무 수나 고정) */

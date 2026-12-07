@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { logout } from "./actions";
 
-export function AdminShell({ children, current }: { children: React.ReactNode; current: "list" | "route" | "calendar" | "detail" | "reply" | "agencies" | "prices" | "settings" | "rental-end" }) {
+export function AdminShell({ children, current }: { children: React.ReactNode; current: "list" | "route" | "calendar" | "detail" | "reply" | "agencies" | "prices" | "settings" | "rental-end" | "kakao-notify" }) {
   return (
     <div className="admin">
       <nav className="admin-nav">
@@ -26,6 +26,9 @@ export function AdminShell({ children, current }: { children: React.ReactNode; c
         </Link>
         <Link href="/admin/settings" aria-current={current === "settings" ? "page" : undefined}>
           입금 계좌
+        </Link>
+        <Link href="/admin/kakao-notify" aria-current={current === "kakao-notify" ? "page" : undefined}>
+          카카오 알림 연결
         </Link>
         <Link href="/admin/calendar" aria-current={current === "calendar" ? "page" : undefined}>
           캘린더 (개발용)

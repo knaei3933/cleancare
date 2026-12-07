@@ -18,6 +18,7 @@ import { draftEstimate, loadPrices, totalsOf, validateEstimateInput, yen, type E
 import { flowStage, lockedAfterPayment, newRefNo, type FlowStage, type PaymentStatus } from "./flow";
 import { redeemEntryToken } from "./kakao-link";
 import { parseRentalEndChoice, validateRentalEndInput, type RentalEndChoiceView } from "./rental-end";
+import type { CustomerEvent } from "./customer-events";
 
 /**
  * 상태
@@ -468,6 +469,9 @@ const isClosed = (s: Status): s is "cancelled" | "rejected" | "completed" => s =
 const removesEvent = (s: Status) => s === "cancelled" || s === "rejected";
 const endEventKey = (applicationId: string) => `${applicationId}:end`;
 const isLocked = (r: Row) => lockedAfterPayment({ paymentStatus: r.payment_status, deliveredAt: r.delivered_at });
+type Who = { refNo: string; name: string };
+/** 알림에 쓰는 신청 번호·이름 (customerEvent) */
+const whoOf = (r: Row): Who => ({ refNo: r.ref_no ?? "", name: withDataDefaults(r.data).name });
 
 /** 아직 쓰이지 않은 신청 번호 (31^6 ≈ 8.9억 가지라 겹침은 드물다. 겹치면 다시 뽑는다) */
 async function freeRefNo(db: Db): Promise<string> {
@@ -502,6 +506,8 @@ export class ApplicationService {
   private readonly requireCustomerConfirm: boolean;
   /** 신청이 바뀔 때마다 (커밋 뒤) 불린다. 스프레드시트 동기화가 쓴다. 실패해도 앱의 처리에는 영향이 없다 */
   private listeners: ((id: string | null) => void)[] = [];
+  /** 고객의 동작 (종류 포함). 대표의 카카오 알림이 쓴다. 실패해도 고객의 처리에는 영향이 없다 */
+  private customerListeners: ((e: CustomerEvent) => void)[] = [];
 
   constructor(
     private readonly db: Db,
@@ -526,6 +532,21 @@ export class ApplicationService {
     for (const fn of this.listeners) {
       try {
         fn(id);
+      } catch {
+        // 알림 쪽의 실패는 신청 처리에 영향을 주지 않는다
+      }
+    }
+  }
+
+  /** 고객이 신청을 움직인 것을 알리는 곳을 단다 (커밋 뒤에 불린다. 대표의 동작에서는 불리지 않는다) */
+  onCustomerEvent(fn: (e: CustomerEvent) => void): void {
+    this.customerListeners.push(fn);
+  }
+
+  private customerEvent(e: CustomerEvent): void {
+    for (const fn of this.customerListeners) {
+      try {
+        fn(e);
       } catch {
         // 알림 쪽의 실패는 신청 처리에 영향을 주지 않는다
       }
@@ -599,7 +620,10 @@ export class ApplicationService {
       }
       return { ok: true, id: row.id, refNo, kakaoLinked };
     });
-    if (res.ok) this.changed(res.id);
+    if (res.ok) {
+      this.changed(res.id);
+      this.customerEvent({ kind: "submitted", applicationId: res.id, refNo: res.refNo, name: v.value.name });
+    }
     return res.ok ? { ok: true, id: res.id, token, refNo: res.refNo, kakaoLinked: res.kakaoLinked } : res;
   }
 
@@ -686,7 +710,7 @@ export class ApplicationService {
   async updateByCustomer(token: string, raw: RawForm, expectedVersion: number): Promise<{ ok: true; view: ApplicationView } | Fail> {
     if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
     const now = this.clock.now();
-    const result = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; changed: boolean } | Fail> => {
+    const result = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; changed: boolean; event?: CustomerEvent } | Fail> => {
       const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
@@ -734,12 +758,14 @@ export class ApplicationService {
         await tx.query("update application_estimates set stale = true, agreed_version = null, agreed_at = null where application_id = $1", [row.id]);
         await this.log(tx, row.id, now, "system", "estimate_stale", { estimateVersion: row.estimate.version, wasAgreed: row.estimate.agreedVersion === row.estimate.version });
       }
-      return { ok: true, id: row.id, changed: true };
+      const fields = Object.keys(changes) as (keyof ApplicationData)[];
+      return { ok: true, id: row.id, changed: true, event: { kind: "changed", applicationId: row.id, refNo: row.ref_no ?? "", name: v.value.name, fields } };
     });
     if (!result.ok) return result;
     if (result.changed) {
       await this.syncCalendar(result.id);
       this.changed(result.id);
+      if (result.event) this.customerEvent(result.event);
     }
     return { ok: true, view: (await this.getForCustomer(token))! };
   }
@@ -752,7 +778,7 @@ export class ApplicationService {
   async cancelByCustomer(token: string): Promise<{ ok: true } | Fail> {
     if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
     const now = this.clock.now();
-    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; sync: boolean } | Fail> => {
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; sync: boolean; event?: CustomerEvent } | Fail> => {
       const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
@@ -765,7 +791,7 @@ export class ApplicationService {
           [row.id, now],
         );
         await this.log(tx, row.id, now, "customer", "cancelled_by_customer", { status: row.status, fee: false });
-        return { ok: true, id: row.id, sync: false };
+        return { ok: true, id: row.id, sync: false, event: { kind: "cancelled", applicationId: row.id, ...whoOf(row) } };
       }
       await tx.query(
         `update applications set cancel_requested = true, cancel_requested_at = $2, cancel_fee = true, version = version + 1,
@@ -773,11 +799,12 @@ export class ApplicationService {
         [row.id, now],
       );
       await this.log(tx, row.id, now, "customer", "cancel_requested", { status: row.status, fee: true });
-      return { ok: true, id: row.id, sync: true };
+      return { ok: true, id: row.id, sync: true, event: { kind: "cancel_requested", applicationId: row.id, ...whoOf(row) } };
     });
     if (!res.ok) return res;
     if (res.sync) await this.syncCalendar(res.id);
     this.changed(res.id);
+    if (res.event) this.customerEvent(res.event);
     return { ok: true };
   }
 
@@ -785,7 +812,7 @@ export class ApplicationService {
   async withdrawCancelRequest(token: string): Promise<{ ok: true } | Fail> {
     if (!looksLikeToken(token)) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
     const now = this.clock.now();
-    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string } | Fail> => {
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; event: CustomerEvent } | Fail> => {
       const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
@@ -796,11 +823,12 @@ export class ApplicationService {
         [row.id, now],
       );
       await this.log(tx, row.id, now, "customer", "cancel_withdrawn", { status: row.status, requestedAt: row.cancel_requested_at });
-      return { ok: true, id: row.id };
+      return { ok: true, id: row.id, event: { kind: "cancel_withdrawn", applicationId: row.id, ...whoOf(row) } };
     });
     if (!res.ok) return res;
     await this.syncCalendar(res.id);
     this.changed(res.id);
+    this.customerEvent(res.event);
     return { ok: true };
   }
 
@@ -1025,7 +1053,7 @@ export class ApplicationService {
     const terms = await loadTerms(this.db);
     if (input.termsVersion !== terms.version) return fail("TERMS_REQUIRED", "취소·변경 조건이 바뀌었습니다. 새로고침한 뒤 조건을 다시 읽고 동의해 주세요.");
     const now = this.clock.now();
-    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string } | Fail> => {
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; event: CustomerEvent } | Fail> => {
       const [row] = await tx.query<Row>(`select ${COLS} from applications where ${where} for update`, [key]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
@@ -1064,11 +1092,12 @@ export class ApplicationService {
         ...(result.paymentAmount !== null ? { paymentAmount: result.paymentAmount, paymentDueDate: result.paymentDueDate } : {}),
         ...(via !== "web" ? { via } : {}),
       });
-      return { ok: true, id: row.id };
+      return { ok: true, id: row.id, event: { kind: "date_confirmed", applicationId: row.id, ...whoOf(row), via } };
     });
     if (!res.ok) return res;
     await this.syncCalendar(res.id);
     this.changed(res.id);
+    this.customerEvent(res.event);
     return { ok: true };
   }
 
@@ -1088,7 +1117,7 @@ export class ApplicationService {
     if (!text) return fail("INVALID", "바라는 날이나 사정을 적어 주세요.");
     if (text.length > 500) return fail("INVALID", "500자 이내로 적어 주세요.");
     const now = this.clock.now();
-    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string } | Fail> => {
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; event: CustomerEvent } | Fail> => {
       const [row] = await tx.query<Row>(`select ${COLS} from applications where ${where} for update`, [key]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
@@ -1099,11 +1128,12 @@ export class ApplicationService {
       const declined = { ...p, declined: { at: now.toISOString(), message: text } };
       await tx.query("update applications set date_proposal = $2, version = version + 1, admin_attention = true, updated_at = $3 where id = $1", [row.id, JSON.stringify(declined), now]);
       await this.log(tx, row.id, now, "customer", "proposal_declined", { seq: p.seq, deliveryDate: p.deliveryDate, timeSlotId: p.timeSlotId, message: text, ...(via !== "web" ? { via } : {}) });
-      return { ok: true, id: row.id };
+      return { ok: true, id: row.id, event: { kind: "date_declined", applicationId: row.id, ...whoOf(row), via } };
     });
     if (!res.ok) return res;
     await this.syncCalendar(res.id);
     this.changed(res.id);
+    this.customerEvent(res.event);
     return { ok: true };
   }
 
@@ -1321,7 +1351,7 @@ export class ApplicationService {
     via: "web" | "kakao" | "link",
   ): Promise<{ ok: true; already: boolean; total: number; version: number } | Fail> {
     const now = this.clock.now();
-    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; already: boolean; total: number; version: number } | Fail> => {
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; already: boolean; total: number; version: number; who?: Who } | Fail> => {
       const [row] = await tx.query<Row>(`select ${COLS} from applications where ${where} for update`, [key]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
@@ -1338,10 +1368,13 @@ export class ApplicationService {
       await tx.query("update application_estimates set agreed_version = version, agreed_at = $2 where application_id = $1", [row.id, now]);
       await tx.query("update applications set admin_attention = true, updated_at = $2 where id = $1", [row.id, now]);
       await this.log(tx, row.id, now, "customer", "estimate_agreed", { estimateVersion: e.version, total: e.total, ...(via !== "web" ? { via } : {}) });
-      return { ok: true, id: row.id, already: false, total: e.total, version: e.version };
+      return { ok: true, id: row.id, already: false, total: e.total, version: e.version, who: whoOf(row) };
     });
     if (!res.ok) return res;
-    if (!res.already) this.changed(res.id);
+    if (!res.already) {
+      this.changed(res.id);
+      if (res.who) this.customerEvent({ kind: "estimate_agreed", applicationId: res.id, ...res.who, via });
+    }
     return { ok: true, already: res.already, total: res.total, version: res.version };
   }
 
@@ -1436,7 +1469,7 @@ export class ApplicationService {
     const checked = validateRentalEndInput(raw);
     if (!checked.ok) return fail("INVALID", checked.message);
     const now = this.clock.now();
-    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; choice: RentalEndChoiceView } | Fail> => {
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; choice: RentalEndChoiceView; who: Who } | Fail> => {
       const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (row.status === "cancelled" || row.status === "rejected" || row.status === "completed") return fail("CLOSED", CLOSED_MSG[row.status]);
@@ -1461,10 +1494,11 @@ export class ApplicationService {
         now,
       ]);
       await this.log(tx, row.id, now, "customer", "rental_end_chosen", { seq, choice: choice.choice });
-      return { ok: true, id: row.id, choice };
+      return { ok: true, id: row.id, choice, who: whoOf(row) };
     });
     if (!res.ok) return res;
     this.changed(res.id);
+    this.customerEvent({ kind: "rental_end_chosen", applicationId: res.id, ...res.who });
     return { ok: true, choice: res.choice };
   }
 
@@ -1615,7 +1649,7 @@ export class ApplicationService {
     if (!text) return fail("INVALID", "문의 내용을 적어 주세요.");
     if (text.length > 1000) return fail("INVALID", "문의는 1000자 이내로 적어 주세요.");
     const now = this.clock.now();
-    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string } | Fail> => {
+    const res = await this.db.transaction(async (tx): Promise<{ ok: true; id: string; event: CustomerEvent } | Fail> => {
       const [row] = await tx.query<Row>(`select ${COLS} from applications where token_hash = $1 for update`, [hashToken(token)]);
       if (!row) return fail("NOT_FOUND", "링크가 올바르지 않습니다.");
       if (isClosed(row.status)) return fail("CLOSED", CLOSED_MSG[row.status]);
@@ -1629,10 +1663,11 @@ export class ApplicationService {
       await tx.query("update applications set admin_attention = true where id = $1", [row.id]);
       // 기록에는 내용을 넣지 않는다 (문의 목록에만)
       await this.log(tx, row.id, now, "customer", "estimate_inquiry", { estimateVersion: row.estimate.version });
-      return { ok: true, id: row.id };
+      return { ok: true, id: row.id, event: { kind: "inquiry", applicationId: row.id, ...whoOf(row), text } };
     });
     if (!res.ok) return res;
     this.changed(res.id);
+    this.customerEvent(res.event);
     return { ok: true };
   }
 

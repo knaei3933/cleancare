@@ -20,6 +20,7 @@ import { estimateRequiredFromEnv } from "./estimate";
 import { PostalRateLimit, postalLookupFromEnv, type PostalLookup } from "./postal";
 import { paymentDueDaysFromEnv } from "./flow";
 import { applyUrlFromEnv } from "./ai/knowledge";
+import { KakaoNotifier, kakaoNotifyConfigFromEnv } from "./kakao-notify";
 
 export const ADMIN_COOKIE = "cc_admin";
 
@@ -37,6 +38,8 @@ type Ctx = {
   sheets: SheetsInfo;
   /** 우편번호 → 주소 (POSTAL_PROVIDER). 횟수 제한은 같은 곳(IP)마다 */
   postal: { lookup: PostalLookup; limit: PostalRateLimit };
+  /** 대표의 카카오톡 알림 (KAKAO_NOTIFY_REST_API_KEY 가 없으면 꺼져 있다: config = null) */
+  kakaoNotify: KakaoNotifier;
 };
 
 /** 키 파일은 서버가 시작할 때만 읽는다 (저장소 밖에 두고, 값은 어디에도 찍지 않는다) */
@@ -88,6 +91,9 @@ async function build(): Promise<Ctx> {
     requireEstimate: estimateRequiredFromEnv(process.env),
     paymentDueDaysBefore: paymentDueDaysFromEnv(process.env), // 이상한 값이면 시작을 멈춘다
   });
+  // 대표의 카카오톡 알림: 고객의 동작만. 보내기는 커밋 뒤에 따로 (실패해도 고객의 처리는 그대로)
+  const kakaoNotify = new KakaoNotifier({ db, config: kakaoNotifyConfigFromEnv(process.env) }); // 키의 모양이 틀리면 시작을 멈춘다
+  svc.onCustomerEvent((e) => kakaoNotify.notify(e));
   await svc.migrateLegacyTimeSlots();
   await svc.backfillRefNos(); // 예전 신청에 신청 번호 (feat/kakao-flow)
 
@@ -123,7 +129,7 @@ async function build(): Promise<Ctx> {
   const username = process.env.ADMIN_USERNAME;
   const passwordHash = process.env.ADMIN_PASSWORD_HASH;
   const auth = new AdminAuth(db, username && passwordHash ? { username, passwordHash } : null);
-  return { db, svc, auth, devCalendar, calendarProvider: cal.provider, consent, sheets, postal };
+  return { db, svc, auth, devCalendar, calendarProvider: cal.provider, consent, sheets, postal, kakaoNotify };
 }
 
 export function ctx(): Promise<Ctx> {
