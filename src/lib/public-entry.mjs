@@ -11,6 +11,11 @@ const METHODS = new Set(["GET", "HEAD", "POST"]);
 const PAGES = new Set(["/", "/apply", "/my"]);
 const ACTION_PAGES = new Set(["/apply", "/my"]);
 const API = new Set(["/api/kakao/skill", "/api/kakao/account"]);
+// feat/kakao-notify-multi: 대표가 만든 초대 링크로 지인이 카카오 알림을 잇는 두 길. GET·HEAD 만 (POST·서버 액션은 닫힘).
+//   관리 화면(/admin/kakao-notify…)은 공개 쪽에서 여전히 404. 터널 대시보드의 경로 규칙은 KAKAO_NOTIFY_TUNNEL_PATH.
+const KAKAO_NOTIFY_PUBLIC = new Set(["/kakao-notify/join", "/kakao-notify/callback"]);
+/** Cloudflare 터널의 대시보드에 따로 넣는 경로 규칙 (driver 의 규칙과 같은 꼴. service 는 http://cleancare-app:3331) */
+export const KAKAO_NOTIFY_TUNNEL_PATH = "^/kakao-notify/(join|callback)$";
 // review M2: driver 画面だけを別に許す。token の形が正しい path だけ（43 文字 = 256 bit base64url）。
 const DRIVER_PATH_RE = /^\/driver\/r\/[A-Za-z0-9_-]{43}$/;
 const DRIVER_CHUNK_RE = /^\/_next\/static\/chunks\/app\/driver\/r\/%5Btoken%5D\/(?:page|[^/]+)-[A-Za-z0-9_~-]+\.js$/;
@@ -89,7 +94,7 @@ function isDriverPath(p) {
 /** 손님의 길인가 (쿼리는 보지 않는다) */
 export function isPublicPath(/** @type {string} */ url) {
   const p = pathOf(url);
-  if (PAGES.has(p) || API.has(p)) return true;
+  if (PAGES.has(p) || API.has(p) || KAKAO_NOTIFY_PUBLIC.has(p)) return true;
   if (isDriverPath(p)) return true;
   if (DRIVER_CHUNK_RE.test(p)) return true;
   return STATIC_RE.test(p) && !p.includes("..") && !p.includes("//");
@@ -123,6 +128,7 @@ export function publicPathAllowed(req) {
   if (!METHODS.has(method)) return false;
   if (!isPublicPath(url)) return false;
   const p = pathOf(url);
+  if (KAKAO_NOTIFY_PUBLIC.has(p)) return method !== "POST" && actionOf(req.nextAction) === undefined;
   if (actionOf(req.nextAction) !== undefined) return method === "POST" && (ACTION_PAGES.has(p) || isDriverPath(p));
   if (method === "POST") return API.has(p);
   return true;

@@ -5,6 +5,9 @@
 # - 사내 입구(3330)로는 잇지 않는다. 관리 화면(/admin…)과 그 밖은 마지막 규칙에서 404.
 # - path 는 작은따옴표로 (큰따옴표 안에서는 \ 가 YAML 의 escape 가 된다).
 # - hostname 의 apply.example.jp 는 자리. 실제는 .env 의 PUBLIC_HOSTNAME 과 같은 이름.
+# 대시보드에만 따로 넣은 경로 (이 파일의 규칙 둘과 별개. 같은 hostname · service http://cleancare-app:3331):
+# - driver 화면 (2026-12-03): DEPLOY-nas-internal.md §30
+# - 카카오 알림 초대 (feat/kakao-notify-multi): path '^/kakao-notify/(join|callback)$' (public-entry.mjs 의 KAKAO_NOTIFY_TUNNEL_PATH)
 ingress:
   - hostname: apply.example.jp
     path: '^/((apply|my|api/kakao/(skill|account))|_next/static/(chunks/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*|chunks/app/(apply|my|_not-found)(/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*)+|chunks/app/(layout|page)-[A-Za-z0-9_~-][A-Za-z0-9_~.-]*|(css|media)(/[A-Za-z0-9_~-][A-Za-z0-9_~.-]*)+|[A-Za-z0-9_~-][A-Za-z0-9_~.-]*/_(build|ssg)Manifest\.js))?$'

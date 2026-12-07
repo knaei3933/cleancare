@@ -31,6 +31,8 @@ const CFG: KakaoNotifyConfig = {
   tokenKey: KEY,
   adminBase: "https://admin.example.test",
   redirectUri: "https://admin.example.test/admin/kakao-notify/callback",
+  publicBase: "https://public.example.test",
+  publicRedirectUri: "https://public.example.test/kakao-notify/callback",
 };
 const LINES = [{ label: "기본 가전렌탈 (비제휴, 1년)", amount: 45000 }];
 
@@ -69,18 +71,38 @@ function fakeKakao() {
 }
 
 /** 연결된 상태로 (access-1 은 1시간, refresh 는 60일) */
-async function connect(db: Awaited<ReturnType<typeof setup>>["db"], now: Date, over: { accessExp?: Date; refreshExp?: Date } = {}) {
-  await db.query(
-    `insert into kakao_notify (id, access_token_enc, access_expires_at, refresh_token_enc, refresh_expires_at, connected_at, needs_reconnect)
-     values (1, $1, $2, $3, $4, $5, false)`,
+async function connect(
+  db: Awaited<ReturnType<typeof setup>>["db"],
+  now: Date,
+  over: { accessExp?: Date; refreshExp?: Date; label?: string; access?: string; refresh?: string } = {},
+): Promise<number> {
+  const [r] = await db.query<{ id: number }>(
+    `insert into kakao_notify_recipients (label, access_token_enc, access_expires_at, refresh_token_enc, refresh_expires_at, connected_at, needs_reconnect)
+     values ($1, $2, $3, $4, $5, $6, false) returning id`,
     [
-      sealToken(KEY, "access-1", "kakao-notify:access"),
+      over.label ?? "대표",
+      sealToken(KEY, over.access ?? "access-1", "kakao-notify:access"),
       over.accessExp ?? new Date(now.getTime() + 3600_000),
-      sealToken(KEY, "refresh-1", "kakao-notify:refresh"),
+      sealToken(KEY, over.refresh ?? "refresh-1", "kakao-notify:refresh"),
       over.refreshExp ?? new Date(now.getTime() + 60 * 86400_000),
       now,
     ],
   );
+  return r.id;
+}
+
+/** 관리 화면의 연결 주소. 기본은 1 번 사람의 다시 연결 */
+async function startUrl(n: KakaoNotifier, opts: { label?: string; recipientId?: number } = { recipientId: 1 }): Promise<string> {
+  const r = await n.startConnect(opts);
+  if (!r.ok) throw new Error(r.code);
+  return r.url;
+}
+
+/** 한 사람(1 번)일 때의 상태 (없으면 끊긴 것) */
+async function st(n: KakaoNotifier) {
+  const s = await n.status();
+  const p = s.recipients[0];
+  return p ? { configured: s.configured, ...p } : { configured: s.configured, connected: false, needsReconnect: false, lastSendAt: null as Date | null };
 }
 
 async function world(opts: { coalesceMs?: number; connected?: boolean } = {}) {
@@ -310,9 +332,9 @@ describe("보내기에 실패해도 고객의 동작은 그대로", () => {
     const r = await w.svc.submit(sampleForm());
     expect(r.ok).toBe(true);
     await w.notifier.flushAll();
-    expect(w.logs).toEqual(["kakao-notify: send failed kind=submitted code=network"]);
+    expect(w.logs).toEqual(["kakao-notify: send failed kind=submitted recipient=1 code=network"]);
     expect(w.logs.join()).not.toMatch(/access-1|홍길동|refresh/);
-    const s = await w.notifier.status();
+    const s = await st(w.notifier);
     expect(s).toMatchObject({ connected: true, lastSendOk: false, lastSendCode: "network" });
     expect(s.lastSendAt).toEqual(FIXED_NOW);
   });
@@ -341,7 +363,7 @@ describe("보내기에 실패해도 고객의 동작은 그대로", () => {
     expect((await w.svc.submit(sampleForm())).ok).toBe(true);
     await n.flushAll();
     expect(k.calls).toHaveLength(0);
-    expect(await n.sendTest()).toEqual({ ok: false, code: "not_configured" });
+    expect(await n.sendTest(1)).toEqual({ ok: false, code: "not_configured" });
     expect((await n.status()).configured).toBe(false);
   });
 });
@@ -350,26 +372,26 @@ describe("토큰: access 가 끝나면 refresh 로", () => {
   it("access 가 끝났으면 refresh 로 새 access 를 받아 보내고, 새 access 는 암호화해 둔다", async () => {
     const w = await world({ connected: false });
     await connect(w.db, FIXED_NOW, { accessExp: new Date(FIXED_NOW.getTime() - 1000) });
-    expect(await w.notifier.sendTest()).toEqual({ ok: true });
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: true });
     expect(w.k.calls.map((c) => c.url)).toEqual([KAKAO_TOKEN_URL, KAKAO_MEMO_URL]);
     const tokenCall = w.k.calls[0].body;
     expect(tokenCall.get("grant_type")).toBe("refresh_token");
     expect(tokenCall.get("refresh_token")).toBe("refresh-1");
     expect(tokenCall.get("client_id")).toBe(CFG.restApiKey);
     expect(w.k.calls[1].auth).toBe("Bearer access-2");
-    const [row] = await w.db.query<{ access_token_enc: string; refresh_token_enc: string }>("select access_token_enc, refresh_token_enc from kakao_notify");
+    const [row] = await w.db.query<{ access_token_enc: string; refresh_token_enc: string }>("select access_token_enc, refresh_token_enc from kakao_notify_recipients");
     expect(row.access_token_enc).not.toContain("access-2");
     expect(openToken(KEY, row.access_token_enc, "kakao-notify:access")).toBe("access-2");
     expect(openToken(KEY, row.refresh_token_enc, "kakao-notify:refresh")).toBe("refresh-1"); // 새 refresh 를 주지 않으면 그대로
     // 두 번째는 refresh 없이
-    expect(await w.notifier.sendTest()).toEqual({ ok: true });
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: true });
     expect(w.k.calls.filter((c) => c.url === KAKAO_TOKEN_URL)).toHaveLength(1);
   });
 
   it("카카오가 401 을 주면 한 번 refresh 하고 다시 보낸다", async () => {
     const w = await world();
     w.k.state.validAccess.delete("access-1");
-    expect(await w.notifier.sendTest()).toEqual({ ok: true });
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: true });
     expect(w.k.calls.map((c) => c.url)).toEqual([KAKAO_MEMO_URL, KAKAO_TOKEN_URL, KAKAO_MEMO_URL]);
   });
 
@@ -377,8 +399,8 @@ describe("토큰: access 가 끝나면 refresh 로", () => {
     const w = await world({ connected: false });
     await connect(w.db, FIXED_NOW, { accessExp: new Date(FIXED_NOW.getTime() - 1000), refreshExp: new Date(FIXED_NOW.getTime() + 20 * 86400_000) });
     w.k.state.tokenJson = { access_token: "access-3", expires_in: 21599, refresh_token: "refresh-2", refresh_token_expires_in: 5183999 };
-    expect(await w.notifier.sendTest()).toEqual({ ok: true });
-    const [row] = await w.db.query<{ refresh_token_enc: string; refresh_expires_at: Date }>("select refresh_token_enc, refresh_expires_at from kakao_notify");
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: true });
+    const [row] = await w.db.query<{ refresh_token_enc: string; refresh_expires_at: Date }>("select refresh_token_enc, refresh_expires_at from kakao_notify_recipients");
     expect(openToken(KEY, row.refresh_token_enc, "kakao-notify:refresh")).toBe("refresh-2");
     expect(new Date(row.refresh_expires_at).getTime()).toBe(FIXED_NOW.getTime() + 5183999 * 1000);
   });
@@ -388,34 +410,34 @@ describe("토큰: access 가 끝나면 refresh 로", () => {
     await connect(w.db, FIXED_NOW, { accessExp: new Date(FIXED_NOW.getTime() - 1000) });
     w.k.state.tokenStatus = 400;
     w.k.state.tokenJson = { error: "invalid_grant", error_code: "KOE322" };
-    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "reconnect_needed" });
-    const s = await w.notifier.status();
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: false, code: "reconnect_needed" });
+    const s = await st(w.notifier);
     expect(s).toMatchObject({ connected: false, needsReconnect: true, lastSendOk: false, lastSendCode: "reconnect_needed" });
     const n = w.k.calls.length;
-    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "reconnect_needed" });
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: false, code: "reconnect_needed" });
     expect(w.k.calls.length).toBe(n);
   });
 
   it("refresh 의 기한이 지났으면 카카오를 부르지 않고 '다시 연결'", async () => {
     const w = await world({ connected: false });
     await connect(w.db, FIXED_NOW, { accessExp: new Date(FIXED_NOW.getTime() - 1000), refreshExp: new Date(FIXED_NOW.getTime() - 1) });
-    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "reconnect_needed" });
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: false, code: "reconnect_needed" });
     expect(w.k.calls).toHaveLength(0);
-    expect((await w.notifier.status()).needsReconnect).toBe(true);
+    expect((await st(w.notifier)).needsReconnect).toBe(true);
   });
 
   it("refresh 가 5xx·네트워크면 다시 연결 표시는 하지 않는다 (다음에 다시)", async () => {
     const w = await world({ connected: false });
     await connect(w.db, FIXED_NOW, { accessExp: new Date(FIXED_NOW.getTime() - 1000) });
     w.k.state.tokenStatus = 503;
-    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "refresh_http_503" });
-    expect((await w.notifier.status())).toMatchObject({ connected: true, needsReconnect: false });
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: false, code: "refresh_http_503" });
+    expect((await st(w.notifier))).toMatchObject({ connected: true, needsReconnect: false });
   });
 
   it("동시에 여러 통이 나가도 refresh 는 한 번", async () => {
     const w = await world({ connected: false });
     await connect(w.db, FIXED_NOW, { accessExp: new Date(FIXED_NOW.getTime() - 1000) });
-    await Promise.all([w.notifier.sendTest(), w.notifier.sendTest(), w.notifier.sendTest()]);
+    await Promise.all([w.notifier.sendTest(1), w.notifier.sendTest(1), w.notifier.sendTest(1)]);
     expect(w.k.calls.filter((c) => c.url === KAKAO_TOKEN_URL)).toHaveLength(1);
     expect(w.k.memos()).toHaveLength(3);
   });
@@ -424,7 +446,7 @@ describe("토큰: access 가 끝나면 refresh 로", () => {
 describe("연결 (OAuth): state 확인, 암호화 저장, 끊기", () => {
   it("연결 주소: talk_message·Redirect URI·state. 콜백에서 state 를 한 번만 받아 토큰을 암호화해 둔다", async () => {
     const w = await world({ connected: false });
-    const url = new URL((await w.notifier.startConnect())!);
+    const url = new URL(await startUrl(w.notifier, { label: "대표" }));
     expect(`${url.origin}${url.pathname}`).toBe(KAKAO_AUTH_URL);
     expect(url.searchParams.get("scope")).toBe("talk_message");
     expect(url.searchParams.get("redirect_uri")).toBe(CFG.redirectUri);
@@ -435,50 +457,50 @@ describe("연결 (OAuth): state 확인, 암호화 저장, 끊기", () => {
     expect(saved.state_hash).not.toContain(state);
 
     w.k.state.tokenJson = { access_token: "access-9", expires_in: 21599, refresh_token: "refresh-9", refresh_token_expires_in: 5183999, scope: "talk_message profile_nickname" };
-    expect(await w.notifier.finishConnect("code-abc", state)).toEqual({ ok: true });
+    expect(await w.notifier.finishConnect("admin", "code-abc", state)).toMatchObject({ ok: true });
     const call = w.k.calls.find((c) => c.url === KAKAO_TOKEN_URL)!.body;
     expect(call.get("grant_type")).toBe("authorization_code");
     expect(call.get("redirect_uri")).toBe(CFG.redirectUri);
     expect(call.get("code")).toBe("code-abc");
-    const [row] = await w.db.query<{ access_token_enc: string; refresh_token_enc: string }>("select access_token_enc, refresh_token_enc from kakao_notify");
+    const [row] = await w.db.query<{ access_token_enc: string; refresh_token_enc: string }>("select access_token_enc, refresh_token_enc from kakao_notify_recipients");
     expect(row.access_token_enc).not.toContain("access-9");
     expect(row.refresh_token_enc).not.toContain("refresh-9");
-    expect(await w.notifier.status()).toMatchObject({ configured: true, connected: true, needsReconnect: false });
+    expect(await st(w.notifier)).toMatchObject({ configured: true, connected: true, needsReconnect: false });
     // 같은 state 는 두 번 쓰지 못한다
-    expect(await w.notifier.finishConnect("code-abc", state)).toEqual({ ok: false, code: "bad_state" });
+    expect(await w.notifier.finishConnect("admin", "code-abc", state)).toEqual({ ok: false, code: "bad_state" });
   });
 
   it("모르는 state·기한이 지난 state·talk_message 동의가 없는 토큰은 받지 않는다", async () => {
     const w = await world({ connected: false });
-    expect(await w.notifier.finishConnect("code", "A".repeat(43))).toEqual({ ok: false, code: "bad_state" });
-    expect(await w.notifier.finishConnect("code", "<script>")).toEqual({ ok: false, code: "bad_state" });
-    const old = new URL((await w.notifier.startConnect())!).searchParams.get("state")!;
+    expect(await w.notifier.finishConnect("admin", "code", "A".repeat(43))).toEqual({ ok: false, code: "bad_state" });
+    expect(await w.notifier.finishConnect("admin", "code", "<script>")).toEqual({ ok: false, code: "bad_state" });
+    const old = new URL(await startUrl(w.notifier, { label: "대표" })).searchParams.get("state")!;
     w.setClock(new Date(FIXED_NOW.getTime() + 11 * 60_000));
-    expect(await w.notifier.finishConnect("code", old)).toEqual({ ok: false, code: "bad_state" });
-    const s = new URL((await w.notifier.startConnect())!).searchParams.get("state")!;
+    expect(await w.notifier.finishConnect("admin", "code", old)).toEqual({ ok: false, code: "bad_state" });
+    const s = new URL(await startUrl(w.notifier, { label: "대표" })).searchParams.get("state")!;
     w.k.state.tokenJson = { access_token: "a", expires_in: 100, refresh_token: "r", refresh_token_expires_in: 1000, scope: "profile_nickname" };
-    expect(await w.notifier.finishConnect("code", s)).toEqual({ ok: false, code: "scope_missing" });
-    expect((await w.notifier.status()).connected).toBe(false);
+    expect(await w.notifier.finishConnect("admin", "code", s)).toEqual({ ok: false, code: "scope_missing" });
+    expect((await st(w.notifier)).connected).toBe(false);
   });
 
   it("다시 연결하면 '다시 연결' 표시가 풀린다", async () => {
     const w = await world({ connected: false });
     await connect(w.db, FIXED_NOW, { refreshExp: new Date(FIXED_NOW.getTime() - 1) });
-    expect((await w.notifier.status()).needsReconnect).toBe(true);
-    const s = new URL((await w.notifier.startConnect())!).searchParams.get("state")!;
+    expect((await st(w.notifier)).needsReconnect).toBe(true);
+    const s = new URL(await startUrl(w.notifier)).searchParams.get("state")!;
     w.k.state.tokenJson = { access_token: "a2", expires_in: 100, refresh_token: "r2", refresh_token_expires_in: 1000, scope: "talk_message" };
-    expect(await w.notifier.finishConnect("code", s)).toEqual({ ok: true });
-    expect(await w.notifier.status()).toMatchObject({ connected: true, needsReconnect: false });
+    expect(await w.notifier.finishConnect("admin", "code", s)).toMatchObject({ ok: true });
+    expect(await st(w.notifier)).toMatchObject({ connected: true, needsReconnect: false });
   });
 
-  it("연결 끊기: 카카오 로그아웃을 부르고 토큰을 지운다", async () => {
+  it("연결 끊기: 카카오 로그아웃을 부르고 그 사람의 줄(토큰)을 지운다", async () => {
     const w = await world();
-    await w.notifier.disconnect();
+    expect(await w.notifier.disconnect(1)).toBe(true);
     expect(w.k.calls.map((c) => c.url)).toEqual([KAKAO_LOGOUT_URL]);
-    const [row] = await w.db.query<{ access_token_enc: string | null; refresh_token_enc: string | null }>("select access_token_enc, refresh_token_enc from kakao_notify");
-    expect(row).toEqual({ access_token_enc: null, refresh_token_enc: null });
-    expect(await w.notifier.status()).toMatchObject({ connected: false, needsReconnect: false });
-    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "not_connected" });
+    expect(w.k.calls[0].auth).toBe("Bearer access-1");
+    expect(await w.db.query("select id from kakao_notify_recipients")).toEqual([]);
+    expect(await st(w.notifier)).toMatchObject({ connected: false, needsReconnect: false });
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: false, code: "not_connected" });
   });
 
   it("콜백은 관리 쪽에만: 공개 입구는 /admin/kakao-notify/… 를 열지 않는다", () => {
@@ -564,7 +586,7 @@ describe("검수 (review): 낡은 refresh 가 새 연결을 덮지 않는다 · 
       }
       return inner(input, init);
     }) as typeof fetch;
-    const sending = w.notifier.sendTest();
+    const sending = w.notifier.sendTest(1);
     await inRefresh;
     await during();
     release();
@@ -577,26 +599,25 @@ describe("검수 (review): 낡은 refresh 가 새 연결을 덮지 않는다 · 
     const r = await withSlowRefresh(
       w,
       async () => {
-        const s = new URL((await w.notifier.startConnect())!).searchParams.get("state")!;
+        const s = new URL(await startUrl(w.notifier)).searchParams.get("state")!;
         w.k.state.tokenJson = { access_token: "new-a", expires_in: 3600, refresh_token: "new-r", refresh_token_expires_in: 5_000_000, scope: "talk_message" };
-        expect(await w.notifier.finishConnect("code", s)).toEqual({ ok: true });
+        expect(await w.notifier.finishConnect("admin", "code", s)).toMatchObject({ ok: true });
       },
       400,
     );
     expect(r.ok).toBe(false);
-    expect(await w.notifier.status()).toMatchObject({ connected: true, needsReconnect: false });
-    const [row] = await w.db.query<{ refresh_token_enc: string }>("select refresh_token_enc from kakao_notify");
+    expect(await st(w.notifier)).toMatchObject({ connected: true, needsReconnect: false });
+    const [row] = await w.db.query<{ refresh_token_enc: string }>("select refresh_token_enc from kakao_notify_recipients");
     expect(openToken(KEY, row.refresh_token_enc, "kakao-notify:refresh")).toBe("new-r");
   });
 
   it("refresh 가 도는 사이에 [연결 끊기] 를 하면, 받은 토큰을 다시 써 넣지 않는다", async () => {
     const w = await world({ connected: false });
     await connect(w.db, FIXED_NOW, { accessExp: new Date(FIXED_NOW.getTime() - 1000) });
-    const r = await withSlowRefresh(w, () => w.notifier.disconnect(), 200);
+    const r = await withSlowRefresh(w, async () => void (await w.notifier.disconnect(1)), 200);
     expect(r).toEqual({ ok: false, code: "connection_changed" });
-    const [row] = await w.db.query<{ access_token_enc: string | null; refresh_token_enc: string | null }>("select access_token_enc, refresh_token_enc from kakao_notify");
-    expect(row).toEqual({ access_token_enc: null, refresh_token_enc: null });
-    expect(await w.notifier.status()).toMatchObject({ connected: false });
+    expect(await w.db.query("select id from kakao_notify_recipients")).toEqual([]);
+    expect(await st(w.notifier)).toMatchObject({ connected: false });
   });
 
   it("/my 에서 이름을 바꾸면 알림의 이름은 바꾸기 전의 것 (새 값은 보내지 않는다)", async () => {
@@ -705,18 +726,18 @@ describe("memo 가 401/403 이면 '다시 연결'", () => {
   it("403 (동의를 거둠 등) → '다시 연결해 주세요', 그 뒤에는 카카오를 부르지 않는다. 다시 연결하면 풀린다", async () => {
     const w = await world();
     w.k.state.memoStatus = 403;
-    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "reconnect_needed" });
-    expect(await w.notifier.status()).toMatchObject({ connected: false, needsReconnect: true, lastSendOk: false, lastSendCode: "reconnect_needed" });
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: false, code: "reconnect_needed" });
+    expect(await st(w.notifier)).toMatchObject({ connected: false, needsReconnect: true, lastSendOk: false, lastSendCode: "reconnect_needed" });
     expect(w.k.calls.filter((c) => c.url === KAKAO_TOKEN_URL)).toHaveLength(0);
     const n = w.k.calls.length;
-    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "reconnect_needed" });
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: false, code: "reconnect_needed" });
     expect(w.k.calls.length).toBe(n);
-    const s = new URL((await w.notifier.startConnect())!).searchParams.get("state")!;
+    const s = new URL(await startUrl(w.notifier)).searchParams.get("state")!;
     w.k.state.tokenJson = { access_token: "a9", expires_in: 3600, refresh_token: "r9", refresh_token_expires_in: 5_000_000, scope: "talk_message" };
-    expect(await w.notifier.finishConnect("code", s)).toEqual({ ok: true });
+    expect(await w.notifier.finishConnect("admin", "code", s)).toMatchObject({ ok: true });
     w.k.state.memoStatus = 200;
-    expect(await w.notifier.sendTest()).toEqual({ ok: true });
-    expect(await w.notifier.status()).toMatchObject({ connected: true, needsReconnect: false });
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: true });
+    expect(await st(w.notifier)).toMatchObject({ connected: true, needsReconnect: false });
   });
 
   it("401 → refresh 로 새 access 를 받아도 다시 401 (토큰 무효) → '다시 연결'", async () => {
@@ -731,18 +752,18 @@ describe("memo 가 401/403 이면 '다시 연결'", () => {
       w.k.state.validAccess.clear();
       return res;
     }) as typeof fetch;
-    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "reconnect_needed" });
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: false, code: "reconnect_needed" });
     expect(w.k.calls.filter((c) => c.url === KAKAO_TOKEN_URL)).toHaveLength(1);
     expect(w.k.memos()).toHaveLength(2);
-    expect((await w.notifier.status()).needsReconnect).toBe(true);
+    expect((await st(w.notifier)).needsReconnect).toBe(true);
   });
 
   it("그 밖의 실패(500·네트워크)는 다시 연결 표시를 하지 않는다", async () => {
     const w = await world();
     w.k.state.memoStatus = 500;
-    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "http_500" });
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: false, code: "http_500" });
     w.k.state.throwMemo = true;
-    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "network" });
-    expect(await w.notifier.status()).toMatchObject({ connected: true, needsReconnect: false });
+    expect(await w.notifier.sendTest(1)).toEqual({ ok: false, code: "network" });
+    expect(await st(w.notifier)).toMatchObject({ connected: true, needsReconnect: false });
   });
 });

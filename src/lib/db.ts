@@ -460,6 +460,49 @@ create table if not exists kakao_notify_oauth_states (
   state_hash text primary key,
   expires_at timestamptz not null
 );
+
+-- feat/kakao-notify-multi: 알림을 받는 사람 여럿 (대표·지인 …). 더하기만 한다 (kakao_notify 는 지우지 않는다: 되돌릴 때 예전 판이 쓴다).
+--   한 사람마다 한 줄. 토큰은 kakao_notify 와 같이 AES-256-GCM 으로 암호화한 값만. label 은 관리자가 붙이는 부르는 이름.
+create table if not exists kakao_notify_recipients (
+  id serial primary key,
+  label text not null check (char_length(label) between 1 and 20),
+  access_token_enc text,
+  access_expires_at timestamptz,
+  refresh_token_enc text not null,
+  refresh_expires_at timestamptz not null,
+  connected_at timestamptz not null,
+  needs_reconnect boolean not null default false,
+  last_send_at timestamptz,
+  last_send_ok boolean,
+  last_send_code text,
+  created_at timestamptz not null default now()
+);
+-- 초대 링크 (관리 화면 → 지인). 토큰은 해시만, 24시간, 한 번만
+create table if not exists kakao_notify_invites (
+  id serial primary key,
+  token_hash text not null unique,
+  label text not null check (char_length(label) between 1 and 20),
+  created_at timestamptz not null,
+  expires_at timestamptz not null,
+  used_at timestamptz,
+  revoked_at timestamptz,
+  recipient_id integer
+);
+-- state 가 어느 길(관리/초대)·어느 사람·어느 초대의 것인지. 예전 판의 state(이 칸이 빈 것)는 관리의 새 연결로 본다
+alter table kakao_notify_oauth_states add column if not exists via text;
+alter table kakao_notify_oauth_states add column if not exists recipient_id integer;
+alter table kakao_notify_oauth_states add column if not exists invite_id integer;
+alter table kakao_notify_oauth_states add column if not exists label text;
+-- 예전의 한 줄(대표의 연결)을 받는 사람 1 번으로 한 번만 옮긴다 (다시 연결하지 않아도 되게). moved_at 이 있으면 다시 옮기지 않는다
+alter table kakao_notify add column if not exists moved_at timestamptz;
+with moved as (
+  update kakao_notify set moved_at = now() where id = 1 and moved_at is null returning *
+)
+insert into kakao_notify_recipients (label, access_token_enc, access_expires_at, refresh_token_enc, refresh_expires_at, connected_at,
+  needs_reconnect, last_send_at, last_send_ok, last_send_code)
+select '대표', access_token_enc, access_expires_at, refresh_token_enc, refresh_expires_at, coalesce(connected_at, now()),
+  needs_reconnect, last_send_at, last_send_ok, last_send_code
+from moved where refresh_token_enc is not null and refresh_expires_at is not null;
 `;
 
 /** 마이그레이션이 겹치지 않게 잡는 advisory lock 의 번호 (아무 수나 고정) */

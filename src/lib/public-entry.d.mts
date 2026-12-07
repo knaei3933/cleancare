@@ -10,3 +10,4 @@ export function customerActionIds(manifest: { node?: Record<string, { workers?: 
 export function publicPathAllowed(req: { method?: string; url?: string; nextAction?: string | string[] }): boolean;
 export function customerLinkOrigin(env: Record<string, string | undefined>): string | null;
 export const STATIC_PATTERN: string;
+export const KAKAO_NOTIFY_TUNNEL_PATH: string;
