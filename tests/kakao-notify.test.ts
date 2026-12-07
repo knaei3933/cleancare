@@ -503,23 +503,47 @@ describe("문구·암호화·설정", () => {
     expect(openToken(KEY, "garbage", "kakao-notify:access")).toBeNull();
   });
 
-  it("env: REST 키가 없으면 끔, 있으면 32바이트 키가 필요. 관리 주소는 https 의 APP_BASE_URL", () => {
+  it("env: REST 키가 없으면 끔, 있으면 32바이트 키가 필요. 관리 주소는 https 의 KAKAO_NOTIFY_ADMIN_BASE", () => {
     expect(kakaoNotifyConfigFromEnv({})).toBeNull();
     expect(() => kakaoNotifyConfigFromEnv({ KAKAO_NOTIFY_REST_API_KEY: "abcdef0123456789abcdef01" })).toThrow(/KAKAO_NOTIFY_TOKEN_KEY/);
     expect(() => kakaoNotifyConfigFromEnv({ KAKAO_NOTIFY_REST_API_KEY: "abcdef0123456789abcdef01", KAKAO_NOTIFY_TOKEN_KEY: "short" })).toThrow(/KAKAO_NOTIFY_TOKEN_KEY/);
     const c = kakaoNotifyConfigFromEnv({
       KAKAO_NOTIFY_REST_API_KEY: "abcdef0123456789abcdef01",
       KAKAO_NOTIFY_TOKEN_KEY: Buffer.alloc(32, 3).toString("base64"),
-      APP_BASE_URL: "https://admin.example.test/some/path",
+      KAKAO_NOTIFY_ADMIN_BASE: "https://admin.example.test/some/path",
     })!;
+    expect(c.adminBase).toBe("https://admin.example.test");
     expect(c.redirectUri).toBe("https://admin.example.test/admin/kakao-notify/callback");
     expect(c.clientSecret).toBeNull();
     const d = kakaoNotifyConfigFromEnv({
       KAKAO_NOTIFY_REST_API_KEY: "abcdef0123456789abcdef01",
       KAKAO_NOTIFY_TOKEN_KEY: "ab".repeat(32),
-      APP_BASE_URL: "http://10.10.10.3:3330",
+      KAKAO_NOTIFY_ADMIN_BASE: "http://10.10.10.3:3330",
     })!;
     expect(d.adminBase).toBe("https://cleancare-admin.package-lab.com");
+    const e = kakaoNotifyConfigFromEnv({
+      KAKAO_NOTIFY_REST_API_KEY: "abcdef0123456789abcdef01",
+      KAKAO_NOTIFY_TOKEN_KEY: "ab".repeat(32),
+      KAKAO_NOTIFY_ADMIN_BASE: "not a url",
+    })!;
+    expect(e.adminBase).toBe("https://cleancare-admin.package-lab.com");
+  });
+
+  it("env: APP_BASE_URL 이 공개 쪽 https 주소여도 Redirect URI 는 cleancare-admin (공개 쪽 /admin 은 404)", () => {
+    const c = kakaoNotifyConfigFromEnv({
+      KAKAO_NOTIFY_REST_API_KEY: "abcdef0123456789abcdef01",
+      KAKAO_NOTIFY_TOKEN_KEY: "ab".repeat(32),
+      APP_BASE_URL: "https://cleancare.package-lab.com",
+    })!;
+    expect(c.adminBase).toBe("https://cleancare-admin.package-lab.com");
+    expect(c.redirectUri).toBe("https://cleancare-admin.package-lab.com/admin/kakao-notify/callback");
+    const d = kakaoNotifyConfigFromEnv({
+      KAKAO_NOTIFY_REST_API_KEY: "abcdef0123456789abcdef01",
+      KAKAO_NOTIFY_TOKEN_KEY: "ab".repeat(32),
+      APP_BASE_URL: "https://cleancare.package-lab.com",
+      KAKAO_NOTIFY_ADMIN_BASE: "https://cleancare-admin.package-lab.com/",
+    })!;
+    expect(d.redirectUri).toBe("https://cleancare-admin.package-lab.com/admin/kakao-notify/callback");
   });
 });
 

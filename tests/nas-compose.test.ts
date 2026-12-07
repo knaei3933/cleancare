@@ -261,7 +261,15 @@ describe("NAS compose (deploy/nas/docker-compose.yml)", () => {
     // 없어도 되는 비밀 (비어 있으면 앱이 닫힌 쪽으로 동작): KAKAO_SKILL_SECRET 이 비면 /api/kakao/skill 은 404,
     // LLM_API_KEY 는 LAN 의 Ollama·LM Studio 에는 없는 것이 보통 (tests/kakao-skill.test.ts·ai-llm.test.ts 에서 확인)
     // KAKAO_LINK_KEY 가 비면 /api/kakao/account 는 503, AI 답에 상태를 붙이지 않는다 (tests/kakao-flow.test.ts)
-    const OPTIONAL = new Set(["KAKAO_SKILL_SECRET", "LLM_API_KEY", "KAKAO_LINK_KEY"]);
+    // KAKAO_NOTIFY_* 가 비면 대표 알림은 꺼짐. REST 키만 있고 TOKEN_KEY 가 틀리면 시작을 멈춘다 (tests/kakao-notify.test.ts)
+    const OPTIONAL = new Set([
+      "KAKAO_SKILL_SECRET",
+      "LLM_API_KEY",
+      "KAKAO_LINK_KEY",
+      "KAKAO_NOTIFY_REST_API_KEY",
+      "KAKAO_NOTIFY_CLIENT_SECRET",
+      "KAKAO_NOTIFY_TOKEN_KEY",
+    ]);
     const refs = [...text.matchAll(/\$\{([A-Z0-9_]+)([^A-Z0-9_])/g)].filter((m) => secretName(m[1]) && !OPTIONAL.has(m[1]));
     expect(refs.length).toBeGreaterThan(0);
     const bad = refs

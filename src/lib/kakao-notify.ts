@@ -44,7 +44,8 @@ export type KakaoNotifyConfig = {
 
 /**
  * KAKAO_NOTIFY_REST_API_KEY 가 없으면 null (알림 끔). 있으면 KAKAO_NOTIFY_TOKEN_KEY(32바이트, base64 또는 hex 64자)가 필요하다.
- * 관리 화면의 주소는 APP_BASE_URL (https 일 때). 없으면 cleancare-admin 의 주소. 값은 오류 문구에 넣지 않는다.
+ * 관리 화면의 주소는 KAKAO_NOTIFY_ADMIN_BASE (https 일 때, origin 만). 없으면 cleancare-admin 의 주소. APP_BASE_URL 은 보지 않는다.
+ * 카카오 앱에 등록한 Redirect URI 와 같아야 한다. 값은 오류 문구에 넣지 않는다.
  */
 export function kakaoNotifyConfigFromEnv(env: Record<string, string | undefined>): KakaoNotifyConfig | null {
   const restApiKey = (env.KAKAO_NOTIFY_REST_API_KEY ?? "").trim();
@@ -57,10 +58,11 @@ export function kakaoNotifyConfigFromEnv(env: Record<string, string | undefined>
   if (!tokenKey || tokenKey.length !== 32) throw new Error("KAKAO_NOTIFY_TOKEN_KEY 는 32바이트 키 (base64 또는 hex 64자) 로 적습니다");
   const secret = (env.KAKAO_NOTIFY_CLIENT_SECRET ?? "").trim();
   let adminBase = DEFAULT_ADMIN_BASE;
-  const app = (env.APP_BASE_URL ?? "").trim();
-  if (app) {
+  // APP_BASE_URL 은 쓰지 않는다: 공개 쪽 주소일 수 있고, 그러면 Redirect URI 가 공개 쪽(관리 화면 404)이 된다
+  const base = (env.KAKAO_NOTIFY_ADMIN_BASE ?? "").trim();
+  if (base) {
     try {
-      const u = new URL(app);
+      const u = new URL(base);
       if (u.protocol === "https:") adminBase = u.origin;
     } catch {
       // 모양이 틀리면 기본 주소

@@ -84,6 +84,13 @@ services:
       CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
       CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
       ADMIN_LAN_CIDRS: ${ADMIN_LAN_CIDRS:-10.10.10.0/24}
+      # 대표의 카카오톡 "나와의 채팅" 알림 (src/lib/kakao-notify.ts). REST 키가 비면 알림 끔.
+      # REST 키가 있으면 TOKEN_KEY(32바이트, base64 또는 hex 64자)가 필요하다 (모양이 틀리면 시작을 멈춘다).
+      KAKAO_NOTIFY_REST_API_KEY: ${KAKAO_NOTIFY_REST_API_KEY:-}
+      KAKAO_NOTIFY_CLIENT_SECRET: ${KAKAO_NOTIFY_CLIENT_SECRET:-}
+      KAKAO_NOTIFY_TOKEN_KEY: ${KAKAO_NOTIFY_TOKEN_KEY:-}
+      # 관리 화면의 https origin (버튼 링크·Redirect URI). 비우면 https://cleancare-admin.package-lab.com. APP_BASE_URL 은 보지 않는다.
+      KAKAO_NOTIFY_ADMIN_BASE: ${KAKAO_NOTIFY_ADMIN_BASE:-}
     volumes:
       # Google 서비스 계정 키(JSON)를 둘 NAS 의 폴더 (권한 600). 키 경로는 /run/intake-secrets/<파일 이름>
       - ${SECRETS_DIR:-./secrets}:/run/intake-secrets:ro
