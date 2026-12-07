@@ -106,6 +106,7 @@ const KIND_TITLE: Record<CustomerEventKind, string> = {
   date_confirmed: "배송일 확정",
   date_declined: "배송일 거절 (다른 날 요청)",
   rental_end_chosen: "렌탈 종료 선택",
+  human_requested: "상담원 요청",
 };
 
 const VIA_LABEL = { web: "", link: " (보기 링크)", kakao: " (카카오톡)" } as const;
@@ -117,7 +118,7 @@ const oneLine = (t: string) => t.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, 
 /** 묶인 소식 (같은 신청·같은 종류) */
 export type Batch = { event: CustomerEvent; count: number; fields: Set<string> };
 
-/** 보낼 글. 바뀐 칸은 이름만 (값은 넣지 않는다). 문의는 앞 60자까지 */
+/** 보낼 글. 바뀐 칸은 이름만 (값은 넣지 않는다). 문의·상담원 요청의 말은 앞 60자까지. 카카오 사용자 id 는 넣지 않는다 */
 export function formatNotice(b: Batch): string {
   const e = b.event;
   const parts = [`[클린케어] ${KIND_TITLE[e.kind]}${e.via ? VIA_LABEL[e.via] : ""}${b.count > 1 ? ` ×${b.count}` : ""}`];
@@ -129,7 +130,8 @@ export function formatNotice(b: Batch): string {
     const uniq = [...new Set(labels)];
     if (uniq.length > 0) parts.push(`변경: ${uniq.join(", ")}`);
   }
-  if (e.kind === "inquiry" && e.text) parts.push(`"${clip(oneLine(e.text), INQUIRY_CHARS)}"`);
+  if (e.kind === "human_requested" && !e.applicationId) parts.push("신청 없음");
+  if ((e.kind === "inquiry" || e.kind === "human_requested") && e.text) parts.push(`"${clip(oneLine(e.text), INQUIRY_CHARS)}"`);
   return clip(parts.join(" · "), TEXT_MAX);
 }
 
@@ -166,7 +168,8 @@ type TokenJson = {
   scope?: unknown;
 };
 
-type Access = { ok: true; token: string } | { ok: false; code: string };
+/** refreshEnc = 그 access 를 받은 때의 refresh (봉한 값). 카카오가 토큰을 거절하면 이것으로 "다시 연결" 을 건다 */
+type Access = { ok: true; token: string; refreshEnc: string } | { ok: false; code: string };
 export type SendResult = { ok: true } | { ok: false; code: string };
 
 export type NotifierDeps = {
@@ -206,7 +209,7 @@ export class KakaoNotifier {
   /** ApplicationService.onCustomerEvent 에 단다. 던지지 않는다 */
   notify(e: CustomerEvent): void {
     if (!this.config) return;
-    const key = `${e.applicationId}:${e.kind}`;
+    const key = `${e.applicationId || `kakao:${e.groupKey ?? ""}`}:${e.kind}`;
     const hit = this.pending.get(key);
     if (hit) {
       hit.count += 1;
@@ -240,7 +243,9 @@ export class KakaoNotifier {
 
   private async deliver(b: Batch): Promise<void> {
     try {
-      const r = await this.send(formatNotice(b), `${this.config!.adminBase}/admin/${encodeURIComponent(b.event.applicationId)}`);
+      const base = `${this.config!.adminBase}/admin`;
+      const link = b.event.applicationId ? `${base}/${encodeURIComponent(b.event.applicationId)}` : base;
+      const r = await this.send(formatNotice(b), link);
       if (!r.ok) this.log(`kakao-notify: send failed kind=${b.event.kind} code=${r.code}`);
     } catch {
       this.log(`kakao-notify: send failed kind=${b.event.kind} code=internal`);
@@ -272,6 +277,11 @@ export class KakaoNotifier {
       status = await this.postMemo(access.token, text, link);
     }
     if (status === 200) return { ok: true };
+    // refresh 한 뒤에도 401 (토큰이 무효) · 403 (talk_message 동의를 거둠 등) → 다시 연결할 때까지 보내지 않는다
+    if (status === 401 || status === 403) {
+      await this.markReconnect(access.refreshEnc);
+      return { ok: false, code: "reconnect_needed" };
+    }
     return { ok: false, code: status === 0 ? "network" : `http_${status}` };
   }
 
@@ -335,7 +345,7 @@ export class KakaoNotifier {
     const now = this.now().getTime();
     if (!force && r.access_token_enc && r.access_expires_at && new Date(r.access_expires_at).getTime() - ACCESS_SKEW_MS > now) {
       const t = openToken(cfg.tokenKey, r.access_token_enc, "kakao-notify:access");
-      if (t) return { ok: true, token: t };
+      if (t) return { ok: true, token: t, refreshEnc: r.refresh_token_enc };
     }
     // 같은 프로세스 안에서 refresh 는 한 번에 하나 (refresh 토큰이 바뀌는 때에 서로 덮지 않게)
     this.refreshing ??= this.refresh(r).finally(() => {
@@ -374,15 +384,17 @@ export class KakaoNotifier {
     const accessExp = new Date(now.getTime() + j.expires_in * 1000);
     // 읽은 때의 refresh 가 그대로일 때만 쓴다 (사이에 끊기·다시 연결이 있었으면 새 토큰은 버린다)
     let saved: unknown[];
+    let newRefreshEnc: string | null = null;
     if (typeof j.refresh_token === "string" && isPosInt(j.refresh_token_expires_in)) {
       // 남은 기간이 1개월 미만이면 카카오가 새 refresh 를 준다 → 그것으로 바꿔 둔다
+      newRefreshEnc = sealToken(cfg.tokenKey, j.refresh_token, "kakao-notify:refresh");
       saved = await this.db.query(
         `update kakao_notify set access_token_enc = $1, access_expires_at = $2, refresh_token_enc = $3, refresh_expires_at = $4
          where id = 1 and refresh_token_enc = $5 returning id`,
         [
           sealToken(cfg.tokenKey, j.access_token, "kakao-notify:access"),
           accessExp,
-          sealToken(cfg.tokenKey, j.refresh_token, "kakao-notify:refresh"),
+          newRefreshEnc,
           new Date(now.getTime() + j.refresh_token_expires_in * 1000),
           refreshEnc,
         ],
@@ -395,7 +407,7 @@ export class KakaoNotifier {
       ]);
     }
     if (saved.length === 0) return { ok: false, code: "connection_changed" };
-    return { ok: true, token: j.access_token };
+    return { ok: true, token: j.access_token, refreshEnc: newRefreshEnc ?? refreshEnc };
   }
 
   private async tokenRequest(body: URLSearchParams): Promise<{ ok: true; json: TokenJson } | { ok: false; status: number }> {

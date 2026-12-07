@@ -15,6 +15,9 @@ import {
   type KakaoNotifyConfig,
 } from "../src/lib/kakao-notify";
 import { publicPathAllowed } from "../src/lib/public-entry.mjs";
+import { issueLinkCode, kakaoUserHash, redeemLinkCode } from "../src/lib/kakao-link";
+import { handleKakaoSkill, resetBotFirstSeen } from "../src/lib/ai/kakao";
+import { RateLimiter } from "../src/lib/ai/rate-limit";
 
 /**
  * feat/kakao-notify: 고객의 동작 → 대표의 카카오톡 "나와의 채팅".
@@ -582,5 +585,140 @@ describe("검수 (review): 낡은 refresh 가 새 연결을 덮지 않는다 · 
     const text = w.k.memoText(1).text;
     expect(text).toContain("변경: 이름");
     expect(text).not.toContain("새이름가나다");
+  });
+});
+
+describe("상담원 요청 (카카오 봇): 대표에게 한 통", () => {
+  const LINK = "test-link-key-0123456789abcdef";
+  const hashOf = (u: string) => kakaoUserHash(LINK, u);
+  async function linked(w: W, user: string) {
+    const r = await submitted(w);
+    const { code } = await issueLinkCode(w.db, r.id, FIXED_NOW);
+    const done = await redeemLinkCode(w.db, code, hashOf(user), FIXED_NOW, w.svc.consentDocs().privacy.version);
+    expect(done.ok).toBe(true);
+    return r;
+  }
+  const LONG = "상담원 연결해 주세요 " + "가".repeat(100);
+
+  it("이어진 신청: 접수번호·이름·말은 앞 60자. 버튼은 그 신청. 카카오 사용자 id 는 넣지 않는다. 12시간 안의 두 번째는 보내지 않는다", async () => {
+    const w = await world();
+    const r = await linked(w, "kakao-user-secret-1");
+    expect(await w.svc.notifyHumanRequestedForKakaoUser(hashOf("kakao-user-secret-1"), LONG)).toBe(true);
+    await w.notifier.flushAll();
+    const m = w.k.memoText(1);
+    expect(m.text).toMatch(/^\[클린케어\] 상담원 요청 · 접수번호 CC[A-Z0-9]{6} · 테스트 홍길동님 · "상담원 연결해 주세요 가+…"$/);
+    expect(m.text).not.toContain("신청 없음");
+    expect(m.text).not.toContain("kakao-user-secret-1");
+    expect(m.text).not.toContain(hashOf("kakao-user-secret-1"));
+    const quoted = m.text.slice(m.text.indexOf('"') + 1, m.text.lastIndexOf('"'));
+    expect(Array.from(quoted)).toHaveLength(60);
+    expect(m.link.web_url).toBe(`${CFG.adminBase}/admin/${r.id}`);
+    expect(await w.svc.notifyHumanRequestedForKakaoUser(hashOf("kakao-user-secret-1"), "또 상담원")).toBe(false);
+    await w.notifier.flushAll();
+    expect(w.k.memos()).toHaveLength(2);
+  });
+
+  it("이어진 신청이 없으면 '신청 없음' 으로 (버튼은 관리 목록). 같은 사람은 12시간에 한 번, 다른 사람은 따로", async () => {
+    const w = await world();
+    expect(await w.svc.notifyHumanRequestedForKakaoUser(hashOf("stranger-1"), "사람이랑 얘기하고 싶어요")).toBe(false);
+    await w.notifier.flushAll();
+    expect(w.k.memos()).toHaveLength(1);
+    const m = w.k.memoText(0);
+    expect(m.text).toBe('[클린케어] 상담원 요청 · 신청 없음 · "사람이랑 얘기하고 싶어요"');
+    expect(m.link.web_url).toBe(`${CFG.adminBase}/admin`);
+    await w.svc.notifyHumanRequestedForKakaoUser(hashOf("stranger-1"), "다시");
+    await w.notifier.flushAll();
+    expect(w.k.memos()).toHaveLength(1);
+    await w.svc.notifyHumanRequestedForKakaoUser(hashOf("stranger-2"), "저도요");
+    await w.notifier.flushAll();
+    expect(w.k.memos()).toHaveLength(2);
+    expect(w.k.memoText(1).text).toContain("신청 없음");
+    w.setClock(new Date(FIXED_NOW.getTime() + 12 * 3600_000 + 1000));
+    await w.svc.notifyHumanRequestedForKakaoUser(hashOf("stranger-1"), "다음 날");
+    await w.notifier.flushAll();
+    expect(w.k.memos()).toHaveLength(3);
+  });
+
+  it("이어진 신청이 닫혔으면(취소) '신청 없음'. 연결 키가 없어(null) 사용자를 가릴 수 없어도 '신청 없음' 으로 보낸다", async () => {
+    const w = await world();
+    const r = await linked(w, "closed-user");
+    expect((await w.svc.cancelByCustomer(r.token)).ok).toBe(true);
+    await w.svc.notifyHumanRequestedForKakaoUser(hashOf("closed-user"), "상담원");
+    await w.svc.notifyHumanRequestedForKakaoUser(null, "상담원 불러 주세요");
+    await w.notifier.flushAll();
+    const texts = w.k.memos().map((_, i) => w.k.memoText(i).text).filter((t) => t.includes("상담원 요청"));
+    expect(texts).toEqual(['[클린케어] 상담원 요청 · 신청 없음 · "상담원"', '[클린케어] 상담원 요청 · 신청 없음 · "상담원 불러 주세요"']);
+  });
+
+  it("카카오 스킬: 사람을 찾는 말이 오면 말을 함께 넘긴다 (봇의 답은 그대로)", async () => {
+    resetBotFirstSeen();
+    const w = await world();
+    const got: { user: unknown; utterance: string }[] = [];
+    const res = await handleKakaoSkill(
+      { secretHeader: "test-only-skill-secret-0123456789", body: JSON.stringify({ userRequest: { utterance: "상담원 연결", user: { id: "u-1" } }, bot: { id: "b" } }) },
+      {
+        config: { enabled: true, secret: "test-only-skill-secret-0123456789", callbackHosts: ["bot-api.kakao.com"] },
+        reply: { llm: { baseUrl: "http://127.0.0.1:9", model: "m", apiKey: null, timeoutMs: 100 }, faq: () => "" },
+        limiter: new RateLimiter(20, 60_000),
+        deadlineMs: 500,
+        postCallback: async () => {},
+        onHumanRequested: async (userId, utterance) => {
+          got.push({ user: userId, utterance });
+          await w.svc.notifyHumanRequestedForKakaoUser(hashOf(String(userId)), utterance);
+        },
+      },
+    );
+    expect(res.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 50));
+    await w.notifier.flushAll();
+    expect(got).toEqual([{ user: "u-1", utterance: "상담원 연결" }]);
+    expect(w.k.memoText(0).text).toBe('[클린케어] 상담원 요청 · 신청 없음 · "상담원 연결"');
+    resetBotFirstSeen();
+  });
+});
+
+describe("memo 가 401/403 이면 '다시 연결'", () => {
+  it("403 (동의를 거둠 등) → '다시 연결해 주세요', 그 뒤에는 카카오를 부르지 않는다. 다시 연결하면 풀린다", async () => {
+    const w = await world();
+    w.k.state.memoStatus = 403;
+    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "reconnect_needed" });
+    expect(await w.notifier.status()).toMatchObject({ connected: false, needsReconnect: true, lastSendOk: false, lastSendCode: "reconnect_needed" });
+    expect(w.k.calls.filter((c) => c.url === KAKAO_TOKEN_URL)).toHaveLength(0);
+    const n = w.k.calls.length;
+    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "reconnect_needed" });
+    expect(w.k.calls.length).toBe(n);
+    const s = new URL((await w.notifier.startConnect())!).searchParams.get("state")!;
+    w.k.state.tokenJson = { access_token: "a9", expires_in: 3600, refresh_token: "r9", refresh_token_expires_in: 5_000_000, scope: "talk_message" };
+    expect(await w.notifier.finishConnect("code", s)).toEqual({ ok: true });
+    w.k.state.memoStatus = 200;
+    expect(await w.notifier.sendTest()).toEqual({ ok: true });
+    expect(await w.notifier.status()).toMatchObject({ connected: true, needsReconnect: false });
+  });
+
+  it("401 → refresh 로 새 access 를 받아도 다시 401 (토큰 무효) → '다시 연결'", async () => {
+    const w = await world();
+    w.k.state.validAccess.clear();
+    w.k.state.tokenJson = { access_token: "access-2", expires_in: 21599 };
+    // 새 access 도 거절되게: 토큰 응답 뒤에 valid 에 넣지 않는 값으로
+    w.k.state.tokenStatus = 200;
+    const inner = w.k.fn;
+    (w.notifier as unknown as { fetchFn: typeof fetch }).fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      const res = await inner(input, init);
+      w.k.state.validAccess.clear();
+      return res;
+    }) as typeof fetch;
+    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "reconnect_needed" });
+    expect(w.k.calls.filter((c) => c.url === KAKAO_TOKEN_URL)).toHaveLength(1);
+    expect(w.k.memos()).toHaveLength(2);
+    expect((await w.notifier.status()).needsReconnect).toBe(true);
+  });
+
+  it("그 밖의 실패(500·네트워크)는 다시 연결 표시를 하지 않는다", async () => {
+    const w = await world();
+    w.k.state.memoStatus = 500;
+    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "http_500" });
+    w.k.state.throwMemo = true;
+    expect(await w.notifier.sendTest()).toEqual({ ok: false, code: "network" });
+    expect(await w.notifier.status()).toMatchObject({ connected: true, needsReconnect: false });
   });
 });

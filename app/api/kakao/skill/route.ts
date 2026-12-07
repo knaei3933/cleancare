@@ -89,12 +89,12 @@ export async function POST(req: Request): Promise<Response> {
         if (!r.ok) outputs.push(await entryCard(userHash, new Date(), { linkKey, db, origin: customerOrigin() }));
         return { version: "2.0", template: { outputs, quickReplies: [q("내 신청"), q("신청하기")] } };
       },
-      onHumanRequested: async (userId) => {
+      // 대표의 카카오 알림도 여기서 (이어진 신청이 없으면 "신청 없음"). 연결 키가 없으면 사용자를 가릴 수 없어 null
+      onHumanRequested: async (userId, utterance) => {
         const linkKey = linkKeyFromEnv(process.env).key;
         const key = botUserKeyOf(userId);
-        if (!linkKey || !key) return;
         const { svc } = await ctx();
-        await svc.notifyHumanRequestedForKakaoUser(kakaoUserHash(linkKey, key));
+        await svc.notifyHumanRequestedForKakaoUser(linkKey && key ? kakaoUserHash(linkKey, key) : null, utterance);
       },
     },
   );

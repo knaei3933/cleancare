@@ -391,8 +391,11 @@ export type KakaoDeps = {
   startedAt?: number;
   now?: () => number;
   postCallback?: (url: string, payload: unknown) => Promise<void>;
-  /** 사람을 찾는 글이 오면 대표 화면의 "새 소식"으로 정해진 한 줄만 남긴다 (손님 글은 넘기지 않는다) */
-  onHumanRequested?: (userId: unknown) => Promise<void>;
+  /**
+   * 사람을 찾는 글이 오면 대표 화면의 "새 소식"으로 정해진 한 줄만 남긴다 (손님 글은 DB 에 넘기지 않는다).
+   * utterance 는 대표의 카카오 알림(앞 60자)에만 쓴다.
+   */
+  onHumanRequested?: (userId: unknown, utterance: string) => Promise<void>;
   /**
    * feat/kakao-flow: 답(스킬 2.0)에 붙일 것 (이어진 신청의 상태 카드·[내 신청]). 사용자 키를 받아 "답을 고치는 함수"를 돌려준다.
    * AI 의 답 자체는 바꾸지 않는다. 늦으면(EXTRAS_WAIT_MS) 붙이지 않고, 실패해도 답은 그대로.
@@ -567,7 +570,7 @@ export async function handleKakaoSkill(input: { secretHeader: string | null | un
   }
   // 횟수 제한에 걸린 글로는 DB 를 건드리지 않는다 (소식은 같은 신청에 12시간에 한 번)
   if (humanRequested && deps.onHumanRequested) {
-    void deps.onHumanRequested(userId).catch(() => {
+    void deps.onHumanRequested(userId, utterance).catch(() => {
       console.error("kakao skill: human request notice failed");
     });
   }

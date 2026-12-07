@@ -471,6 +471,8 @@ const endEventKey = (applicationId: string) => `${applicationId}:end`;
 const isLocked = (r: Row) => lockedAfterPayment({ paymentStatus: r.payment_status, deliveredAt: r.delivered_at });
 type Who = { refNo: string; name: string };
 /** 알림에 쓰는 신청 번호·이름 (customerEvent) */
+/** 카카오 상담원 요청의 "새 소식"·알림은 같은 신청(신청 없는 사용자)에 12시간에 한 번 */
+const HUMAN_NOTICE_MS = 12 * 3600_000;
 const whoOf = (r: Row): Who => ({ refNo: r.ref_no ?? "", name: withDataDefaults(r.data).name });
 
 /** 아직 쓰이지 않은 신청 번호 (31^6 ≈ 8.9억 가지라 겹침은 드물다. 겹치면 다시 뽑는다) */
@@ -1605,11 +1607,19 @@ export class ApplicationService {
   /**
    * 카카오 사용자가 사람을 찾았을 때의 소식. 손님 글은 저장하지 않고, 이어진 최근 신청에
    * "새 소식" 표시와 정해진 한 줄만 남긴다. 같은 신청에는 12시간에 한 번만.
+   * 대표의 카카오 알림(human_requested)도 같은 때에 한 통. 이어진 (닫히지 않은) 신청이 없으면 "신청 없음" 으로
+   * (같은 사용자에는 12시간에 한 번, 프로세스의 메모리로만 센다). utterance 는 알림에만 (앞 60자는 받는 쪽이 자른다).
+   * userHash 가 null 이면 (연결 키가 없음) 사용자를 가릴 수 없으므로 "신청 없음" 으로 보내기만 한다.
    */
-  async notifyHumanRequestedForKakaoUser(userHash: string): Promise<boolean> {
-    if (!userHash) return false;
+  async notifyHumanRequestedForKakaoUser(userHash: string | null, utterance = ""): Promise<boolean> {
+    if (userHash === "") return false;
     const now = this.clock.now();
-    const since = new Date(now.getTime() - 12 * 3600_000);
+    const since = new Date(now.getTime() - HUMAN_NOTICE_MS);
+    const text = utterance.slice(0, 200);
+    if (userHash === null) {
+      this.customerEvent({ kind: "human_requested", applicationId: "", refNo: "", name: "", text });
+      return false;
+    }
     const [row] = await this.db.query<{ id: string }>(
       `select a.id
        from applications a
@@ -1626,13 +1636,43 @@ export class ApplicationService {
        limit 1`,
       [userHash, since],
     );
-    if (!row) return false;
+    if (!row) {
+      // 이어진 신청이 있는데 12시간 안에 이미 알렸으면 여기서 끝. 하나도 없으면 "신청 없음" 으로 대표에게만
+      const [live] = await this.db.query<{ id: string }>(
+        `select a.id from applications a join kakao_links l on l.application_id = a.id
+         where l.user_hash = $1 and a.status not in ('cancelled', 'rejected') limit 1`,
+        [userHash],
+      );
+      if (!live && this.unlinkedHumanNoticeDue(userHash, now)) {
+        this.customerEvent({ kind: "human_requested", applicationId: "", refNo: "", name: "", text, groupKey: userHash });
+      }
+      return false;
+    }
+    let who: Who | null = null;
     await this.db.transaction(async (tx) => {
-      const rows = await tx.query("update applications set admin_attention = true, updated_at = $2 where id = $1 returning id", [row.id, now]);
+      const rows = await tx.query<Pick<Row, "ref_no" | "data">>(
+        "update applications set admin_attention = true, updated_at = $2 where id = $1 returning ref_no, data",
+        [row.id, now],
+      );
       if (rows.length === 0) return;
       await this.log(tx, row.id, now, "system", "kakao_human_requested", {});
+      who = { refNo: rows[0].ref_no ?? "", name: withDataDefaults(rows[0].data).name };
     });
+    if (!who) return false;
     this.changed(row.id);
+    this.customerEvent({ kind: "human_requested", applicationId: row.id, ...(who as Who), text });
+    return true;
+  }
+
+  /** 신청이 없는 카카오 사용자의 상담원 요청: 같은 사용자에는 12시간에 한 번 (메모리. 오래된 것은 지우고, 너무 많으면 비운다) */
+  private readonly unlinkedHumanNotices = new Map<string, number>();
+  private unlinkedHumanNoticeDue(userHash: string, now: Date): boolean {
+    const t = now.getTime();
+    for (const [k, at] of this.unlinkedHumanNotices) if (t - at >= HUMAN_NOTICE_MS) this.unlinkedHumanNotices.delete(k);
+    const last = this.unlinkedHumanNotices.get(userHash);
+    if (last !== undefined && t - last < HUMAN_NOTICE_MS) return false;
+    if (this.unlinkedHumanNotices.size >= 10_000) this.unlinkedHumanNotices.clear();
+    this.unlinkedHumanNotices.set(userHash, t);
     return true;
   }
 

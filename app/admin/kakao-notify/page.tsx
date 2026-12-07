@@ -36,7 +36,7 @@ export default async function KakaoNotifyPage({ searchParams }: { searchParams: 
     <AdminShell current="kakao-notify">
       <h1>카카오 알림 연결</h1>
       <p className="muted">
-        고객이 신청·변경·취소·견적 동의·문의·배송일 확정/거절을 하면 대표님의 카카오톡 &lsquo;나와의 채팅&rsquo;으로 짧게 알려 드립니다. 대표님의 동작에는 알리지 않습니다. 바뀐 칸은 이름만 보이고 값(주소·전화 등)은 보내지 않습니다.
+        고객이 신청·변경·취소·견적 동의·문의·배송일 확정/거절을 하거나 카카오톡 상담에서 상담원을 찾으면 대표님의 카카오톡 &lsquo;나와의 채팅&rsquo;으로 짧게 알려 드립니다. 대표님의 동작에는 알리지 않습니다. 바뀐 칸은 이름만 보이고 값(주소·전화 등)은 보내지 않습니다.
       </p>
       {result && (
         <p role="status" className={result.ok ? "banner banner-ok" : "banner banner-error"}>
